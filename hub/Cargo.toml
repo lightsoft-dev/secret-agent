@@ -3,6 +3,8 @@ name = "secret-agent-hub"
 description = "Self-hosted hub: stores ciphertext and relays requests between computers and phones"
 version.workspace = true
 edition.workspace = true
+license = "AGPL-3.0-only"
+repository.workspace = true
 
 [[bin]]
 name = "secret-agent-hub"

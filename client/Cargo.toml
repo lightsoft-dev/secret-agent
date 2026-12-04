@@ -3,6 +3,8 @@ name = "secret-agent-client"
 description = "Signed HTTP client for a secret-agent hub"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 secret-agent-core = { path = "../core" }

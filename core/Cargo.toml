@@ -3,6 +3,8 @@ name = "secret-agent-core"
 description = "Crypto and protocol core shared by the phone apps, the agent daemon and the hub"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 aes-gcm = "0.10"

@@ -3,6 +3,8 @@ name = "secret-agent-phone"
 description = "The phone's role as a terminal program: a reference client, and a stand-in until the phone apps exist"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "secret-agent-phone"

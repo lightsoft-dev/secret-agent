@@ -74,3 +74,11 @@ Tests: `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and d
 - There is no push yet: you open the app to see a request.
 - The daemon runs as your user, so an agent running as you can read its key file. A separate service account is planned.
 - The hub sees secret names and policy in plaintext, and speaks plain HTTP: put it behind HTTPS.
+
+## License
+
+Everything except the hub is under the Apache License 2.0 ([LICENSE](LICENSE)).
+
+The hub (`hub/`) is under the GNU Affero General Public License v3.0 ([hub/LICENSE](hub/LICENSE)): if you run a modified hub as a service, you publish your changes.
+
+Copyright 2026 the secret-agent contributors.
