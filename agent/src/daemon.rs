@@ -1,0 +1,431 @@
+//! The daemon: holds this computer's device key and its live leases, makes
+//! HTTP calls on an agent's behalf, and enforces every lease itself.
+//!
+//! The CLI and the MCP server talk to it over a Unix socket, one JSON line
+//! each way.
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use secret_agent_client::{now, Hub, HubError};
+use secret_agent_core::{
+    encoding::{b64u, unb64u},
+    keys::{EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
+    lease::{ActiveLease, Delivery, Lease, Mode},
+    seal::hpke_seal,
+};
+use serde_json::{json, Value};
+
+use crate::Config;
+
+/// How long a request waits for the phone.
+const APPROVAL_WAIT_SECS: u64 = 300;
+
+/// (exit code, message). The codes are the CLI's exit codes.
+type Failure = (i32, String);
+
+fn fail<T>(code: i32, message: impl Into<String>) -> Result<T, Failure> {
+    Err((code, message.into()))
+}
+
+fn hub_failure(e: HubError) -> Failure {
+    match e {
+        HubError::Unreachable(_) => (69, e.to_string()),
+        HubError::Refused { status: 404, message } => (66, message),
+        HubError::Refused { status: 403, message } => (77, message),
+        HubError::Refused { .. } => (69, e.to_string()),
+    }
+}
+
+struct Held {
+    active: ActiveLease,
+    /// The agent process the lease is bound to, when the session names one.
+    pid: Option<i32>,
+}
+
+struct Daemon {
+    config: Config,
+    hub: Hub,
+    enc: EncKeyPair,
+    phone_sign: SignPublicKey,
+    phone_enc: EncPublicKey,
+    leases: Mutex<Vec<Held>>,
+}
+
+fn session_pid(session: &str) -> Option<i32> {
+    session.rsplit_once(':').and_then(|(_, pid)| pid.parse().ok())
+}
+
+fn alive(pid: i32) -> bool {
+    // Signal 0 only checks that the process exists.
+    (unsafe { libc::kill(pid, 0) } == 0) || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+impl Daemon {
+    fn report(&self, lease: &Lease, what: &str, detail: &str) {
+        let _ = self.hub.post("/v1/report", &json!({ "lease_id": lease.lease_id, "secret_id": lease.secret_id, "what": what, "detail": detail }));
+    }
+
+    /// Drops leases that are over: out of time, out of uses, or whose agent
+    /// session has exited. Nothing has to tell the daemon to do this.
+    fn sweep(&self) {
+        let ended: Vec<(Lease, &str)> = {
+            let mut leases = self.leases.lock().unwrap();
+            let t = now();
+            let mut ended = Vec::new();
+            leases.retain_mut(|held| {
+                let why = if !held.active.is_live(t) {
+                    Some("the lease ended")
+                } else if held.pid.is_some_and(|pid| !alive(pid)) {
+                    Some("the agent session exited")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    held.active.end();
+                    ended.push((held.active.lease().clone(), why));
+                }
+                why.is_none()
+            });
+            ended
+        };
+        for (lease, why) in ended {
+            self.report(&lease, "ended", why);
+        }
+    }
+
+    fn revoke(&self, filter: impl Fn(&Lease) -> bool) -> usize {
+        let mut leases = self.leases.lock().unwrap();
+        let before = leases.len();
+        leases.retain_mut(|held| {
+            let hit = filter(held.active.lease());
+            if hit {
+                held.active.end();
+            }
+            !hit
+        });
+        before - leases.len()
+    }
+
+    /// Returns the secret's value for one use under a lease, asking the phone
+    /// for a new lease when none covers this use.
+    fn acquire(&self, secret: &str, mode: Mode, target: &str, session: &str, reason: &str, secs: Option<u64>) -> Result<(Vec<u8>, Lease), Failure> {
+        self.sweep();
+        let take = |leases: &mut Vec<Held>| -> Option<(Vec<u8>, Lease)> {
+            let t = now();
+            let held = leases.iter_mut().find(|h| {
+                let l = h.active.lease();
+                l.secret_id == secret && l.mode == mode && l.target == target && l.session_id == session && h.active.is_live(t)
+            })?;
+            let value = held.active.use_for(mode, target, t).ok()?.to_vec();
+            Some((value, held.active.lease().clone()))
+        };
+        if let Some(found) = take(&mut self.leases.lock().unwrap()) {
+            return Ok(found);
+        }
+
+        // What the stored policy plainly forbids fails here, without ringing
+        // the phone. (The phone checks again: it does not trust this copy.)
+        if let Some(secret_doc) = self.hub.get("/v1/state").map_err(hub_failure)?["secrets"].as_array().and_then(|s| s.iter().find(|s| s["id"] == secret)) {
+            let meta: Value = serde_json::from_str(secret_doc["meta"].as_str().unwrap_or("{}")).unwrap_or_default();
+            let mode_name = serde_json::to_value(mode).unwrap_or_default();
+            if !meta["modes"].as_array().is_some_and(|m| m.contains(&mode_name)) {
+                return fail(77, format!("{secret}'s policy does not allow {}", mode_name.as_str().unwrap_or("this use")));
+            }
+            if mode != Mode::Run && !meta["hosts"].as_array().is_some_and(|h| h.iter().any(|h| h == target)) {
+                return fail(77, format!("{secret}'s policy does not allow {target}"));
+            }
+        } else {
+            return fail(66, format!("no secret named {secret}"));
+        }
+
+        let made = self
+            .hub
+            .post("/v1/requests", &json!({ "secret_id": secret, "mode": mode, "target": target, "reason": reason, "session": session, "secs": secs.unwrap_or(0), "once": secs.is_none() }))
+            .map_err(hub_failure)?;
+        let id = made["id"].as_str().unwrap_or_default().to_string();
+        let deadline = now() + APPROVAL_WAIT_SECS;
+        let decided = loop {
+            let doc = self.hub.get(&format!("/v1/requests/{id}?wait=25")).map_err(hub_failure)?;
+            if doc["status"] != "pending" {
+                break doc;
+            }
+            if now() >= deadline {
+                let _ = self.hub.post(&format!("/v1/requests/{id}/cancel"), &json!({}));
+                return fail(75, "nobody answered on the phone within 5 minutes");
+            }
+        };
+        match decided["status"].as_str() {
+            Some("approved") => {}
+            Some("denied") => {
+                return fail(77, match decided["note"].as_str() {
+                    Some(note) => format!("denied on the phone: {note}"),
+                    None => "denied on the phone".to_string(),
+                })
+            }
+            _ => return fail(75, "the request was cancelled"),
+        }
+
+        let delivery: Delivery = serde_json::from_value(decided["delivery"].clone()).map_err(|_| (70, "the delivery is unreadable".to_string()))?;
+        // The phone signed the lease; check it is the one that was asked for.
+        let l = &delivery.lease;
+        if l.secret_id != secret || l.mode != mode || l.target != target || l.session_id != session {
+            return fail(70, "the delivery is for something other than what was asked");
+        }
+        let active = delivery
+            .open(&self.enc, &self.config.device_id, &self.phone_sign, now())
+            .map_err(|e| (70, format!("the delivery was rejected: {e}")))?;
+        let mut leases = self.leases.lock().unwrap();
+        leases.push(Held { active, pid: session_pid(session) });
+        take(&mut leases).ok_or((70, "the new lease does not cover this use".to_string()))
+    }
+
+    // ------------------------------------------------------------ operations
+
+    fn op_http(&self, req: &Value) -> Result<Value, Failure> {
+        let url = req["url"].as_str().unwrap_or_default();
+        let (scheme, rest) = url.split_once("://").ok_or((64, "the URL needs a scheme".to_string()))?;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+        if authority.is_empty() || authority.contains('@') {
+            return fail(64, "the URL needs a plain host");
+        }
+        let host = authority.split(':').next().unwrap_or_default();
+        let loopback = host == "localhost" || host == "127.0.0.1";
+        if scheme != "https" && !(scheme == "http" && loopback) {
+            return fail(64, "a secret is only sent over https");
+        }
+        let secret = req["secret"].as_str().unwrap_or_default();
+        let session = req["session"].as_str().unwrap_or("unknown");
+        let (value, lease) = self.acquire(secret, Mode::Http, &authority, session, req["reason"].as_str().unwrap_or(""), req["secs"].as_u64())?;
+        let value = String::from_utf8(value).map_err(|_| (65, "this secret is not text and cannot go in a header".to_string()))?;
+
+        let template = lease.header.clone().unwrap_or_else(|| "Authorization: Bearer {}".into());
+        let (header_name, header_value) = template.split_once(':').ok_or((70, "the lease's header is malformed".to_string()))?;
+        let header_name = header_name.trim();
+        let method = req["method"].as_str().unwrap_or("GET").to_ascii_uppercase();
+
+        // Redirects are not followed: the secret goes to the approved host only.
+        let agent = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(60)).build();
+        let mut call = agent.request(&method, url).set(header_name, &header_value.trim().replace("{}", &value));
+        for pair in req["headers"].as_array().into_iter().flatten() {
+            let (k, v) = (pair[0].as_str().unwrap_or_default(), pair[1].as_str().unwrap_or_default());
+            if k.eq_ignore_ascii_case(header_name) {
+                return fail(64, format!("{header_name} is set by the vault"));
+            }
+            call = call.set(k, v);
+        }
+        let sent = match req["body"].as_str() {
+            Some(body) => call.send_string(body),
+            None => call.call(),
+        };
+        let response = match sent {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => {
+                self.report(&lease, "used", &format!("{method} {authority} failed to connect"));
+                return fail(69, format!("the request failed: {e}").replace(&value, "[redacted]"));
+            }
+        };
+        let status = response.status();
+        let content_type = response.header("content-type").unwrap_or("").to_string();
+        let location = response.header("location").map(String::from);
+        let body = response.into_string().unwrap_or_default().replace(&value, "[redacted]");
+        let path = rest.find('/').map(|i| rest[i..].split(['?', '#']).next().unwrap_or("/")).unwrap_or("/");
+        self.report(&lease, "used", &format!("{method} {authority}{path} → {status}"));
+        Ok(json!({ "status": status, "content_type": content_type, "location": location, "body": body, "lease": lease_summary(&lease, None) }))
+    }
+
+    fn op_acquire(&self, req: &Value) -> Result<Value, Failure> {
+        let command = req["command"].as_str().unwrap_or_default();
+        let session = req["session"].as_str().unwrap_or("unknown");
+        let mut values = serde_json::Map::new();
+        for name in req["secrets"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
+            let (value, lease) = self.acquire(name, Mode::Run, command, session, req["reason"].as_str().unwrap_or(""), req["secs"].as_u64())?;
+            self.report(&lease, "used", &format!("run: {}", command.chars().take(80).collect::<String>()));
+            values.insert(name.to_string(), json!(b64u(&value)));
+        }
+        Ok(json!({ "values": values }))
+    }
+
+    fn op_ls(&self) -> Result<Value, Failure> {
+        let state = self.hub.get("/v1/state").map_err(hub_failure)?;
+        let secrets: Vec<Value> = state["secrets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| {
+                let meta: Value = serde_json::from_str(s["meta"].as_str().unwrap_or("{}")).unwrap_or_default();
+                json!({ "name": s["id"], "modes": meta["modes"], "hosts": meta["hosts"], "max_lease_secs": meta["max_lease_secs"] })
+            })
+            .collect();
+        Ok(json!({ "secrets": secrets }))
+    }
+
+    fn op_status(&self) -> Result<Value, Failure> {
+        self.sweep();
+        let me = self.hub.get("/v1/me");
+        let t = now();
+        let leases: Vec<Value> = self.leases.lock().unwrap().iter().map(|h| lease_summary(h.active.lease(), Some((h.active.uses(), t)))).collect();
+        Ok(json!({
+            "computer": self.config.name,
+            "device_id": self.config.device_id,
+            "hub": self.config.hub,
+            "enrollment": match &me { Ok(doc) => doc["status"].clone(), Err(HubError::Unreachable(_)) => json!("hub unreachable"), Err(_) => json!("not enrolled") },
+            "leases": leases,
+        }))
+    }
+
+    fn op_revoke(&self, req: &Value) -> Result<Value, Failure> {
+        let secret = req["secret"].as_str().map(String::from);
+        let ended = self.revoke(|l| secret.as_ref().map_or(true, |s| &l.secret_id == s));
+        // Tell the hub too, so the phone's record shows it.
+        let body = match &secret {
+            Some(s) => json!({ "secret_id": s }),
+            None => json!({ "all": true }),
+        };
+        let _ = self.hub.post("/v1/revoke", &body);
+        Ok(json!({ "ended": ended }))
+    }
+
+    fn op_deposit(&self, req: &Value) -> Result<Value, Failure> {
+        let name = req["name"].as_str().unwrap_or_default();
+        let value = unb64u(req["value"].as_str().unwrap_or_default()).map_err(|_| (64, "bad value".to_string()))?;
+        // Sealed here for the phone key pinned at enrollment: neither the hub
+        // nor this computer can read it back.
+        let sealed = hpke_seal(&self.phone_enc, format!("secret-agent/deposit/v1\n{name}").as_bytes(), b"", &value).map_err(|e| (70, e.to_string()))?;
+        let made = self.hub.post("/v1/deposits", &json!({ "name": name, "sealed": sealed, "suggested": req["suggested"] })).map_err(hub_failure)?;
+        Ok(json!({ "id": made["id"] }))
+    }
+
+    fn handle(&self, req: &Value) -> Result<Value, Failure> {
+        match req["op"].as_str() {
+            Some("http") => self.op_http(req),
+            Some("acquire") => self.op_acquire(req),
+            Some("ls") => self.op_ls(),
+            Some("status") => self.op_status(),
+            Some("revoke") => self.op_revoke(req),
+            Some("deposit") => self.op_deposit(req),
+            Some("ping") => Ok(json!({})),
+            _ => fail(64, "unknown operation"),
+        }
+    }
+
+    /// Follows the hub's events so a revocation on the phone ends a lease here.
+    fn follow_events(&self) {
+        let last = |v: &Value| v["events"].as_array().and_then(|e| e.last()).and_then(|e| e["seq"].as_i64());
+        let mut after = loop {
+            match self.hub.get("/v1/events?after=0") {
+                Ok(v) if v["events"].as_array().is_some_and(|e| e.len() >= 500) => {
+                    // Skip to the end of a long history.
+                    let mut a = last(&v).unwrap_or(0);
+                    while let Ok(more) = self.hub.get(&format!("/v1/events?after={a}")) {
+                        match last(&more) {
+                            Some(n) => a = n,
+                            None => break,
+                        }
+                    }
+                    break a;
+                }
+                Ok(v) => break last(&v).unwrap_or(0),
+                Err(_) => std::thread::sleep(Duration::from_secs(5)),
+            }
+        };
+        loop {
+            match self.hub.get(&format!("/v1/events?after={after}&wait=25")) {
+                Ok(v) => {
+                    for e in v["events"].as_array().into_iter().flatten() {
+                        after = e["seq"].as_i64().unwrap_or(after);
+                        match e["type"].as_str() {
+                            Some("lease_revoked") => {
+                                let (all, secret, lease) = (e["all"] == true, e["secret_id"].as_str(), e["lease_id"].as_str());
+                                self.revoke(|l| all || secret == Some(l.secret_id.as_str()) || lease.is_some_and(|id| l.lease_id.starts_with(id)));
+                            }
+                            Some("device_removed") if e["device"] == self.config.device_id.as_str() => {
+                                self.revoke(|_| true);
+                            }
+                            Some("secret_deleted") => {
+                                let secret = e["secret_id"].as_str();
+                                self.revoke(|l| secret == Some(l.secret_id.as_str()));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Err(_) => std::thread::sleep(Duration::from_secs(5)),
+            }
+        }
+    }
+}
+
+fn lease_summary(lease: &Lease, live: Option<(u32, u64)>) -> Value {
+    let mut v = json!({
+        "lease_id": lease.lease_id, "secret": lease.secret_id, "mode": lease.mode, "target": lease.target,
+        "session": lease.session_id, "expires_at": lease.expires_at, "max_uses": lease.max_uses,
+    });
+    if let Some((uses, t)) = live {
+        v["uses"] = json!(uses);
+        v["seconds_left"] = json!(lease.expires_at.saturating_sub(t));
+    }
+    v
+}
+
+fn serve(daemon: &Daemon, stream: UnixStream) {
+    let mut line = String::new();
+    if BufReader::new(&stream).read_line(&mut line).unwrap_or(0) == 0 {
+        return;
+    }
+    let reply = match serde_json::from_str::<Value>(&line) {
+        Ok(req) => match daemon.handle(&req) {
+            Ok(mut v) => {
+                v["ok"] = json!(true);
+                v
+            }
+            Err((code, error)) => json!({ "ok": false, "code": code, "error": error }),
+        },
+        Err(_) => json!({ "ok": false, "code": 64, "error": "bad request" }),
+    };
+    let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
+}
+
+pub fn run(config: Config) -> ! {
+    let key = |b: &str| unb64u(b).unwrap_or_default();
+    let (Ok(sign), Ok(enc)) = (SignKeyPair::from_private_bytes(&key(&config.sign_priv)), EncKeyPair::from_private_bytes(&key(&config.enc_priv))) else {
+        crate::die(78, "device.json is damaged");
+    };
+    let socket = crate::socket_path();
+    if UnixStream::connect(&socket).is_ok() {
+        crate::die(73, "a daemon is already running");
+    }
+    let _ = std::fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).unwrap_or_else(|e| crate::die(74, format!("cannot listen on {}: {e}", socket.display())));
+    let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
+
+    let daemon = Arc::new(Daemon {
+        hub: Hub::new(&config.hub, &config.device_id, sign),
+        enc,
+        phone_sign: SignPublicKey(config.phone_sign_pub.clone()),
+        phone_enc: EncPublicKey(config.phone_enc_pub.clone()),
+        leases: Mutex::new(Vec::new()),
+        config,
+    });
+    eprintln!("secret-agent: daemon for {} is running", daemon.config.name);
+
+    let follower = daemon.clone();
+    std::thread::spawn(move || follower.follow_events());
+    let sweeper = daemon.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(2));
+        sweeper.sweep();
+    });
+    for stream in listener.incoming().flatten() {
+        let daemon = daemon.clone();
+        std::thread::spawn(move || serve(&daemon, stream));
+    }
+    std::process::exit(0)
+}

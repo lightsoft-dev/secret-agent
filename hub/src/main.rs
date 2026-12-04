@@ -1,0 +1,557 @@
+//! The self-hosted hub.
+//!
+//! It stores ciphertext and relays requests. It never holds a key that opens
+//! a secret: values travel sealed from a phone to one computer's device key,
+//! signed by the phone, and the computer checks both itself.
+//!
+//! Every request is signed by a device key the vault's phone has approved.
+
+use std::{
+    collections::HashMap,
+    io::Read,
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use rusqlite::{params, Connection, OptionalExtension};
+use secret_agent_core::{auth::verify_request, encoding::random_id, keys::SignPublicKey};
+use serde_json::{json, Value};
+
+type Reply = (u16, Value);
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn sha256(bytes: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).to_vec()
+}
+
+fn err(status: u16, message: &str) -> Reply {
+    (status, json!({ "error": message }))
+}
+
+fn ok(value: Value) -> Reply {
+    (200, value)
+}
+
+struct Hub {
+    db: Mutex<Connection>,
+    /// Bumped on every event; long polls sleep on it.
+    tick: Mutex<u64>,
+    changed: Condvar,
+}
+
+struct Caller {
+    id: String,
+    vault: String,
+    phone: bool,
+    active: bool,
+}
+
+impl Hub {
+    fn open(path: &str) -> rusqlite::Result<Self> {
+        let db = Connection::open(path)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, vault TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (kind, id));
+             CREATE INDEX IF NOT EXISTS docs_by_vault ON docs (vault, kind);
+             CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, vault TEXT NOT NULL, body TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS events_by_vault ON events (vault, seq);",
+        )?;
+        Ok(Self { db: Mutex::new(db), tick: Mutex::new(0), changed: Condvar::new() })
+    }
+
+    // ---------------------------------------------------------------- storage
+
+    fn get(&self, kind: &str, id: &str) -> Option<Value> {
+        let db = self.db.lock().unwrap();
+        let body: Option<String> =
+            db.query_row("SELECT body FROM docs WHERE kind = ?1 AND id = ?2", params![kind, id], |r| r.get(0)).optional().ok()?;
+        serde_json::from_str(&body?).ok()
+    }
+
+    fn put(&self, kind: &str, id: &str, vault: &str, body: &Value) {
+        let db = self.db.lock().unwrap();
+        db.execute("INSERT OR REPLACE INTO docs (kind, id, vault, body) VALUES (?1, ?2, ?3, ?4)", params![kind, id, vault, body.to_string()])
+            .expect("write to the hub database");
+    }
+
+    fn delete(&self, kind: &str, id: &str) {
+        let db = self.db.lock().unwrap();
+        db.execute("DELETE FROM docs WHERE kind = ?1 AND id = ?2", params![kind, id]).expect("write to the hub database");
+    }
+
+    fn list(&self, kind: &str, vault: &str) -> Vec<Value> {
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare("SELECT body FROM docs WHERE kind = ?1 AND vault = ?2 ORDER BY rowid").unwrap();
+        let rows = stmt.query_map(params![kind, vault], |r| r.get::<_, String>(0)).unwrap();
+        rows.filter_map(|r| r.ok()).filter_map(|s| serde_json::from_str(&s).ok()).collect()
+    }
+
+    /// Records an event (the audit log) and wakes long polls.
+    fn emit(&self, vault: &str, kind: &str, by: &str, mut data: Value) {
+        data["type"] = json!(kind);
+        data["at"] = json!(now());
+        data["by"] = json!(by);
+        {
+            let db = self.db.lock().unwrap();
+            db.execute("INSERT INTO events (vault, body) VALUES (?1, ?2)", params![vault, data.to_string()]).expect("write to the hub database");
+        }
+        *self.tick.lock().unwrap() += 1;
+        self.changed.notify_all();
+    }
+
+    fn events_after(&self, vault: &str, after: i64) -> Vec<Value> {
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare("SELECT seq, body FROM events WHERE vault = ?1 AND seq > ?2 ORDER BY seq LIMIT 500").unwrap();
+        let rows = stmt.query_map(params![vault, after], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).unwrap();
+        rows.filter_map(|r| r.ok())
+            .filter_map(|(seq, body)| {
+                let mut v: Value = serde_json::from_str(&body).ok()?;
+                v["seq"] = json!(seq);
+                Some(v)
+            })
+            .collect()
+    }
+
+    /// Sleeps until something changes or `until` passes. False on timeout.
+    fn wait_for_change(&self, until: Instant) -> bool {
+        let tick = self.tick.lock().unwrap();
+        let before = *tick;
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        let (tick, _) = self.changed.wait_timeout_while(tick, left, |t| *t == before).unwrap();
+        *tick != before
+    }
+
+    // ------------------------------------------------------------------- auth
+
+    fn authenticate(&self, method: &str, path: &str, headers: &HashMap<String, String>, body: &[u8]) -> Result<Caller, Reply> {
+        let device = headers.get("x-sa-device").ok_or_else(|| err(401, "unsigned request"))?;
+        let time: u64 = headers.get("x-sa-time").and_then(|t| t.parse().ok()).ok_or_else(|| err(401, "unsigned request"))?;
+        let sig = headers.get("x-sa-sig").ok_or_else(|| err(401, "unsigned request"))?;
+
+        // The two calls a device makes before it has an id carry their own key.
+        let (key, caller) = if device == "self" {
+            if !(method == "POST" && (path == "/v1/vaults" || path == "/v1/join" || path == "/v1/recover")) {
+                return Err(err(401, "this call needs an enrolled device"));
+            }
+            let parsed: Value = serde_json::from_slice(body).map_err(|_| err(400, "bad json"))?;
+            let key = parsed["sign_pub"].as_str().ok_or_else(|| err(400, "sign_pub is missing"))?.to_string();
+            (key, Caller { id: "self".into(), vault: String::new(), phone: false, active: false })
+        } else {
+            let doc = self.get("device", device).ok_or_else(|| err(401, "unknown device"))?;
+            (
+                doc["sign_pub"].as_str().unwrap_or_default().to_string(),
+                Caller {
+                    id: device.clone(),
+                    vault: doc["vault"].as_str().unwrap_or_default().to_string(),
+                    phone: doc["kind"] == "phone",
+                    active: doc["status"] == "active",
+                },
+            )
+        };
+        verify_request(&SignPublicKey(key), method, path, time, body, sig, now()).map_err(|e| err(401, &e.to_string()))?;
+        Ok(caller)
+    }
+
+    // ----------------------------------------------------------------- routes
+
+    fn handle(&self, method: &str, full_path: &str, headers: &HashMap<String, String>, raw: &[u8]) -> Reply {
+        let caller = match self.authenticate(method, full_path, headers, raw) {
+            Ok(c) => c,
+            Err(reply) => return reply,
+        };
+        let (path, query) = full_path.split_once('?').unwrap_or((full_path, ""));
+        let query: HashMap<&str, &str> = query.split('&').filter_map(|kv| kv.split_once('=')).collect();
+        let body: Value = if raw.is_empty() { json!({}) } else { serde_json::from_slice(raw).unwrap_or(Value::Null) };
+        if body.is_null() {
+            return err(400, "bad json");
+        }
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+
+        match (method, parts.as_slice()) {
+            ("POST", ["v1", "vaults"]) => return self.create_vault(&body),
+            ("POST", ["v1", "join"]) => return self.join(&body),
+            ("POST", ["v1", "recover"]) => return self.recover(&body),
+            ("GET", ["v1", "me"]) => return ok(self.get("device", &caller.id).unwrap_or(Value::Null)),
+            _ => {}
+        }
+        if !caller.active {
+            return err(403, "this device is waiting for approval on the phone");
+        }
+        let phone_only = || if caller.phone { None } else { Some(err(403, "only the phone can do this")) };
+        let computer_only = || if caller.phone { Some(err(403, "only a computer can do this")) } else { None };
+
+        match (method, parts.as_slice()) {
+            ("GET", ["v1", "state"]) => self.state(&caller),
+            ("GET", ["v1", "events"]) => {
+                let after = query.get("after").and_then(|v| v.parse().ok()).unwrap_or(0);
+                let wait = query.get("wait").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(25);
+                let until = Instant::now() + Duration::from_secs(wait);
+                loop {
+                    let events = self.events_after(&caller.vault, after);
+                    if !events.is_empty() || !self.wait_for_change(until) {
+                        return ok(json!({ "events": events }));
+                    }
+                }
+            }
+            ("POST", ["v1", "devices", id, "approve"]) => phone_only().unwrap_or_else(|| {
+                let Some(mut doc) = self.get("device", id).filter(|d| d["vault"] == caller.vault.as_str()) else { return err(404, "no such device") };
+                doc["status"] = json!("active");
+                self.put("device", id, &caller.vault, &doc);
+                self.emit(&caller.vault, "device_approved", &caller.id, json!({ "device": id, "name": doc["name"] }));
+                ok(json!({}))
+            }),
+            ("POST", ["v1", "devices", id, "remove"]) => {
+                if !caller.phone && *id != caller.id {
+                    return err(403, "only the phone can remove another device");
+                }
+                let Some(doc) = self.get("device", id).filter(|d| d["vault"] == caller.vault.as_str()) else { return err(404, "no such device") };
+                if doc["kind"] == "phone" {
+                    return err(409, "the vault's phone cannot be removed here");
+                }
+                self.delete("device", id);
+                self.emit(&caller.vault, "device_removed", &caller.id, json!({ "device": id, "name": doc["name"] }));
+                ok(json!({}))
+            }
+            ("POST", ["v1", "wrap"]) => phone_only().unwrap_or_else(|| {
+                let Some(mut vault) = self.get("vault", &caller.vault) else { return err(404, "no such vault") };
+                vault["umk_wraps"] = json!({ caller.id.clone(): body["umk_wrap"] });
+                self.put("vault", &caller.vault, &caller.vault, &vault);
+                ok(json!({}))
+            }),
+            ("POST", ["v1", "secrets"]) => phone_only().unwrap_or_else(|| {
+                let (Some(id), Some(_), true) = (body["id"].as_str(), body["meta"].as_str(), body["box"].is_object()) else {
+                    return err(400, "id, meta and box are required");
+                };
+                self.put("secret", &format!("{}/{}", caller.vault, id), &caller.vault, &body);
+                self.emit(&caller.vault, "secret_saved", &caller.id, json!({ "secret_id": id }));
+                ok(json!({}))
+            }),
+            ("POST", ["v1", "secrets", id, "delete"]) => phone_only().unwrap_or_else(|| {
+                self.delete("secret", &format!("{}/{}", caller.vault, id));
+                self.emit(&caller.vault, "secret_deleted", &caller.id, json!({ "secret_id": id }));
+                ok(json!({}))
+            }),
+            ("POST", ["v1", "deposits"]) => computer_only().unwrap_or_else(|| {
+                let id = random_id();
+                let mut doc = body.clone();
+                doc["id"] = json!(id);
+                doc["computer"] = json!(caller.id);
+                doc["created"] = json!(now());
+                self.put("deposit", &id, &caller.vault, &doc);
+                self.emit(&caller.vault, "deposit_created", &caller.id, json!({ "deposit": id, "name": doc["name"] }));
+                ok(json!({ "id": id }))
+            }),
+            ("POST", ["v1", "deposits", id, "done"]) => phone_only().unwrap_or_else(|| {
+                if self.same_vault("deposit", id, &caller.vault) {
+                    self.delete("deposit", id);
+                }
+                ok(json!({}))
+            }),
+            ("POST", ["v1", "requests"]) => computer_only().unwrap_or_else(|| {
+                let Some(secret_id) = body["secret_id"].as_str() else { return err(400, "secret_id is required") };
+                if self.get("secret", &format!("{}/{}", caller.vault, secret_id)).is_none() {
+                    return err(404, "no such secret");
+                }
+                let id = random_id();
+                let mut doc = body.clone();
+                doc["id"] = json!(id);
+                doc["computer"] = json!(caller.id);
+                doc["status"] = json!("pending");
+                doc["vault"] = json!(caller.vault);
+                doc["created"] = json!(now());
+                self.put("request", &id, &caller.vault, &doc);
+                self.emit(
+                    &caller.vault,
+                    "request_created",
+                    &caller.id,
+                    json!({ "request": id, "secret_id": secret_id, "mode": doc["mode"], "target": doc["target"], "session": doc["session"], "reason": doc["reason"] }),
+                );
+                ok(json!({ "id": id }))
+            }),
+            ("GET", ["v1", "requests", id]) => {
+                let wait = query.get("wait").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(25);
+                let until = Instant::now() + Duration::from_secs(wait);
+                loop {
+                    let Some(doc) = self.get("request", id).filter(|_| self.same_vault("request", id, &caller.vault)) else {
+                        return err(404, "no such request");
+                    };
+                    if doc["status"] != "pending" || !self.wait_for_change(until) {
+                        return ok(doc);
+                    }
+                }
+            }
+            ("POST", ["v1", "requests", id, "decide"]) => phone_only().unwrap_or_else(|| self.decide(&caller, id, &body)),
+            ("POST", ["v1", "requests", id, "cancel"]) => {
+                let Some(mut doc) = self.get("request", id).filter(|d| d["computer"] == caller.id.as_str()) else { return err(404, "no such request") };
+                if doc["status"] == "pending" {
+                    doc["status"] = json!("cancelled");
+                    self.put("request", id, &caller.vault, &doc);
+                    self.emit(&caller.vault, "request_cancelled", &caller.id, json!({ "request": id, "secret_id": doc["secret_id"] }));
+                }
+                ok(json!({}))
+            }
+            // Anyone enrolled may revoke: it only ever reduces access.
+            ("POST", ["v1", "revoke"]) => {
+                self.emit(&caller.vault, "lease_revoked", &caller.id, json!({ "lease_id": body["lease_id"], "secret_id": body["secret_id"], "all": body["all"] }));
+                ok(json!({}))
+            }
+            ("POST", ["v1", "report"]) => computer_only().unwrap_or_else(|| {
+                let kind = if body["what"] == "ended" { "lease_ended" } else { "lease_used" };
+                self.emit(&caller.vault, kind, &caller.id, json!({ "lease_id": body["lease_id"], "secret_id": body["secret_id"], "detail": body["detail"] }));
+                ok(json!({}))
+            }),
+            _ => err(404, "no such endpoint"),
+        }
+    }
+
+    /// A computer waits five minutes for an answer. A request older than
+    /// that is over, even if the computer never came back to cancel it.
+    fn expire_if_stale(&self, request: &Value) -> bool {
+        let stale = request["status"] == "pending" && request["created"].as_u64().is_some_and(|c| now() > c + 330);
+        if stale {
+            let mut doc = request.clone();
+            doc["status"] = json!("cancelled");
+            let (id, vault) = (doc["id"].as_str().unwrap_or_default().to_string(), doc["vault"].as_str().unwrap_or_default().to_string());
+            self.put("request", &id, &vault, &doc);
+            self.emit(&vault, "request_cancelled", "hub", json!({ "request": id, "secret_id": doc["secret_id"] }));
+        }
+        stale
+    }
+
+    fn same_vault(&self, kind: &str, id: &str, vault: &str) -> bool {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT vault FROM docs WHERE kind = ?1 AND id = ?2", params![kind, id], |r| r.get::<_, String>(0))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == vault)
+    }
+
+    fn create_vault(&self, body: &Value) -> Reply {
+        for field in ["sign_pub", "enc_pub", "name"] {
+            if !body[field].is_string() {
+                return err(400, "name, sign_pub and enc_pub are required");
+            }
+        }
+        let (vault, device) = (random_id(), random_id());
+        self.put(
+            "device",
+            &device,
+            &vault,
+            &json!({ "id": device, "vault": vault, "kind": "phone", "name": body["name"], "sign_pub": body["sign_pub"], "enc_pub": body["enc_pub"], "status": "active", "created": now() }),
+        );
+        self.put(
+            "vault",
+            &vault,
+            &vault,
+            &json!({ "id": vault, "owner": device, "umk_wraps": { device.clone(): body["umk_wrap"] }, "ck_wrap": body["ck_wrap"], "recovery_wrap": body["recovery_wrap"], "label": body["label"], "recovery_verifier": body["recovery_verifier"], "created": now() }),
+        );
+        self.emit(&vault, "vault_created", &device, json!({}));
+        ok(json!({ "vault_id": vault, "device_id": device }))
+    }
+
+    /// A new phone takes over a vault with the recovery code. The hub checks
+    /// a token derived from the code; only the code itself opens the keys.
+    /// Every computer is removed: each pinned the old phone, so each joins
+    /// again with an invite from the new one.
+    fn recover(&self, body: &Value) -> Reply {
+        use secret_agent_core::encoding::{b64u, unb64u};
+        let Some(token) = body["token"].as_str().and_then(|t| unb64u(t).ok()) else { return err(400, "token is required") };
+        if !body["enc_pub"].is_string() || !body["name"].is_string() {
+            return err(400, "name, sign_pub and enc_pub are required");
+        }
+        let verifier = b64u(&sha256(&token));
+        let found = {
+            let db = self.db.lock().unwrap();
+            let mut stmt = db.prepare("SELECT body FROM docs WHERE kind = 'vault'").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            let all: Vec<Value> = rows.filter_map(|r| r.ok()).filter_map(|s| serde_json::from_str::<Value>(&s).ok()).collect();
+            all.into_iter().find(|v| v["recovery_verifier"] == verifier.as_str())
+        };
+        let Some(mut vault) = found else { return err(404, "that recovery code does not match a vault here") };
+        let vault_id = vault["id"].as_str().unwrap_or_default().to_string();
+        for d in self.list("device", &vault_id) {
+            self.delete("device", d["id"].as_str().unwrap_or_default());
+        }
+        let device = random_id();
+        self.put(
+            "device",
+            &device,
+            &vault_id,
+            &json!({ "id": device, "vault": vault_id, "kind": "phone", "name": body["name"], "sign_pub": body["sign_pub"], "enc_pub": body["enc_pub"], "status": "active", "created": now() }),
+        );
+        vault["owner"] = json!(device);
+        vault["umk_wraps"] = json!({});
+        self.put("vault", &vault_id, &vault_id, &vault);
+        self.emit(&vault_id, "lease_revoked", &device, json!({ "all": true }));
+        self.emit(&vault_id, "vault_recovered", &device, json!({ "name": body["name"] }));
+        ok(json!({ "vault_id": vault_id, "device_id": device, "label": vault["label"], "ck_wrap": vault["ck_wrap"], "recovery_wrap": vault["recovery_wrap"] }))
+    }
+
+    fn join(&self, body: &Value) -> Reply {
+        let Some(vault) = body["vault_id"].as_str().filter(|v| self.get("vault", v).is_some()) else { return err(404, "no such vault") };
+        if !body["enc_pub"].is_string() || !body["name"].is_string() {
+            return err(400, "name, sign_pub and enc_pub are required");
+        }
+        if self.list("device", vault).iter().filter(|d| d["status"] == "pending").count() >= 5 {
+            return err(429, "too many computers are waiting for approval; decide them on the phone first");
+        }
+        let device = random_id();
+        self.put(
+            "device",
+            &device,
+            vault,
+            &json!({ "id": device, "vault": vault, "kind": "computer", "name": body["name"], "sign_pub": body["sign_pub"], "enc_pub": body["enc_pub"], "status": "pending", "created": now() }),
+        );
+        self.emit(vault, "device_pending", &device, json!({ "device": device, "name": body["name"] }));
+        ok(json!({ "device_id": device }))
+    }
+
+    fn state(&self, caller: &Caller) -> Reply {
+        let devices = self.list("device", &caller.vault);
+        let secrets = self.list("secret", &caller.vault);
+        if caller.phone {
+            let pending: Vec<Value> = self.list("request", &caller.vault).into_iter().filter(|r| r["status"] == "pending" && !self.expire_if_stale(r)).collect();
+            ok(json!({
+                "vault": self.get("vault", &caller.vault),
+                "devices": devices,
+                "secrets": secrets,
+                "requests": pending,
+                "deposits": self.list("deposit", &caller.vault),
+            }))
+        } else {
+            // A computer sees names and policy, never the sealed values.
+            let listed: Vec<Value> = secrets.iter().map(|s| json!({ "id": s["id"], "meta": s["meta"] })).collect();
+            ok(json!({ "devices": devices, "secrets": listed }))
+        }
+    }
+
+    fn decide(&self, caller: &Caller, id: &str, body: &Value) -> Reply {
+        let Some(mut doc) = self.get("request", id).filter(|_| self.same_vault("request", id, &caller.vault)) else { return err(404, "no such request") };
+        if doc["status"] != "pending" || self.expire_if_stale(&doc) {
+            return err(409, "this request was already decided, cancelled or timed out");
+        }
+        let approved = body["approve"] == true;
+        if approved && !body["delivery"].is_object() {
+            return err(400, "an approval carries a delivery");
+        }
+        doc["status"] = json!(if approved { "approved" } else { "denied" });
+        doc["delivery"] = body["delivery"].clone();
+        doc["note"] = body["note"].clone();
+        self.put("request", id, &caller.vault, &doc);
+        let lease = &body["delivery"]["lease"];
+        self.emit(
+            &caller.vault,
+            if approved { "request_approved" } else { "request_denied" },
+            &caller.id,
+            json!({ "request": id, "secret_id": doc["secret_id"], "computer": doc["computer"], "lease_id": lease["lease_id"], "expires_at": lease["expires_at"], "max_uses": lease["max_uses"], "mode": doc["mode"], "target": doc["target"], "session": doc["session"] }),
+        );
+        ok(json!({}))
+    }
+}
+
+fn serve_static(dir: Option<&str>, path: &str) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    let not_found = || tiny_http::Response::from_string("not found").with_status_code(404);
+    let Some(dir) = dir else { return not_found() };
+    if path == "/" || path == "/app" {
+        return tiny_http::Response::from_data(Vec::new()).with_status_code(302).with_header(tiny_http::Header::from_bytes("Location", "/app/").unwrap());
+    }
+    let Some(rel) = path.split('?').next().and_then(|p| p.strip_prefix("/app/")) else { return not_found() };
+    let rel = if rel.is_empty() { "index.html" } else { rel };
+    if rel.split('/').any(|part| part.is_empty() || part.starts_with('.')) {
+        return not_found();
+    }
+    let Ok(data) = std::fs::read(std::path::Path::new(dir).join(rel)) else { return not_found() };
+    let kind = match rel.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("webmanifest") | Some("json") => "application/manifest+json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        _ => "application/octet-stream",
+    };
+    tiny_http::Response::from_data(data)
+        .with_header(tiny_http::Header::from_bytes("Content-Type", kind).unwrap())
+        .with_header(tiny_http::Header::from_bytes("Cache-Control", "no-cache").unwrap())
+        .with_header(tiny_http::Header::from_bytes("Content-Security-Policy", "default-src 'self'; connect-src *; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'").unwrap())
+}
+
+fn main() {
+    let mut listen = "127.0.0.1:8787".to_string();
+    let mut db = "secret-agent-hub.db".to_string();
+    let mut pwa: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--listen" => listen = args.next().unwrap_or(listen),
+            "--db" => db = args.next().unwrap_or(db),
+            "--pwa" => pwa = args.next(),
+            _ => {
+                eprintln!("usage: secret-agent-hub [--listen 127.0.0.1:8787] [--db secret-agent-hub.db] [--pwa DIR]");
+                std::process::exit(64);
+            }
+        }
+    }
+    let hub = Arc::new(Hub::open(&db).unwrap_or_else(|e| {
+        eprintln!("secret-agent-hub: cannot open {db}: {e}");
+        std::process::exit(74);
+    }));
+    let server = tiny_http::Server::http(&listen).unwrap_or_else(|e| {
+        eprintln!("secret-agent-hub: cannot listen on {listen}: {e}");
+        std::process::exit(74);
+    });
+    eprintln!("secret-agent-hub: listening on http://{listen}, database {db}");
+    eprintln!("secret-agent-hub: put this behind HTTPS before using it across a network");
+    if let Some(dir) = &pwa {
+        eprintln!("secret-agent-hub: serving the phone app from {dir} at /app/");
+        eprintln!("secret-agent-hub: a hub that serves the phone app can change its code. Host the app elsewhere for secrets that matter.");
+    }
+    let pwa = Arc::new(pwa);
+
+    for mut request in server.incoming_requests() {
+        let hub = hub.clone();
+        let pwa = pwa.clone();
+        // A thread per request: long polls hold theirs for up to 25 seconds.
+        std::thread::spawn(move || {
+            let method = request.method().as_str().to_string();
+            let path = request.url().to_string();
+            let headers: HashMap<String, String> =
+                request.headers().iter().map(|h| (h.field.as_str().as_str().to_ascii_lowercase(), h.value.as_str().to_string())).collect();
+            // Requests are authenticated by signature, not by cookie, so any
+            // origin may call: the phone app is usually hosted elsewhere.
+            let cors = |r: tiny_http::Response<std::io::Cursor<Vec<u8>>>| {
+                r.with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap())
+                    .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Headers", "content-type, x-sa-device, x-sa-time, x-sa-sig").unwrap())
+                    .with_header(tiny_http::Header::from_bytes("Access-Control-Max-Age", "86400").unwrap())
+            };
+            if method == "OPTIONS" {
+                let _ = request.respond(cors(tiny_http::Response::from_data(Vec::new()).with_status_code(204)));
+                return;
+            }
+            if method == "GET" && !path.starts_with("/v1/") {
+                let _ = request.respond(serve_static(pwa.as_deref(), &path));
+                return;
+            }
+            let mut body = Vec::new();
+            let (status, value) = if request.as_reader().take(1 << 20).read_to_end(&mut body).is_err() {
+                err(400, "cannot read the request")
+            } else {
+                hub.handle(&method, &path, &headers, &body)
+            };
+            let response = cors(
+                tiny_http::Response::from_string(value.to_string())
+                    .with_status_code(status)
+                    .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap()),
+            );
+            let _ = request.respond(response);
+        });
+    }
+}

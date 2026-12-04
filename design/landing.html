@@ -1,0 +1,1513 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Access with a time limit · secret-agent</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f2;
+        --paper: #fffffb;
+        --ink: #192820;
+        --muted: #556459;
+        --line: #cbd2c8;
+        --wash: #e9eee6;
+        --green: #136649;
+        --active: #a6f2c3;
+        --on-active: #153624;
+        --soft: #def1df;
+        --warn: #8a4b13;
+        --warm: #fff0d9;
+        --stage: #c8decd;
+        --desk: #d7dbd0;
+        --frame: #27352d;
+        --night: #182820;
+        --chalk: #f2f6ed;
+        --dim: #b9c9bc;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131b16;
+          --paper: #1b261e;
+          --ink: #f0f4e9;
+          --muted: #b1c1b3;
+          --line: #3b4b40;
+          --wash: #27352c;
+          --green: #a6f2c3;
+          --soft: #294335;
+          --warn: #f5be81;
+          --warm: #382c1e;
+          --stage: #314c3e;
+          --desk: #3f493f;
+          --frame: #536259;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.5 var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        background: none;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid var(--green);
+        outline-offset: 3px;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      figure,
+      dl,
+      dd,
+      pre {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        line-height: 1.09;
+        letter-spacing: -0.045em;
+      }
+      h1 {
+        font-size: clamp(46px, 6.1vw, 88px);
+        font-weight: 580;
+        letter-spacing: -0.055em;
+      }
+      h2 {
+        font-size: clamp(30px, 4vw, 52px);
+        font-weight: 590;
+      }
+      h3 {
+        font-size: 22px;
+        font-weight: 620;
+      }
+      .wrap {
+        width: min(1264px, 90%);
+        margin: auto;
+      }
+      .icon {
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        flex: none;
+        vertical-align: middle;
+      }
+      .brand,
+      .row,
+      .between,
+      .actions {
+        display: flex;
+        align-items: center;
+      }
+      .row,
+      .actions {
+        gap: 10px;
+      }
+      .between {
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .brand {
+        gap: 10px;
+        font-size: 22px;
+        letter-spacing: -0.06em;
+        font-weight: 690;
+        line-height: 1;
+      }
+      .brandmark {
+        width: 33px;
+        height: 33px;
+        border-radius: 9px;
+        background: var(--night);
+        color: var(--active);
+        display: inline-grid;
+        place-items: center;
+      }
+      .brandmark .icon {
+        width: 24px;
+        height: 24px;
+      }
+      .mast {
+        border-bottom: 1px solid var(--line);
+      }
+      .mastin {
+        min-height: 78px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 22px;
+      }
+      .mast nav {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+      .mast nav a {
+        font-size: 14px;
+        padding: 8px 13px;
+        border-radius: 6px;
+        color: var(--muted);
+      }
+      .mast nav a[aria-current],
+      .mast nav a:hover {
+        color: var(--ink);
+        background: var(--wash);
+      }
+      .mono,
+      code,
+      pre,
+      .label,
+      .dial-time {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .label {
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        font-weight: 650;
+        text-transform: uppercase;
+        line-height: 1.5;
+      }
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: var(--muted);
+        margin-bottom: 20px;
+      }
+      .eyebrow:before {
+        content: "";
+        width: 20px;
+        height: 2px;
+        background: var(--green);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .green {
+        color: var(--green);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .lede {
+        font-size: clamp(16px, 1.45vw, 20px);
+        line-height: 1.5;
+        color: var(--muted);
+        max-width: 57ch;
+      }
+      .hero {
+        padding: 60px 0 40px;
+      }
+      .hero .lede {
+        margin-top: 15px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--paper);
+        font-weight: 620;
+        font-size: 14px;
+        min-height: 44px;
+        padding: 9px 14px;
+      }
+      .primary {
+        background: var(--active);
+        border-color: var(--active);
+        color: var(--on-active);
+      }
+      .btn:hover {
+        filter: brightness(0.96);
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.58;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 7px;
+        color: var(--green);
+        background: var(--soft);
+        border-radius: 4px;
+        font: 600 10px/1.4 var(--mono);
+      }
+      .tag.warning {
+        color: var(--warn);
+        background: var(--warm);
+      }
+      .dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        border-radius: 50%;
+      }
+      .panel {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      .bar {
+        height: 5px;
+        background: var(--line);
+        overflow: hidden;
+        border-radius: 10px;
+      }
+      .bar i {
+        display: block;
+        width: var(--pct, 85%);
+        height: 100%;
+        background: var(--green);
+      }
+      footer.wrap {
+        margin-top: 60px;
+        padding: 20px 0 30px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer a:hover {
+        text-decoration: underline;
+      }
+      .skip {
+        position: absolute;
+        left: 10px;
+        top: -100px;
+        background: var(--paper);
+        padding: 8px;
+        z-index: 10;
+      }
+      .skip:focus {
+        top: 10px;
+      }
+      @media (max-width: 660px) {
+        .wrap {
+          width: calc(100% - 32px);
+        }
+        .mastin {
+          min-height: 0;
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 10px;
+          padding: 16px 0 8px;
+        }
+        .mast nav {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .mast nav a {
+          padding: 8px;
+        }
+        .hero {
+          padding: 38px 0 28px;
+        }
+        footer.wrap {
+          margin-top: 36px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      .dial {
+        position: relative;
+        aspect-ratio: 1;
+        width: 100%;
+        color: var(--green);
+      }
+      .dial > svg {
+        display: block;
+        width: 100%;
+      }
+      .ticks {
+        opacity: 0.65;
+      }
+      .track {
+        stroke: currentColor;
+        opacity: 0.18;
+      }
+      .arc {
+        stroke: currentColor;
+      }
+      .dialcore {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .dial-time {
+        font-size: clamp(22px, 3vw, 42px);
+        letter-spacing: -0.07em;
+        line-height: 1.1;
+      }
+      .ruler {
+        display: flex;
+        justify-content: space-between;
+        align-items: end;
+        height: 19px;
+        color: inherit;
+      }
+      .ruler i {
+        width: 1px;
+        height: 5px;
+        background: currentColor;
+        opacity: 0.48;
+      }
+      .ruler i:nth-child(5n + 1) {
+        height: 12px;
+        opacity: 0.85;
+      }
+      .ruler i:first-child,
+      .ruler i:last-child {
+        height: 18px;
+      }
+      .sitehero {
+        display: grid;
+        grid-template-columns: 1.05fr 0.95fr;
+        align-items: center;
+        gap: clamp(32px, 6vw, 96px);
+        padding: 58px 0 65px;
+      }
+      .sitehero h1 {
+        font-size: clamp(58px, 6.6vw, 100px);
+        line-height: 0.98;
+      }
+      .sitehero .lede {
+        margin: 22px 0 26px;
+        max-width: 42ch;
+      }
+      .sitehero .actions {
+        flex-wrap: wrap;
+      }
+      .sitehero .primary {
+        background: var(--ink);
+        color: var(--bg);
+        border-color: var(--ink);
+      }
+      .instrument {
+        background: var(--night);
+        color: var(--chalk);
+        border-radius: 19px;
+        padding: 20px 24px;
+      }
+      .instrument .label {
+        color: var(--dim);
+      }
+      .instrument .dial {
+        width: min(245px, 80%);
+        color: var(--active);
+        margin: 5px auto;
+      }
+      .instrument .dial-time {
+        font-size: 42px;
+      }
+      .instrument .dialcore .label {
+        font-size: 9px;
+      }
+      .instrument .dialcore .icon {
+        width: 18px;
+        margin-bottom: 4px;
+      }
+      .instrument-head,
+      .instrument-foot {
+        border-color: #425347;
+        border-style: solid;
+        border-width: 0 0 1px;
+        padding-bottom: 10px;
+      }
+      .instrument-head .row {
+        font-size: 14px;
+      }
+      .instrument-head .icon {
+        color: var(--active);
+      }
+      .instrument-foot {
+        border-width: 1px 0 0;
+        padding: 11px 0 0;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        font-size: 13px;
+        gap: 9px;
+      }
+      .instrument-foot span {
+        display: block;
+      }
+      .instrument .state {
+        color: var(--active);
+        font-size: 10px;
+      }
+      .ssection {
+        border-top: 1px solid var(--line);
+        padding: 40px 0 46px;
+        scroll-margin-top: 15px;
+      }
+      .ssection h2 {
+        margin-bottom: 22px;
+      }
+      .grid3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 24px;
+      }
+      .step h3,
+      .mode h3 {
+        font-size: 21px;
+        margin: 14px 0 8px;
+      }
+      .step p,
+      .mode p,
+      .host p,
+      .secintro p,
+      .compare p,
+      .setupcopy {
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .step-top {
+        color: var(--green);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .step-top:after {
+        content: "";
+        height: 1px;
+        background: var(--line);
+        flex: 1;
+      }
+      .step-top .icon {
+        width: 24px;
+        height: 24px;
+      }
+      .mode {
+        padding: 20px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 11px;
+      }
+      .mode > .icon {
+        color: var(--green);
+      }
+      .mode code {
+        font-size: 13px;
+      }
+      .browsermode {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 15px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .split {
+        display: grid;
+        grid-template-columns: 0.83fr 1.17fr;
+        gap: clamp(25px, 5vw, 80px);
+      }
+      .secintro p {
+        max-width: 47ch;
+      }
+      .compare h3 {
+        font-size: 18px;
+        margin: 12px 0 6px;
+      }
+      .compare h3:first-child {
+        margin-top: 0;
+      }
+      .compare p + p {
+        margin-top: 8px;
+      }
+      .hosting {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border: 1px solid var(--line);
+        border-radius: 13px;
+        background: var(--paper);
+        overflow: hidden;
+      }
+      .host {
+        padding: 24px;
+      }
+      .host + .host {
+        border-left: 1px solid var(--line);
+        background: var(--soft);
+      }
+      .host h3 {
+        margin: 12px 0 8px;
+      }
+      .codebox {
+        background: var(--night);
+        color: var(--chalk);
+        border-radius: 10px;
+        padding: 15px 18px;
+        margin-bottom: 12px;
+      }
+      .codebox .label {
+        display: block;
+        color: var(--dim);
+        margin-bottom: 7px;
+      }
+      .codebox pre {
+        font-size: 13px;
+        line-height: 1.65;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .installs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .install {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        min-height: 40px;
+        padding: 6px 13px;
+      }
+      .install[aria-pressed="true"] {
+        background: var(--soft);
+        border-color: var(--green);
+        color: var(--green);
+      }
+      .setupcopy {
+        margin-top: 10px;
+        max-width: 42ch;
+      }
+      .quick h3 {
+        font-size: 17px;
+        margin: 19px 0 8px;
+      }
+      .quick h3:first-child {
+        margin-top: 0;
+      }
+      @media (max-width: 800px) {
+        .sitehero {
+          grid-template-columns: 1fr 1fr;
+          gap: 22px;
+        }
+        .instrument {
+          padding: 16px;
+        }
+        .grid3 {
+          gap: 12px;
+        }
+        .mode {
+          padding: 16px;
+        }
+      }
+      @media (max-width: 680px) {
+        .sitehero,
+        .split,
+        .grid3,
+        .hosting {
+          grid-template-columns: 1fr;
+        }
+        .sitehero {
+          padding: 40px 0;
+          gap: 28px;
+        }
+        .instrument {
+          max-width: 450px;
+          width: 100%;
+          margin: auto;
+        }
+        .grid3 {
+          gap: 20px;
+        }
+        .ssection {
+          padding: 29px 0;
+        }
+        .host + .host {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+        .sitehead nav {
+          flex-wrap: wrap;
+        }
+        .sitehead nav a {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="mast sitehead">
+      <div class="wrap mastin">
+        <a
+          href="index.html"
+          class="brand"
+          aria-label="secret-agent design collection"
+          ><span class="brandmark"
+            ><svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+              /></svg></span
+          ><span>secret-agent</span></a
+        >
+        <nav aria-label="Project">
+          <a href="#how">How it works</a><a href="#security">Security</a
+          ><a href="#hosting">Hosting</a><a href="#start">Quick start</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main" class="wrap">
+      <section class="sitehero">
+        <div>
+          <span class="eyebrow label">Open-source secret manager</span>
+          <h1>Access with<br />a time limit.</h1>
+          <p class="lede">
+            Give coding agents time to use a secret. Your phone holds the master
+            key and decides when access ends.
+          </p>
+          <div class="actions">
+            <a class="btn primary" href="#start"
+              >Quick start
+              <svg
+                class="icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12h14m-6-6 6 6-6 6" /></svg></a
+            ><a class="btn" href="#hosting">Explore hosting</a>
+          </div>
+        </div>
+        <figure
+          class="instrument"
+          aria-label="Example active lease, 12 minutes 48 seconds remaining of 15 minutes"
+        >
+          <div class="instrument-head between">
+            <span class="row"
+              ><svg
+                class="icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="14" r="8" />
+                <path d="M9 2h6m-3 0v4m0 4v4l3 2m3-9 2-2" />
+              </svg>
+              Lease monitor</span
+            ><span class="state label"><i class="dot"></i> Active</span>
+          </div>
+          <div class="dial">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <g class="ticks" stroke="currentColor">
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(0 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(6 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(12 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(18 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(24 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(30 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(36 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(42 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(48 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(54 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(60 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(66 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(72 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(78 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(84 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(90 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(96 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(102 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(108 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(114 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(120 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(126 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(132 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(138 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(144 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(150 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(156 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(162 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(168 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(174 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(180 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(186 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(192 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(198 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(204 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(210 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(216 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(222 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(228 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(234 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(240 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(246 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(252 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(258 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(264 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(270 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(276 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(282 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(288 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(294 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(300 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(306 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(312 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(318 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(324 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="9"
+                  transform="rotate(330 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(336 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(342 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(348 60 60)"
+                />
+                <line
+                  x1="60"
+                  y1="3"
+                  x2="60"
+                  y2="6"
+                  transform="rotate(354 60 60)"
+                />
+              </g>
+              <g fill="none" stroke-width="5">
+                <circle class="track" cx="60" cy="60" r="46" />
+                <circle
+                  class="arc"
+                  cx="60"
+                  cy="60"
+                  r="46"
+                  pathLength="100"
+                  stroke-dasharray="85.33 100"
+                  transform="rotate(-90 60 60)"
+                  stroke-linecap="round"
+                />
+              </g>
+            </svg>
+            <div class="dialcore">
+              <svg
+                class="icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="8" cy="9" r="5" />
+                <path d="m12 12 8 8 2-2-2-2 1-1-2-2-1 1" />
+                <circle cx="7" cy="8" r=".7" /></svg
+              ><strong class="dial-time">12:48</strong
+              ><span class="label">remaining / 15 min</span>
+            </div>
+          </div>
+          <figcaption class="instrument-foot">
+            <div><span class="label">Secret</span><code>stripe.prod</code></div>
+            <div><span class="label">Scope</span>One agent session</div>
+          </figcaption>
+        </figure>
+      </section>
+      <section class="ssection" id="how">
+        <h2>How it works</h2>
+        <div class="grid3">
+          <div class="step">
+            <div class="step-top">
+              <svg
+                class="icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="3" y="4" width="18" height="13" rx="2" />
+                <path d="M8 21h8m-4-4v4" />
+              </svg>
+            </div>
+            <h3>Computer asks</h3>
+            <p>
+              The agent names the secret and operation, and supplies a reason.
+              The encrypted request reaches your phone.
+            </p>
+          </div>
+          <div class="step">
+            <div class="step-top">
+              <svg
+                class="icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M8 9v2m8-2v2m-4-2v4h-1m-3 3q4 3 8 0"
+                />
+              </svg>
+            </div>
+            <h3>Phone approves</h3>
+            <p>
+              Review the verified computer, agent session, and destination.
+              Choose one use or a lease within the key’s limit.
+            </p>
+          </div>
+          <div class="step">
+            <div class="step-top">
+              <svg
+                class="icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="14" r="8" />
+                <path d="M9 2h6m-3 0v4m0 4v4l3 2m3-9 2-2" />
+              </svg>
+            </div>
+            <h3>Lease expires</h3>
+            <p>
+              When time runs out, the daemon requires fresh phone approval.
+              Revoke a lease early from either device.
+            </p>
+          </div>
+        </div>
+      </section>
+      <section class="ssection">
+        <h2>Three ways agents use a secret</h2>
+        <div class="grid3">
+          <article class="mode">
+            <svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <ellipse cx="12" cy="12" rx="4" ry="9" />
+              <path d="M3 12h18" />
+            </svg>
+            <h3>Make an HTTP call</h3>
+            <p>
+              The local daemon attaches the credential and returns the response
+              to the agent.
+            </p>
+          </article>
+          <article class="mode">
+            <svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <path d="m6 9 3 3-3 3m6 0h5" />
+            </svg>
+            <h3>Sign over SSH</h3>
+            <p>
+              A local agent socket handles signing requests. The SSH private key
+              stays out of the command’s environment.
+            </p>
+          </article>
+          <article class="mode">
+            <svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="8" cy="9" r="5" />
+              <path d="m12 12 8 8 2-2-2-2 1-1-2-2-1 1" />
+              <circle cx="7" cy="8" r=".7" />
+            </svg>
+            <h3>Run a command</h3>
+            <p>
+              For tools that need a value, the daemon passes it to the child
+              process and masks it in captured output.
+            </p>
+          </article>
+        </div>
+        <p class="browsermode">
+          <svg
+            class="icon"
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="5" y="10" width="14" height="11" rx="2" />
+            <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+          </svg>
+          The browser extension can also fill a password field directly.
+        </p>
+      </section>
+      <section class="ssection split" id="security">
+        <div class="secintro">
+          <div class="eyebrow label">Security model</div>
+          <h2>Trust starts on the phone.</h2>
+          <p>
+            The master key stays in the phone’s hardware-backed keystore. A
+            zero-knowledge hub relays ciphertext between paired devices.
+          </p>
+        </div>
+        <div class="compare">
+          <h3>A smaller window of access</h3>
+          <p>
+            Traditional password managers commonly unlock a vault on a trusted
+            computer for a working session. Secret-agent treats the agent’s
+            computer as potentially compromised and bounds each grant by secret,
+            agent session, and duration.
+          </p>
+          <h3>Shared vaults</h3>
+          <p>
+            Assign owners and approvers by role. Production keys can require
+            approval from two members before a lease begins.
+          </p>
+        </div>
+      </section>
+      <section class="ssection" id="hosting">
+        <h2>Choose where the hub runs.</h2>
+        <div class="hosting">
+          <article class="host">
+            <svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="4" width="18" height="6" rx="2" />
+              <rect x="3" y="14" width="18" height="6" rx="2" />
+              <path d="M6 7h2m-2 10h2" />
+            </svg>
+            <h3>Self-host</h3>
+            <p>
+              Run the open-source relay on infrastructure you manage. Your team
+              handles deployment, updates, and availability.
+            </p>
+          </article>
+          <article class="host">
+            <svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <ellipse cx="12" cy="12" rx="4" ry="9" />
+              <path d="M3 12h18" />
+            </svg>
+            <h3>Hosted cloud</h3>
+            <p>
+              Connect devices through the managed relay on Cloudflare. The
+              hosted hub forwards the same end-to-end encrypted messages.
+            </p>
+          </article>
+        </div>
+      </section>
+      <section class="ssection split quick" id="start">
+        <div>
+          <div class="eyebrow label">For coding agents</div>
+          <h2>Quick start</h2>
+          <p class="setupcopy">
+            Create a vault on your phone, start the computer client, and compare
+            the pairing fingerprint on both devices.
+          </p>
+        </div>
+        <div>
+          <h3>Start the client</h3>
+          <div class="installs" aria-label="Setup method">
+            <button class="install" id="npx-tab" aria-pressed="true">npx</button
+            ><button class="install" id="brew-tab" aria-pressed="false">
+              Homebrew
+            </button>
+          </div>
+          <div class="codebox">
+            <span class="label">Terminal</span>
+            <pre id="install-cmd">npx secret-agent pair</pre>
+          </div>
+          <h3>Connect your agent</h3>
+          <p class="setupcopy">
+            Add the server to your agent’s MCP configuration.
+          </p>
+          <div class="codebox">
+            <span class="label">MCP configuration · JSON</span>
+            <pre>
+{
+  "mcpServers": {
+    "secret-agent": {
+      "command": "npx",
+      "args": ["-y", "secret-agent", "mcp"]
+    }
+  }
+}</pre
+            >
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <span
+        >secret-agent <span aria-hidden="true">/</span> Design collection</span
+      ><a href="index.html">Surface overview ↗</a>
+    </footer>
+    <script>
+      const npx = document.querySelector("#npx-tab");
+      const brew = document.querySelector("#brew-tab");
+      for (const button of [npx, brew]) {
+        button.addEventListener("click", () => {
+          npx.setAttribute("aria-pressed", String(button === npx));
+          brew.setAttribute("aria-pressed", String(button === brew));
+          document.querySelector("#install-cmd").textContent =
+            button === brew
+              ? "brew install secret-agent\nsecret-agent pair"
+              : "npx secret-agent pair";
+        });
+      }
+    </script>
+  </body>
+</html>

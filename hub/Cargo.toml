@@ -1,0 +1,16 @@
+[package]
+name = "secret-agent-hub"
+description = "Self-hosted hub: stores ciphertext and relays requests between computers and phones"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "secret-agent-hub"
+path = "src/main.rs"
+
+[dependencies]
+secret-agent-core = { path = "../core" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = "1"
+sha2 = "0.10"
+tiny_http = "0.12"

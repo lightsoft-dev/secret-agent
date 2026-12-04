@@ -1,0 +1,408 @@
+//! secret-agent: the computer side.
+
+mod daemon;
+mod mcp;
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::{fs::OpenOptionsExt, fs::PermissionsExt, net::UnixStream},
+    path::PathBuf,
+    process::{exit, Command, Stdio},
+    time::Duration,
+};
+
+use secret_agent_client::Hub;
+use secret_agent_core::{
+    encoding::{b64u, unb64u},
+    keys::{fingerprint, EncKeyPair, SignKeyPair},
+};
+use serde_json::{json, Value};
+
+const USAGE: &str = "secret-agent: use secrets that you approve on your phone
+
+  secret-agent join INVITE [--name NAME]   enroll this computer (the invite comes from the phone)
+  secret-agent status                      enrollment and live leases
+  secret-agent ls                          names, modes and hosts (never values)
+
+  secret-agent http --secret NAME --reason \"why\" [-X POST] [-H 'K: V'] [--data STR | --json STR |
+                    --data-file PATH|-] [--minutes N] [-i] [--fail] URL
+      The daemon makes the request and adds the credential itself: the value never reaches
+      the caller. Only hosts in the secret's policy, only over https.
+
+  secret-agent run --need A[,B] --reason \"why\" [--minutes N] -- command [args...]
+      Runs the command with each secret in its environment as $NAME (uppercased, punctuation
+      as _). The values are masked in its output.
+
+  secret-agent add NAME [--hosts a.example.com] [--modes http,run] [--header 'X-Api-Key: {}']
+      Reads a value from stdin, seals it for the phone on this computer and sends it. It is
+      stored only when you confirm it on the phone.
+
+  secret-agent revoke [NAME]               end leases now (all of them, or one secret's)
+  secret-agent mcp                         MCP server on stdio, for agents
+  secret-agent daemon                      run the daemon in the foreground
+
+Without --minutes a request asks for a single use. A lease belongs to the agent session that
+asked for it and ends with it.
+
+Exit codes: 0 done · 77 denied on the phone · 75 nobody answered · 69 hub unreachable ·
+66 no such secret · 22 HTTP error with --fail";
+
+pub fn die(code: i32, message: impl AsRef<str>) -> ! {
+    eprintln!("secret-agent: {}", message.as_ref());
+    exit(code)
+}
+
+pub fn home() -> PathBuf {
+    match std::env::var_os("SECRET_AGENT_HOME") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".secret-agent"),
+    }
+}
+
+/// The daemon's socket. Unix socket paths are short (104 bytes on macOS), so
+/// a long home directory gets a private directory under /tmp instead.
+pub fn socket_path() -> PathBuf {
+    let direct = home().join("agent.sock");
+    if direct.as_os_str().len() < 100 {
+        return direct;
+    }
+    let tag = home().to_string_lossy().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let dir = PathBuf::from(format!("/tmp/secret-agent-{}-{tag:016x}", unsafe { libc::getuid() }));
+    fs::create_dir_all(&dir).ok();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).ok();
+    dir.join("agent.sock")
+}
+
+pub struct Config {
+    pub hub: String,
+    pub device_id: String,
+    pub name: String,
+    pub sign_priv: String,
+    pub enc_priv: String,
+    pub phone_sign_pub: String,
+    pub phone_enc_pub: String,
+}
+
+fn load_config() -> Config {
+    let text = fs::read_to_string(home().join("device.json")).unwrap_or_else(|_| die(78, "this computer is not enrolled: run `secret-agent join INVITE`"));
+    let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| die(78, "device.json is damaged"));
+    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    Config { hub: s("hub"), device_id: s("device_id"), name: s("name"), sign_priv: s("sign_priv"), enc_priv: s("enc_priv"), phone_sign_pub: s("phone_sign_pub"), phone_enc_pub: s("phone_enc_pub") }
+}
+
+struct Args(Vec<String>);
+
+impl Args {
+    fn flag(&mut self, name: &str) -> bool {
+        match self.0.iter().position(|a| a == name) {
+            Some(i) => {
+                self.0.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+    fn option(&mut self, name: &str) -> Option<String> {
+        let i = self.0.iter().position(|a| a == name)?;
+        if i + 1 >= self.0.len() {
+            die(64, format!("{name} needs a value"));
+        }
+        self.0.remove(i);
+        Some(self.0.remove(i))
+    }
+    fn secs(&mut self) -> Option<u64> {
+        self.option("--minutes").map(|m| (m.parse::<f64>().unwrap_or_else(|_| die(64, "--minutes needs a number")) * 60.0) as u64).filter(|s| *s > 0)
+    }
+}
+
+/// Names the agent session a request belongs to: the nearest ancestor
+/// process that is a known agent, else the invoking shell. The daemon ends a
+/// session's leases when that process exits.
+pub fn session() -> String {
+    if let Ok(s) = std::env::var("SECRET_AGENT_SESSION") {
+        return s;
+    }
+    let mut pid = unsafe { libc::getppid() };
+    let first = pid;
+    for _ in 0..12 {
+        let Ok(out) = Command::new("ps").args(["-o", "ppid=,comm=", "-p", &pid.to_string()]).output() else { break };
+        let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let Some((ppid, comm)) = line.split_once(char::is_whitespace) else { break };
+        let name = comm.trim().rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+        for agent in ["claude", "codex", "cursor", "aider", "gemini", "opencode", "goose"] {
+            if name.contains(agent) {
+                return format!("{agent}:{pid}");
+            }
+        }
+        match ppid.trim().parse::<i32>() {
+            Ok(next) if next > 1 => pid = next,
+            _ => break,
+        }
+    }
+    format!("shell:{first}")
+}
+
+/// Sends one request to the daemon, starting it if it is not running.
+pub fn call_daemon(request: &Value) -> Result<Value, (i32, String)> {
+    let socket = socket_path();
+    let stream = match UnixStream::connect(&socket) {
+        Ok(s) => s,
+        Err(_) => {
+            load_config();
+            let log = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(home().join("daemon.log")).map_err(|e| (74, e.to_string()))?;
+            let exe = std::env::current_exe().map_err(|e| (74, e.to_string()))?;
+            Command::new(exe)
+                .arg("daemon")
+                .stdin(Stdio::null())
+                .stdout(log.try_clone().map_err(|e| (74, e.to_string()))?)
+                .stderr(log)
+                .spawn()
+                .map_err(|e| (74, format!("cannot start the daemon: {e}")))?;
+            let mut tries = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(100));
+                match UnixStream::connect(&socket) {
+                    Ok(s) => break s,
+                    Err(_) if tries < 50 => tries += 1,
+                    Err(e) => return Err((69, format!("the daemon did not start: {e}"))),
+                }
+            }
+        }
+    };
+    (&stream).write_all(format!("{request}\n").as_bytes()).map_err(|e| (69, e.to_string()))?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).map_err(|e| (69, e.to_string()))?;
+    let reply: Value = serde_json::from_str(&line).map_err(|_| (69, "the daemon stopped answering".to_string()))?;
+    if reply["ok"] == true {
+        Ok(reply)
+    } else {
+        Err((reply["code"].as_i64().unwrap_or(70) as i32, reply["error"].as_str().unwrap_or("failed").to_string()))
+    }
+}
+
+fn daemon_or_die(request: Value) -> Value {
+    call_daemon(&request).unwrap_or_else(|(code, e)| die(code, e))
+}
+
+pub fn env_name(secret: &str) -> String {
+    secret.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect()
+}
+
+/// Runs `argv` with the secrets in its environment and their values masked
+/// in its output. Output goes to this process's stdout and stderr, or all of
+/// it to `capture`.
+pub fn run_with_secrets(names: &[String], argv: &[String], reason: &str, secs: Option<u64>, capture: Option<&mut Vec<u8>>) -> Result<i32, (i32, String)> {
+    let command_line = argv.join(" ");
+    let got = call_daemon(&json!({ "op": "acquire", "secrets": names, "command": command_line, "reason": reason, "secs": secs, "session": session() }))?;
+    let mut values: Vec<(String, String)> = Vec::new();
+    for name in names {
+        let bytes = unb64u(got["values"][name].as_str().unwrap_or_default()).map_err(|_| (70, "bad value".to_string()))?;
+        values.push((env_name(name), String::from_utf8_lossy(&bytes).into_owned()));
+    }
+    let mut child = Command::new(&argv[0])
+        .args(&argv[1..])
+        .envs(values.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(if capture.is_some() { Stdio::null() } else { Stdio::inherit() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| (127, format!("cannot run {}: {e}", argv[0])))?;
+
+    // Mask line by line, so a value split across two reads is still caught.
+    let masks: Vec<String> = values.iter().map(|(_, v)| v.clone()).filter(|v| v.len() >= 4).collect();
+    let pump = |source: Box<dyn Read + Send>, masks: Vec<String>, mut sink: Box<dyn FnMut(&[u8]) + Send>| {
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(source);
+            let mut line = Vec::new();
+            while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 {
+                let mut text = String::from_utf8_lossy(&line).into_owned();
+                for m in &masks {
+                    text = text.replace(m.as_str(), "[redacted]");
+                }
+                sink(text.as_bytes());
+                line.clear();
+            }
+        })
+    };
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let status = match capture {
+        Some(buffer) => {
+            let shared = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (a, b) = (shared.clone(), shared.clone());
+            let t1 = pump(Box::new(out), masks.clone(), Box::new(move |d| a.lock().unwrap().extend_from_slice(d)));
+            let t2 = pump(Box::new(err), masks, Box::new(move |d| b.lock().unwrap().extend_from_slice(d)));
+            let status = child.wait();
+            let _ = (t1.join(), t2.join());
+            buffer.extend_from_slice(&shared.lock().unwrap());
+            status
+        }
+        None => {
+            let t1 = pump(Box::new(out), masks.clone(), Box::new(|d| drop(std::io::stdout().write_all(d))));
+            let t2 = pump(Box::new(err), masks, Box::new(|d| drop(std::io::stderr().write_all(d))));
+            let status = child.wait();
+            let _ = (t1.join(), t2.join());
+            status
+        }
+    };
+    Ok(status.ok().and_then(|s| s.code()).unwrap_or(1))
+}
+
+fn join(mut args: Args) {
+    let name = args.option("--name").unwrap_or_else(|| {
+        let out = Command::new("hostname").arg("-s").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        out.filter(|s| !s.is_empty()).unwrap_or_else(|| "computer".into())
+    });
+    let invite = args.0.first().cloned().unwrap_or_else(|| die(64, "join needs the invite from the phone"));
+    let decoded = invite.strip_prefix("sa1.").and_then(|b| unb64u(b).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_else(|| die(65, "that is not an invite"));
+    let path = home().join("device.json");
+    if path.exists() {
+        die(73, format!("this computer is already enrolled ({}). Remove that file to enroll again.", path.display()));
+    }
+    let (sign, enc) = (SignKeyPair::generate(), EncKeyPair::generate());
+    let hub_url = decoded["hub"].as_str().unwrap_or_default();
+    let hub = Hub::new(hub_url, "self", SignKeyPair::from_private_bytes(&sign.to_private_bytes()).unwrap());
+    let made = hub
+        .post("/v1/join", &json!({ "vault_id": decoded["vault_id"], "name": name, "sign_pub": sign.public(), "enc_pub": enc.public() }))
+        .unwrap_or_else(|e| die(69, e.to_string()));
+    fs::create_dir_all(home()).ok();
+    fs::set_permissions(home(), fs::Permissions::from_mode(0o700)).ok();
+    let state = json!({
+        "hub": hub_url, "device_id": made["device_id"], "name": name,
+        "sign_priv": b64u(&sign.to_private_bytes()), "enc_priv": b64u(&enc.to_private_bytes()),
+        // Pinned from the invite, which came from the phone and not from the hub.
+        "phone_sign_pub": decoded["phone_sign_pub"], "phone_enc_pub": decoded["phone_enc_pub"],
+    });
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap_or_else(|e| die(74, e.to_string()));
+    f.write_all(serde_json::to_string_pretty(&state).unwrap().as_bytes()).unwrap();
+    println!("{name} asked to join the vault.\n\n  fingerprint  {}\n\nApprove it on the phone after checking that the phone shows the same fingerprint.", fingerprint(&sign.public(), &enc.public()));
+}
+
+fn http(mut args: Args) {
+    let secret = args.option("--secret").unwrap_or_else(|| die(64, "http needs --secret NAME"));
+    let reason = args.option("--reason").unwrap_or_else(|| die(64, "http needs --reason \"why\": the phone shows it"));
+    let method = args.option("-X");
+    let mut headers = Vec::new();
+    while let Some(h) = args.option("-H") {
+        let (k, v) = h.split_once(':').unwrap_or_else(|| die(64, "-H looks like 'Name: value'"));
+        headers.push(json!([k.trim(), v.trim()]));
+    }
+    let mut body = args.option("--data");
+    if let Some(j) = args.option("--json") {
+        body = Some(j);
+        headers.push(json!(["Content-Type", "application/json"]));
+    }
+    if let Some(path) = args.option("--data-file") {
+        let mut text = String::new();
+        let read = if path == "-" { std::io::stdin().read_to_string(&mut text) } else { fs::File::open(&path).and_then(|mut f| f.read_to_string(&mut text)) };
+        read.unwrap_or_else(|e| die(66, format!("cannot read {path}: {e}")));
+        body = Some(text);
+    }
+    let (include, fail_on_error, secs) = (args.flag("-i"), args.flag("--fail"), args.secs());
+    let url = match args.0.as_slice() {
+        [url] => url.clone(),
+        _ => die(64, "http needs exactly one URL"),
+    };
+    let method = method.unwrap_or_else(|| if body.is_some() { "POST".into() } else { "GET".into() });
+    eprintln!("secret-agent: waiting for approval on the phone if {secret} has no live lease…");
+    let reply = daemon_or_die(json!({ "op": "http", "secret": secret, "url": url, "method": method, "headers": headers, "body": body, "reason": reason, "secs": secs, "session": session() }));
+    let status = reply["status"].as_u64().unwrap_or(0);
+    if include {
+        println!("HTTP {status}");
+        if let Some(ct) = reply["content_type"].as_str().filter(|c| !c.is_empty()) {
+            println!("content-type: {ct}");
+        }
+        if let Some(l) = reply["location"].as_str() {
+            println!("location: {l}");
+        }
+        println!();
+    }
+    print!("{}", reply["body"].as_str().unwrap_or(""));
+    std::io::stdout().flush().ok();
+    if fail_on_error && status >= 400 {
+        eprintln!("secret-agent: HTTP {status}");
+        exit(22);
+    }
+}
+
+fn main() {
+    let mut all: Vec<String> = std::env::args().skip(1).collect();
+    let command = if all.is_empty() { "help".to_string() } else { all.remove(0) };
+    // Everything after `--` is the command for `run`.
+    let rest = all.iter().position(|a| a == "--").map(|i| all.split_off(i + 1));
+    let mut args = Args(all);
+
+    match command.as_str() {
+        "join" => join(args),
+        "daemon" => daemon::run(load_config()),
+        "mcp" => mcp::serve(),
+        "http" => http(args),
+        "run" => {
+            let names: Vec<String> = args.option("--need").unwrap_or_else(|| die(64, "run needs --need NAME[,NAME]")).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            let reason = args.option("--reason").unwrap_or_else(|| die(64, "run needs --reason \"why\": the phone shows it"));
+            let secs = args.secs();
+            let argv = rest.filter(|r| !r.is_empty()).unwrap_or_else(|| die(64, "run needs a command after --"));
+            eprintln!("secret-agent: waiting for approval on the phone if {} has no live lease…", names.join(", "));
+            match run_with_secrets(&names, &argv, &reason, secs, None) {
+                Ok(code) => exit(code),
+                Err((code, e)) => die(code, e),
+            }
+        }
+        "add" => {
+            let name = args.0.first().cloned().filter(|n| !n.starts_with('-')).unwrap_or_else(|| die(64, "add needs a name"));
+            args.0.remove(0);
+            let list = |v: Option<String>| v.map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()).unwrap_or_default();
+            let suggested = json!({ "hosts": list(args.option("--hosts")), "modes": list(args.option("--modes")), "header": args.option("--header") });
+            let mut value = Vec::new();
+            std::io::stdin().read_to_end(&mut value).ok();
+            while value.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                value.pop();
+            }
+            if value.is_empty() {
+                die(65, "the value on stdin is empty");
+            }
+            daemon_or_die(json!({ "op": "deposit", "name": name, "value": b64u(&value), "suggested": suggested }));
+            println!("{name} is sealed and waiting on the phone. It is stored when you confirm it there.");
+        }
+        "ls" => {
+            for s in daemon_or_die(json!({ "op": "ls" }))["secrets"].as_array().into_iter().flatten() {
+                let join = |k: &str| s[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default();
+                println!("{:<28} modes={:<12} max {}s  {}", s["name"].as_str().unwrap_or(""), join("modes"), s["max_lease_secs"], join("hosts"));
+            }
+        }
+        "status" => {
+            let s = daemon_or_die(json!({ "op": "status" }));
+            println!("computer   {} ({})", s["computer"].as_str().unwrap_or(""), s["enrollment"].as_str().unwrap_or("?"));
+            println!("hub        {}", s["hub"].as_str().unwrap_or(""));
+            let leases = s["leases"].as_array().cloned().unwrap_or_default();
+            if leases.is_empty() {
+                println!("leases     none");
+            }
+            for l in leases {
+                let left = l["seconds_left"].as_u64().unwrap_or(0);
+                println!(
+                    "lease      {:<24} {:<5} {:<28} {:>2}:{:02} left · {} use(s){} · {}",
+                    l["secret"].as_str().unwrap_or(""),
+                    l["mode"].as_str().unwrap_or(""),
+                    l["target"].as_str().unwrap_or("").chars().take(28).collect::<String>(),
+                    left / 60,
+                    left % 60,
+                    l["uses"],
+                    l["max_uses"].as_u64().map(|m| format!(" of {m}")).unwrap_or_default(),
+                    l["session"].as_str().unwrap_or("")
+                );
+            }
+        }
+        "revoke" => {
+            let secret = args.0.first().cloned();
+            let reply = daemon_or_die(json!({ "op": "revoke", "secret": secret }));
+            println!("Ended {} lease(s).", reply["ended"]);
+        }
+        _ => {
+            println!("{USAGE}");
+            if command != "help" && command != "--help" {
+                exit(64);
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "secret-agent-phone"
+description = "The phone's role as a terminal program: a reference client, and a stand-in until the phone apps exist"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "secret-agent-phone"
+path = "src/main.rs"
+
+[dependencies]
+secret-agent-core = { path = "../core" }
+secret-agent-client = { path = "../client" }
+serde_json = "1"
+sha2 = "0.10"

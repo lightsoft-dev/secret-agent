@@ -1,0 +1,1300 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Design collection · secret-agent</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f2;
+        --paper: #fffffb;
+        --ink: #192820;
+        --muted: #556459;
+        --line: #cbd2c8;
+        --wash: #e9eee6;
+        --green: #136649;
+        --active: #a6f2c3;
+        --on-active: #153624;
+        --soft: #def1df;
+        --warn: #8a4b13;
+        --warm: #fff0d9;
+        --stage: #c8decd;
+        --desk: #d7dbd0;
+        --frame: #27352d;
+        --night: #182820;
+        --chalk: #f2f6ed;
+        --dim: #b9c9bc;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131b16;
+          --paper: #1b261e;
+          --ink: #f0f4e9;
+          --muted: #b1c1b3;
+          --line: #3b4b40;
+          --wash: #27352c;
+          --green: #a6f2c3;
+          --soft: #294335;
+          --warn: #f5be81;
+          --warm: #382c1e;
+          --stage: #314c3e;
+          --desk: #3f493f;
+          --frame: #536259;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.5 var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        background: none;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid var(--green);
+        outline-offset: 3px;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      figure,
+      dl,
+      dd,
+      pre {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        line-height: 1.09;
+        letter-spacing: -0.045em;
+      }
+      h1 {
+        font-size: clamp(46px, 6.1vw, 88px);
+        font-weight: 580;
+        letter-spacing: -0.055em;
+      }
+      h2 {
+        font-size: clamp(30px, 4vw, 52px);
+        font-weight: 590;
+      }
+      h3 {
+        font-size: 22px;
+        font-weight: 620;
+      }
+      .wrap {
+        width: min(1264px, 90%);
+        margin: auto;
+      }
+      .icon {
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        flex: none;
+        vertical-align: middle;
+      }
+      .brand,
+      .row,
+      .between,
+      .actions {
+        display: flex;
+        align-items: center;
+      }
+      .row,
+      .actions {
+        gap: 10px;
+      }
+      .between {
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .brand {
+        gap: 10px;
+        font-size: 22px;
+        letter-spacing: -0.06em;
+        font-weight: 690;
+        line-height: 1;
+      }
+      .brandmark {
+        width: 33px;
+        height: 33px;
+        border-radius: 9px;
+        background: var(--night);
+        color: var(--active);
+        display: inline-grid;
+        place-items: center;
+      }
+      .brandmark .icon {
+        width: 24px;
+        height: 24px;
+      }
+      .mast {
+        border-bottom: 1px solid var(--line);
+      }
+      .mastin {
+        min-height: 78px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 22px;
+      }
+      .mast nav {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+      .mast nav a {
+        font-size: 14px;
+        padding: 8px 13px;
+        border-radius: 6px;
+        color: var(--muted);
+      }
+      .mast nav a[aria-current],
+      .mast nav a:hover {
+        color: var(--ink);
+        background: var(--wash);
+      }
+      .mono,
+      code,
+      pre,
+      .label,
+      .dial-time {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .label {
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        font-weight: 650;
+        text-transform: uppercase;
+        line-height: 1.5;
+      }
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: var(--muted);
+        margin-bottom: 20px;
+      }
+      .eyebrow:before {
+        content: "";
+        width: 20px;
+        height: 2px;
+        background: var(--green);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .green {
+        color: var(--green);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .lede {
+        font-size: clamp(16px, 1.45vw, 20px);
+        line-height: 1.5;
+        color: var(--muted);
+        max-width: 57ch;
+      }
+      .hero {
+        padding: 60px 0 40px;
+      }
+      .hero .lede {
+        margin-top: 15px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--paper);
+        font-weight: 620;
+        font-size: 14px;
+        min-height: 44px;
+        padding: 9px 14px;
+      }
+      .primary {
+        background: var(--active);
+        border-color: var(--active);
+        color: var(--on-active);
+      }
+      .btn:hover {
+        filter: brightness(0.96);
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.58;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 7px;
+        color: var(--green);
+        background: var(--soft);
+        border-radius: 4px;
+        font: 600 10px/1.4 var(--mono);
+      }
+      .tag.warning {
+        color: var(--warn);
+        background: var(--warm);
+      }
+      .dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        border-radius: 50%;
+      }
+      .panel {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      .bar {
+        height: 5px;
+        background: var(--line);
+        overflow: hidden;
+        border-radius: 10px;
+      }
+      .bar i {
+        display: block;
+        width: var(--pct, 85%);
+        height: 100%;
+        background: var(--green);
+      }
+      footer.wrap {
+        margin-top: 60px;
+        padding: 20px 0 30px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer a:hover {
+        text-decoration: underline;
+      }
+      .skip {
+        position: absolute;
+        left: 10px;
+        top: -100px;
+        background: var(--paper);
+        padding: 8px;
+        z-index: 10;
+      }
+      .skip:focus {
+        top: 10px;
+      }
+      @media (max-width: 660px) {
+        .wrap {
+          width: calc(100% - 32px);
+        }
+        .mastin {
+          min-height: 0;
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 10px;
+          padding: 16px 0 8px;
+        }
+        .mast nav {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .mast nav a {
+          padding: 8px;
+        }
+        .hero {
+          padding: 38px 0 28px;
+        }
+        footer.wrap {
+          margin-top: 36px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      .dial {
+        position: relative;
+        aspect-ratio: 1;
+        width: 100%;
+        color: var(--green);
+      }
+      .dial > svg {
+        display: block;
+        width: 100%;
+      }
+      .ticks {
+        opacity: 0.65;
+      }
+      .track {
+        stroke: currentColor;
+        opacity: 0.18;
+      }
+      .arc {
+        stroke: currentColor;
+      }
+      .dialcore {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .dial-time {
+        font-size: clamp(22px, 3vw, 42px);
+        letter-spacing: -0.07em;
+        line-height: 1.1;
+      }
+      .ruler {
+        display: flex;
+        justify-content: space-between;
+        align-items: end;
+        height: 19px;
+        color: inherit;
+      }
+      .ruler i {
+        width: 1px;
+        height: 5px;
+        background: currentColor;
+        opacity: 0.48;
+      }
+      .ruler i:nth-child(5n + 1) {
+        height: 12px;
+        opacity: 0.85;
+      }
+      .ruler i:first-child,
+      .ruler i:last-child {
+        height: 18px;
+      }
+      .indexhero {
+        display: grid;
+        grid-template-columns: 1fr 248px;
+        gap: 40px;
+        align-items: end;
+        padding: 70px 0 54px;
+      }
+      .indexhero h1 {
+        max-width: 800px;
+      }
+      .indexhero .lede {
+        margin-top: 18px;
+        max-width: 52ch;
+      }
+      .window {
+        border-top: 1px solid var(--line);
+        padding: 14px 0 0;
+        color: var(--muted);
+      }
+      .window strong {
+        color: var(--ink);
+        display: block;
+        font: 500 32px/1.4 var(--mono);
+        letter-spacing: -0.06em;
+      }
+      .window .scale {
+        font: 10px var(--mono);
+        margin-top: 6px;
+      }
+      .sectionhead {
+        padding: 16px 0;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-top: 1px solid var(--line);
+      }
+      .sectionhead h2 {
+        font-size: 22px;
+      }
+      .sectionhead .label {
+        color: var(--muted);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px;
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        overflow: hidden;
+        background: var(--paper);
+      }
+      .card:hover {
+        border-color: var(--green);
+      }
+      .art {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 254px;
+        overflow: hidden;
+        isolation: isolate;
+      }
+      .art-phone {
+        background: var(--stage);
+        align-items: flex-end;
+      }
+      .smallphone {
+        width: 193px;
+        height: 231px;
+        margin-bottom: -6px;
+        background: var(--paper);
+        border: 6px solid var(--night);
+        border-bottom: none;
+        border-radius: 31px 31px 0 0;
+        padding: 8px 14px;
+        text-align: center;
+        box-shadow: 9px 8px 0 #23362817;
+      }
+      .smallphone .island {
+        width: 48px;
+        height: 10px;
+        background: var(--night);
+        margin: 0 auto 13px;
+        border-radius: 20px;
+      }
+      .smallphone .dial {
+        width: 123px;
+        margin: 3px auto;
+      }
+      .smallphone .dial-time {
+        font-size: 22px;
+      }
+      .smallphone b {
+        font-size: 17px;
+        letter-spacing: -0.05em;
+      }
+      .smallphone .label {
+        font-size: 8px;
+      }
+      .art-computer {
+        background: var(--desk);
+      }
+      .mini-terminal {
+        background: var(--night);
+        color: var(--chalk);
+        width: 84%;
+        max-width: 335px;
+        border-radius: 9px;
+        box-shadow: 7px 8px 0 #13201718;
+        font: 11px/1.9 var(--mono);
+      }
+      .mini-cap {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 9px 12px;
+        border-bottom: 1px solid #45554a;
+        color: var(--dim);
+        font-size: 9px;
+      }
+      .mini-cap i {
+        width: 6px;
+        height: 6px;
+        border: 1px solid var(--dim);
+        border-radius: 50%;
+      }
+      .mini-cap span {
+        margin-left: auto;
+      }
+      .mini-body {
+        padding: 17px 13px;
+      }
+      .mini-body em {
+        color: var(--active);
+        font-style: normal;
+      }
+      .mini-body .bar {
+        background: #38483c;
+        margin: 8px 0 9px;
+      }
+      .mini-body .bar i {
+        background: var(--active);
+      }
+      .art-site {
+        background: var(--night);
+        color: var(--chalk);
+      }
+      .mini-site {
+        width: 84%;
+        padding: 14px 0;
+        border-top: 1px solid #83948a;
+        border-bottom: 1px solid #83948a;
+      }
+      .mini-site .label {
+        color: var(--dim);
+      }
+      .mini-site strong {
+        display: block;
+        font-size: clamp(29px, 3vw, 43px);
+        line-height: 1;
+        letter-spacing: -0.07em;
+        font-weight: 530;
+        margin: 14px 0 12px;
+      }
+      .mini-site .ruler {
+        color: var(--active);
+      }
+      .cardbody {
+        padding: 22px;
+        flex: 1;
+      }
+      .cardbody h3 {
+        font-size: 27px;
+      }
+      .cardbody p {
+        font-size: 15px;
+        color: var(--muted);
+        margin-top: 10px;
+        max-width: 32ch;
+      }
+      .circle-arrow {
+        width: 33px;
+        height: 33px;
+        border: 1px solid var(--line);
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+      }
+      .circle-arrow .icon {
+        width: 16px;
+      }
+      .notes {
+        margin-top: 23px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .notes:hover {
+        color: var(--green);
+      }
+      @media (max-width: 880px) {
+        .indexhero {
+          grid-template-columns: 1fr 180px;
+        }
+        .cards {
+          gap: 10px;
+        }
+        .cardbody {
+          padding: 14px;
+        }
+        .art {
+          height: 225px;
+        }
+        .smallphone {
+          width: 173px;
+          height: 209px;
+        }
+        .smallphone .dial {
+          width: 105px;
+        }
+      }
+      @media (max-width: 700px) {
+        .indexhero {
+          grid-template-columns: 1fr;
+          padding: 43px 0 32px;
+        }
+        .window {
+          display: none;
+        }
+        .cards {
+          grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, 265px), 1fr)
+          );
+          gap: 16px;
+        }
+        .art {
+          height: 215px;
+        }
+        .mini-site {
+          max-width: 320px;
+        }
+        .cardbody {
+          padding: 18px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="brand" href="index.html"
+          ><span class="brandmark"
+            ><svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+              /></svg></span
+          ><span>secret-agent</span></a
+        >
+        <nav aria-label="Surfaces">
+          <a href="index.html" aria-current="page">Overview</a
+          ><a href="phone.html">Phone</a><a href="computer.html">Computer</a
+          ><a href="landing.html">Website</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap" id="main">
+      <section class="indexhero">
+        <div>
+          <div class="eyebrow label">Interface collection</div>
+          <h1>Access, on a timer.</h1>
+          <p class="lede">
+            A phone-held vault for AI coding agents. Explore the interfaces
+            behind a request, an approval, and a lease that expires.
+          </p>
+        </div>
+        <aside class="window">
+          <div class="label">Example lease window</div>
+          <strong>00:15:00</strong>
+          <div class="ruler" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+            ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+            ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+            ><i></i><i></i><i></i><i></i>
+          </div>
+          <div class="between scale">
+            <span>ISSUED</span><span>EXPIRES</span>
+          </div>
+        </aside>
+      </section>
+      <section>
+        <div class="sectionhead">
+          <h2>Product surfaces</h2>
+          <span class="label">3 views</span>
+        </div>
+        <div class="cards">
+          <a class="card" href="phone.html"
+            ><div class="art art-phone" aria-hidden="true">
+              <div class="smallphone">
+                <div class="island"></div>
+                <span class="label">Active lease</span>
+                <div class="dial">
+                  <svg viewBox="0 0 120 120" aria-hidden="true">
+                    <g class="ticks" stroke="currentColor">
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(0 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(6 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(12 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(18 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(24 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(30 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(36 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(42 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(48 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(54 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(60 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(66 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(72 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(78 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(84 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(90 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(96 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(102 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(108 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(114 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(120 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(126 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(132 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(138 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(144 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(150 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(156 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(162 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(168 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(174 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(180 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(186 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(192 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(198 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(204 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(210 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(216 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(222 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(228 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(234 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(240 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(246 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(252 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(258 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(264 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(270 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(276 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(282 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(288 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(294 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(300 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(306 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(312 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(318 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(324 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(330 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(336 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(342 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(348 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(354 60 60)"
+                      />
+                    </g>
+                    <g fill="none" stroke-width="5">
+                      <circle class="track" cx="60" cy="60" r="46" />
+                      <circle
+                        class="arc"
+                        cx="60"
+                        cy="60"
+                        r="46"
+                        pathLength="100"
+                        stroke-dasharray="85 100"
+                        transform="rotate(-90 60 60)"
+                        stroke-linecap="round"
+                      />
+                    </g>
+                  </svg>
+                  <div class="dialcore">
+                    <span class="dial-time">12:48</span>
+                  </div>
+                </div>
+                <b>stripe.prod</b>
+              </div>
+            </div>
+            <div class="cardbody">
+              <div class="between">
+                <h3>Phone app</h3>
+                <span class="circle-arrow"
+                  ><svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M6 18 18 6M6 6h12v12" /></svg
+                ></span>
+              </div>
+              <p>Approve a request, set its lease, and see who used it.</p>
+            </div></a
+          ><a class="card" href="computer.html"
+            ><div class="art art-computer" aria-hidden="true">
+              <div class="mini-terminal">
+                <div class="mini-cap">
+                  <i></i><i></i><i></i><span>zsh</span>
+                </div>
+                <div class="mini-body">
+                  $ secret-agent status<br /><em>● daemon connected</em
+                  ><br />stripe.prod &nbsp; 12:48
+                  <div class="bar"><i></i></div>
+                  › waiting for phone ▍
+                </div>
+              </div>
+            </div>
+            <div class="cardbody">
+              <div class="between">
+                <h3>Computer</h3>
+                <span class="circle-arrow"
+                  ><svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M6 18 18 6M6 6h12v12" /></svg
+                ></span>
+              </div>
+              <p>Follow requests and leases from the menu bar or terminal.</p>
+            </div></a
+          ><a class="card" href="landing.html"
+            ><div class="art art-site" aria-hidden="true">
+              <div class="mini-site">
+                <span class="label">secret-agent</span
+                ><strong>Access with<br />a time limit.</strong>
+                <div class="ruler" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+                  ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+                  ><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+                  ><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+              </div>
+            </div>
+            <div class="cardbody">
+              <div class="between">
+                <h3>Project website</h3>
+                <span class="circle-arrow"
+                  ><svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M6 18 18 6M6 6h12v12" /></svg
+                ></span>
+              </div>
+              <p>
+                Explore the security model, hosting options, and agent setup.
+              </p>
+            </div></a
+          >
+        </div>
+        <a class="notes" href="DESIGN_NOTES.md"
+          ><svg
+            class="icon"
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M6 3h9l4 4v14H6zM9 11h7m-7 4h7" />
+          </svg>
+          Design notes
+          <svg
+            class="icon"
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M5 12h14m-6-6 6 6-6 6" /></svg
+        ></a>
+      </section>
+    </main>
+    <footer class="wrap">
+      <span
+        >secret-agent <span aria-hidden="true">/</span> Design collection</span
+      ><a href="phone.html">Explore the phone app ↗</a>
+    </footer>
+  </body>
+</html>

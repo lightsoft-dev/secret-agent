@@ -1,0 +1,2341 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Phone app · secret-agent</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f2;
+        --paper: #fffffb;
+        --ink: #192820;
+        --muted: #556459;
+        --line: #cbd2c8;
+        --wash: #e9eee6;
+        --green: #136649;
+        --active: #a6f2c3;
+        --on-active: #153624;
+        --soft: #def1df;
+        --warn: #8a4b13;
+        --warm: #fff0d9;
+        --stage: #c8decd;
+        --desk: #d7dbd0;
+        --frame: #27352d;
+        --night: #182820;
+        --chalk: #f2f6ed;
+        --dim: #b9c9bc;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131b16;
+          --paper: #1b261e;
+          --ink: #f0f4e9;
+          --muted: #b1c1b3;
+          --line: #3b4b40;
+          --wash: #27352c;
+          --green: #a6f2c3;
+          --soft: #294335;
+          --warn: #f5be81;
+          --warm: #382c1e;
+          --stage: #314c3e;
+          --desk: #3f493f;
+          --frame: #536259;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.5 var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        background: none;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid var(--green);
+        outline-offset: 3px;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      figure,
+      dl,
+      dd,
+      pre {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        line-height: 1.09;
+        letter-spacing: -0.045em;
+      }
+      h1 {
+        font-size: clamp(46px, 6.1vw, 88px);
+        font-weight: 580;
+        letter-spacing: -0.055em;
+      }
+      h2 {
+        font-size: clamp(30px, 4vw, 52px);
+        font-weight: 590;
+      }
+      h3 {
+        font-size: 22px;
+        font-weight: 620;
+      }
+      .wrap {
+        width: min(1264px, 90%);
+        margin: auto;
+      }
+      .icon {
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        flex: none;
+        vertical-align: middle;
+      }
+      .brand,
+      .row,
+      .between,
+      .actions {
+        display: flex;
+        align-items: center;
+      }
+      .row,
+      .actions {
+        gap: 10px;
+      }
+      .between {
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .brand {
+        gap: 10px;
+        font-size: 22px;
+        letter-spacing: -0.06em;
+        font-weight: 690;
+        line-height: 1;
+      }
+      .brandmark {
+        width: 33px;
+        height: 33px;
+        border-radius: 9px;
+        background: var(--night);
+        color: var(--active);
+        display: inline-grid;
+        place-items: center;
+      }
+      .brandmark .icon {
+        width: 24px;
+        height: 24px;
+      }
+      .mast {
+        border-bottom: 1px solid var(--line);
+      }
+      .mastin {
+        min-height: 78px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 22px;
+      }
+      .mast nav {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+      .mast nav a {
+        font-size: 14px;
+        padding: 8px 13px;
+        border-radius: 6px;
+        color: var(--muted);
+      }
+      .mast nav a[aria-current],
+      .mast nav a:hover {
+        color: var(--ink);
+        background: var(--wash);
+      }
+      .mono,
+      code,
+      pre,
+      .label,
+      .dial-time {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .label {
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        font-weight: 650;
+        text-transform: uppercase;
+        line-height: 1.5;
+      }
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: var(--muted);
+        margin-bottom: 20px;
+      }
+      .eyebrow:before {
+        content: "";
+        width: 20px;
+        height: 2px;
+        background: var(--green);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .green {
+        color: var(--green);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .lede {
+        font-size: clamp(16px, 1.45vw, 20px);
+        line-height: 1.5;
+        color: var(--muted);
+        max-width: 57ch;
+      }
+      .hero {
+        padding: 60px 0 40px;
+      }
+      .hero .lede {
+        margin-top: 15px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--paper);
+        font-weight: 620;
+        font-size: 14px;
+        min-height: 44px;
+        padding: 9px 14px;
+      }
+      .primary {
+        background: var(--active);
+        border-color: var(--active);
+        color: var(--on-active);
+      }
+      .btn:hover {
+        filter: brightness(0.96);
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.58;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 7px;
+        color: var(--green);
+        background: var(--soft);
+        border-radius: 4px;
+        font: 600 10px/1.4 var(--mono);
+      }
+      .tag.warning {
+        color: var(--warn);
+        background: var(--warm);
+      }
+      .dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        border-radius: 50%;
+      }
+      .panel {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      .bar {
+        height: 5px;
+        background: var(--line);
+        overflow: hidden;
+        border-radius: 10px;
+      }
+      .bar i {
+        display: block;
+        width: var(--pct, 85%);
+        height: 100%;
+        background: var(--green);
+      }
+      footer.wrap {
+        margin-top: 60px;
+        padding: 20px 0 30px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer a:hover {
+        text-decoration: underline;
+      }
+      .skip {
+        position: absolute;
+        left: 10px;
+        top: -100px;
+        background: var(--paper);
+        padding: 8px;
+        z-index: 10;
+      }
+      .skip:focus {
+        top: 10px;
+      }
+      @media (max-width: 660px) {
+        .wrap {
+          width: calc(100% - 32px);
+        }
+        .mastin {
+          min-height: 0;
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 10px;
+          padding: 16px 0 8px;
+        }
+        .mast nav {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .mast nav a {
+          padding: 8px;
+        }
+        .hero {
+          padding: 38px 0 28px;
+        }
+        footer.wrap {
+          margin-top: 36px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      .dial {
+        position: relative;
+        aspect-ratio: 1;
+        width: 100%;
+        color: var(--green);
+      }
+      .dial > svg {
+        display: block;
+        width: 100%;
+      }
+      .ticks {
+        opacity: 0.65;
+      }
+      .track {
+        stroke: currentColor;
+        opacity: 0.18;
+      }
+      .arc {
+        stroke: currentColor;
+      }
+      .dialcore {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .dial-time {
+        font-size: clamp(22px, 3vw, 42px);
+        letter-spacing: -0.07em;
+        line-height: 1.1;
+      }
+
+      .gallery {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr));
+        gap: 34px 20px;
+      }
+      .phonefig {
+        min-width: 0;
+      }
+      .phonefig figcaption {
+        font-size: 14px;
+        color: var(--muted);
+        margin: 10px 2px;
+      }
+      .device {
+        max-width: 390px;
+        min-height: 817px;
+        margin: 0 auto;
+        border: 5px solid var(--frame);
+        border-radius: 38px;
+        background: var(--paper);
+        padding: 0 19px;
+        display: flex;
+        flex-direction: column;
+        box-shadow: 0 4px 0 var(--line);
+      }
+      .statusbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 13px 5px 9px;
+        position: relative;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .statusbar:after {
+        content: "";
+        width: 55px;
+        height: 13px;
+        border-radius: 12px;
+        background: var(--frame);
+        position: absolute;
+        left: 50%;
+        transform: translateX(-50%);
+      }
+      .statusbar .icon {
+        width: 16px;
+        height: 14px;
+      }
+      .apphead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding: 11px 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .apphead .row {
+        gap: 6px;
+      }
+      .apphead .icon {
+        width: 16px;
+      }
+      .screenbody {
+        padding: 22px 0 14px;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+        min-width: 0;
+      }
+      .screenbody h2 {
+        font-size: 29px;
+      }
+      .screenbody h3 {
+        font-size: 17px;
+        letter-spacing: -0.03em;
+      }
+      .screenbody p,
+      .screenbody dd,
+      .screenbody select {
+        font-size: 14px;
+      }
+      .screenbody .btn,
+      .screenbody select,
+      .screenbody summary {
+        min-height: 44px;
+      }
+      .secret {
+        font: 600 21px/1.2 var(--mono);
+        letter-spacing: -0.07em;
+      }
+      .operation {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        margin-top: 9px;
+      }
+      .opicon {
+        width: 33px;
+        height: 33px;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+      }
+      .operation p {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      .facts {
+        border-block: 1px solid var(--line);
+        padding: 6px 0;
+      }
+      .facts > div {
+        display: grid;
+        grid-template-columns: 66px 1fr;
+        gap: 6px;
+        padding: 5px 0;
+      }
+      .facts dt {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .facts dd {
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+      }
+      .facts small,
+      .leasecard small,
+      .item small {
+        display: block;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .facts .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--green);
+      }
+      .reason {
+        padding: 11px 12px 12px;
+        border-left: 3px solid var(--warn);
+        background: var(--warm);
+        border-radius: 0 6px 6px 0;
+      }
+      .reason .label {
+        color: var(--warn);
+      }
+      .reason p {
+        margin-top: 5px;
+      }
+      .choices {
+        border: 0;
+        padding: 0;
+        margin: 0;
+      }
+      .choices legend {
+        font-size: 15px;
+        font-weight: 650;
+        margin-bottom: 7px;
+      }
+      .segments {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 3px;
+      }
+      .segments label {
+        position: relative;
+        min-width: 0;
+      }
+      .segments input {
+        position: absolute;
+        opacity: 0;
+      }
+      .segments span {
+        min-height: 44px;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        font-size: 12px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .segments input:checked + span {
+        background: var(--soft);
+        color: var(--green);
+        border-color: var(--green);
+        font-weight: 700;
+      }
+      .segments input:disabled + span {
+        color: var(--muted);
+        background: var(--wash);
+        text-decoration: line-through;
+        cursor: default;
+      }
+      .segments input:focus-visible + span {
+        outline: 3px solid var(--green);
+        outline-offset: 2px;
+      }
+      .hint {
+        font-size: 12px !important;
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      .stack {
+        display: grid;
+        gap: 6px;
+        margin-top: auto;
+      }
+      .home {
+        background: var(--ink);
+        width: 83px;
+        height: 4px;
+        border-radius: 8px;
+        margin: 8px auto;
+      }
+      .screenbody .msg:empty {
+        display: none;
+      }
+      .msg {
+        color: var(--green);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .leasecard {
+        padding: 14px 0 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .leasecard:first-of-type {
+        padding-top: 0;
+      }
+      .leasecard .dial {
+        width: 82px;
+        flex: none;
+      }
+      .leasecard .dial-time {
+        font-size: 14px;
+        letter-spacing: -0.045em;
+      }
+      .leasecard .row {
+        align-items: center;
+      }
+      .leasecard strong {
+        font: 600 16px var(--mono);
+        letter-spacing: -0.05em;
+      }
+      .leasecard .between {
+        margin-top: 8px;
+      }
+      .leasecard .btn {
+        padding: 5px 12px;
+      }
+      .subhead {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        justify-content: space-between;
+      }
+      .subhead .btn {
+        white-space: nowrap;
+      }
+      .policy {
+        border: 1px solid var(--line);
+        padding: 12px;
+        border-radius: 9px;
+      }
+      .policy label {
+        display: block;
+        font-size: 14px;
+        font-weight: 600;
+        margin: 10px 0 4px;
+      }
+      .policy select {
+        width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--paper);
+        padding: 5px 9px;
+      }
+      .timeline {
+        padding: 0;
+        margin: 0;
+        list-style: none;
+      }
+      .timeline li {
+        display: flex;
+        gap: 13px;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--line);
+        align-items: flex-start;
+      }
+      .eventicon {
+        width: 30px;
+        height: 30px;
+        border: 1px solid var(--line);
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+      }
+      .eventicon .icon {
+        width: 15px;
+      }
+      .timeline time {
+        display: block;
+        font: 11px var(--mono);
+        color: var(--muted);
+        margin: 4px 0;
+      }
+      .timeline b {
+        font-size: 15px;
+      }
+      .timeline p {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 14px;
+      }
+      .item .icon {
+        color: var(--muted);
+      }
+      .item small {
+        font-size: 12px;
+      }
+      details summary {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--green);
+        font-weight: 620;
+        font-size: 14px;
+      }
+      details summary::-webkit-details-marker {
+        display: none;
+      }
+      .pair,
+      .recovery {
+        padding: 13px;
+        border-radius: 8px;
+        background: var(--wash);
+      }
+      .pair code,
+      .recovery code {
+        display: block;
+        line-height: 1.75;
+        margin-top: 7px;
+        letter-spacing: 0.05em;
+      }
+      .introart {
+        margin: 24px auto;
+        width: 150px;
+      }
+      .introart .icon {
+        width: 35px;
+        height: 35px;
+      }
+      .recbody {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      .recovery code {
+        overflow-wrap: anywhere;
+        font-size: 17px;
+      }
+      .groupnote {
+        font-size: 13px;
+        color: var(--muted);
+        margin: 22px 0 0;
+        max-width: 90ch;
+      }
+      @media (max-width: 700px) {
+        .gallery {
+          grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, 290px), 1fr)
+          );
+        }
+        .device {
+          min-height: 790px;
+        }
+        .phonefig figcaption {
+          max-width: 390px;
+          margin: 10px auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="brand" href="index.html"
+          ><span class="brandmark"
+            ><svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+              /></svg></span
+          ><span>secret-agent</span></a
+        >
+        <nav aria-label="Surfaces">
+          <a href="index.html">Overview</a
+          ><a href="phone.html" aria-current="page">Phone</a
+          ><a href="computer.html">Computer</a
+          ><a href="landing.html">Website</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap" id="main">
+      <div class="hero">
+        <div class="eyebrow label">Phone app</div>
+        <h1>The approval desk.</h1>
+        <p class="lede">
+          Review the operation, choose how long access lasts, and approve it on
+          the phone that holds the key.
+        </p>
+      </div>
+      <div class="gallery">
+        <figure class="phonefig">
+          <div class="device">
+            <div class="statusbar" aria-hidden="true">
+              9:41<span
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 18v-3m5 3v-6m5 6V9m5 9V6" stroke-width="3" /></svg
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" /></svg
+              ></span>
+            </div>
+            <div class="apphead">
+              <span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                secret-agent</span
+              ><span>Studio vault</span>
+            </div>
+            <section class="screenbody">
+              <h2>Approve access?</h2>
+              <div>
+                <span class="tag warning">Production</span>
+                <div class="operation">
+                  <span class="opicon"
+                    ><svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <circle cx="8" cy="9" r="5" />
+                      <path d="m12 12 8 8 2-2-2-2 1-1-2-2-1 1" />
+                      <circle cx="7" cy="8" r=".7" /></svg
+                  ></span>
+                  <div>
+                    <div class="secret">stripe.prod</div>
+                    <p>HTTP · GET api.stripe.com/v1/balance</p>
+                  </div>
+                </div>
+              </div>
+              <dl class="facts">
+                <div>
+                  <dt>Agent</dt>
+                  <dd>
+                    Claude Code<small class="mono"
+                      >session c7a2 · PID 4182</small
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Computer</dt>
+                  <dd>
+                    <svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="m12 2 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z" />
+                      <path d="m8 11 3 3 5-5" />
+                    </svg>
+                    Atlas MacBook<small>Verified computer</small>
+                  </dd>
+                </div>
+              </dl>
+              <div class="reason">
+                <span class="label">Reason written by the agent</span>
+                <p>
+                  “Check the live balance before I reconcile today’s payouts.”
+                </p>
+              </div>
+              <fieldset class="choices">
+                <legend>Allow access for</legend>
+                <div class="segments">
+                  <label
+                    ><input type="radio" name="lease" value="Once" /><span
+                      >Once</span
+                    ></label
+                  ><label
+                    ><input
+                      type="radio"
+                      name="lease"
+                      value="15 min"
+                      checked
+                    /><span>15 min</span></label
+                  ><label
+                    ><input
+                      type="radio"
+                      name="lease"
+                      value="1 h"
+                      disabled
+                    /><span>1 h</span></label
+                  ><label
+                    ><input
+                      type="radio"
+                      name="lease"
+                      value="This session"
+                      disabled
+                    /><span>This session</span></label
+                  >
+                </div>
+                <p class="hint">Maximum for this key · 15 minutes</p>
+              </fieldset>
+              <div class="stack" id="approval">
+                <button
+                  type="button"
+                  class="btn primary"
+                  data-decision="approve"
+                >
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M8 9v2m8-2v2m-4-2v4h-1m-3 3q4 3 8 0"
+                    /></svg
+                  >Approve with Face ID</button
+                ><button type="button" class="btn" data-decision="deny">
+                  Deny
+                </button>
+                <p class="msg" role="status"></p>
+              </div>
+            </section>
+            <div class="home" aria-hidden="true"></div>
+          </div>
+          <figcaption>
+            Request review · identity, operation, and lease limit.
+          </figcaption>
+        </figure>
+        <figure class="phonefig">
+          <div class="device">
+            <div class="statusbar" aria-hidden="true">
+              9:41<span
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 18v-3m5 3v-6m5 6V9m5 9V6" stroke-width="3" /></svg
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" /></svg
+              ></span>
+            </div>
+            <div class="apphead">
+              <span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                secret-agent</span
+              ><span>Studio vault</span>
+            </div>
+            <section class="screenbody">
+              <div class="subhead">
+                <h2>Active leases</h2>
+                <button type="button" class="btn" id="revoke-all">
+                  Revoke all
+                </button>
+              </div>
+              <article class="leasecard" data-left="768" data-total="900">
+                <div class="row">
+                  <div class="dial">
+                    <svg viewBox="0 0 120 120" aria-hidden="true">
+                      <g class="ticks" stroke="currentColor"></g>
+                      <g fill="none" stroke-width="5">
+                        <circle class="track" cx="60" cy="60" r="46" />
+                        <circle
+                          class="arc"
+                          cx="60"
+                          cy="60"
+                          r="46"
+                          pathLength="100"
+                          stroke-dasharray="85.33333333333334 100"
+                          transform="rotate(-90 60 60)"
+                          stroke-linecap="round"
+                        />
+                      </g>
+                    </svg>
+                    <div class="dialcore">
+                      <span class="dial-time">12:48</span>
+                    </div>
+                  </div>
+                  <div>
+                    <strong>stripe.prod</strong><small>Atlas MacBook</small
+                    ><small>Claude Code · c7a2</small>
+                  </div>
+                </div>
+                <div class="between">
+                  <small data-uses>3 uses so far</small
+                  ><button
+                    type="button"
+                    class="btn"
+                    aria-label="Revoke stripe.prod"
+                    data-revoke
+                  >
+                    Revoke
+                  </button>
+                </div>
+              </article>
+              <article class="leasecard" data-left="346" data-total="900">
+                <div class="row">
+                  <div class="dial">
+                    <svg viewBox="0 0 120 120" aria-hidden="true">
+                      <g class="ticks" stroke="currentColor"></g>
+                      <g fill="none" stroke-width="5">
+                        <circle class="track" cx="60" cy="60" r="46" />
+                        <circle
+                          class="arc"
+                          cx="60"
+                          cy="60"
+                          r="46"
+                          pathLength="100"
+                          stroke-dasharray="38.44444444444444 100"
+                          transform="rotate(-90 60 60)"
+                          stroke-linecap="round"
+                        />
+                      </g>
+                    </svg>
+                    <div class="dialcore">
+                      <span class="dial-time">05:46</span>
+                    </div>
+                  </div>
+                  <div>
+                    <strong>deploy.read</strong><small>Atlas MacBook</small
+                    ><small>Codex · b841</small>
+                  </div>
+                </div>
+                <div class="between">
+                  <small data-uses>1 use so far</small
+                  ><button
+                    type="button"
+                    class="btn"
+                    aria-label="Revoke deploy.read"
+                    data-revoke
+                  >
+                    Revoke
+                  </button>
+                </div>
+              </article>
+              <p class="msg" id="lease-msg" role="status"></p>
+            </section>
+            <div class="home" aria-hidden="true"></div>
+          </div>
+          <figcaption>
+            Lease control · remaining time and immediate revocation.
+          </figcaption>
+        </figure>
+        <figure class="phonefig">
+          <div class="device">
+            <div class="statusbar" aria-hidden="true">
+              9:41<span
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 18v-3m5 3v-6m5 6V9m5 9V6" stroke-width="3" /></svg
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" /></svg
+              ></span>
+            </div>
+            <div class="apphead">
+              <span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                secret-agent</span
+              ><span>Studio vault</span>
+            </div>
+            <section class="screenbody">
+              <h2>Confirm new key</h2>
+              <div class="operation">
+                <span class="opicon"
+                  ><svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="8" cy="9" r="5" />
+                    <path d="m12 12 8 8 2-2-2-2 1-1-2-2-1 1" />
+                    <circle cx="7" cy="8" r=".7" /></svg
+                ></span>
+                <div>
+                  <div class="secret">aws.audit</div>
+                  <p>Registered on Atlas MacBook</p>
+                </div>
+              </div>
+              <dl class="facts">
+                <div>
+                  <dt>Type</dt>
+                  <dd>API secret</dd>
+                </div>
+                <div>
+                  <dt>Source</dt>
+                  <dd>
+                    <svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="m12 2 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z" />
+                      <path d="m8 11 3 3 5-5" />
+                    </svg>
+                    Verified extension<small
+                      >Captured from console.aws.amazon.com</small
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Value hint</dt>
+                  <dd>
+                    40 characters<small>Ends in <code>7Q2M</code></small>
+                  </dd>
+                </div>
+              </dl>
+              <div class="policy">
+                <h3>Proposed policy</h3>
+                <label for="maxlease">Maximum lease</label
+                ><select id="maxlease">
+                  <option>Once</option>
+                  <option>15 minutes</option>
+                  <option selected>1 hour</option></select
+                ><label for="usemode">Allowed use</label
+                ><select id="usemode">
+                  <option>HTTP only</option>
+                  <option selected>HTTP and command</option>
+                </select>
+                <p class="hint">Tighten either limit before storing.</p>
+              </div>
+              <div class="stack">
+                <button type="button" class="btn primary" id="store-key">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M8 9v2m8-2v2m-4-2v4h-1m-3 3q4 3 8 0"
+                    /></svg
+                  >Store with Face ID
+                </button>
+                <p class="msg" id="store-msg" role="status"></p>
+              </div>
+            </section>
+            <div class="home" aria-hidden="true"></div>
+          </div>
+          <figcaption>
+            Key registration · verified origin and editable limits.
+          </figcaption>
+        </figure>
+        <figure class="phonefig">
+          <div class="device">
+            <div class="statusbar" aria-hidden="true">
+              9:41<span
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 18v-3m5 3v-6m5 6V9m5 9V6" stroke-width="3" /></svg
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" /></svg
+              ></span>
+            </div>
+            <div class="apphead">
+              <span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                secret-agent</span
+              ><span>Studio vault</span>
+            </div>
+            <section class="screenbody">
+              <h2>Activity</h2>
+              <span class="label muted">Today · local time</span>
+              <ol class="timeline">
+                <li>
+                  <span class="eventicon"
+                    ><svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <rect x="2" y="4" width="20" height="16" rx="3" />
+                      <path d="m6 9 3 3-3 3m6 0h5" /></svg
+                  ></span>
+                  <div>
+                    <time>09:41</time><b>HTTP use</b>
+                    <p>
+                      stripe.prod · GET /v1/balance<br />Claude Code · Atlas
+                      MacBook
+                    </p>
+                  </div>
+                </li>
+                <li>
+                  <span class="eventicon"
+                    ><svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="m5 12 4 4 10-10" /></svg
+                  ></span>
+                  <div>
+                    <time>09:39</time><b>Lease approved</b>
+                    <p>stripe.prod · 15 minutes<br />Studio iPhone · Face ID</p>
+                  </div>
+                </li>
+                <li>
+                  <span class="eventicon"
+                    ><svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="m6 6 12 12M18 6 6 18" /></svg
+                  ></span>
+                  <div>
+                    <time>09:32</time><b>Request denied</b>
+                    <p>
+                      deploy.write · SSH to build-02<br />Codex · Atlas MacBook
+                    </p>
+                  </div>
+                </li>
+                <li>
+                  <span class="eventicon"
+                    ><svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <circle cx="12" cy="14" r="8" />
+                      <path d="M9 2h6m-3 0v4m0 4v4l3 2m3-9 2-2" /></svg
+                  ></span>
+                  <div>
+                    <time>09:18</time><b>Lease expired</b>
+                    <p>deploy.read · 4 uses<br />Codex · Studio Linux</p>
+                  </div>
+                </li>
+              </ol>
+            </section>
+            <div class="home" aria-hidden="true"></div>
+          </div>
+          <figcaption>Audit trail · uses, decisions, and expiry.</figcaption>
+        </figure>
+        <figure class="phonefig">
+          <div class="device">
+            <div class="statusbar" aria-hidden="true">
+              9:41<span
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 18v-3m5 3v-6m5 6V9m5 9V6" stroke-width="3" /></svg
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" /></svg
+              ></span>
+            </div>
+            <div class="apphead">
+              <span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                secret-agent</span
+              ><span>Studio vault</span>
+            </div>
+            <section class="screenbody">
+              <h2>Devices &amp; members</h2>
+              <section>
+                <h3>Computers</h3>
+                <div class="item">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="3" y="4" width="18" height="13" rx="2" />
+                    <path d="M8 21h8m-4-4v4" />
+                  </svg>
+                  <div>
+                    <b>Atlas MacBook</b><small>Verified · online</small>
+                  </div>
+                </div>
+                <div class="item">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="2" y="4" width="20" height="16" rx="3" />
+                    <path d="m6 9 3 3-3 3m6 0h5" />
+                  </svg>
+                  <div>
+                    <b>Studio Linux</b><small>Verified · last seen 09:18</small>
+                  </div>
+                </div>
+                <details open>
+                  <summary>
+                    <svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                    Add a computer
+                  </summary>
+                  <div class="pair">
+                    <p>
+                      Compare this fingerprint on both devices before pairing.
+                    </p>
+                    <code>AF31 89CD 7B20 5E46</code>
+                  </div>
+                </details>
+              </section>
+              <section>
+                <h3>Phones</h3>
+                <div class="item">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="6" y="2" width="12" height="20" rx="3" />
+                    <path d="M10 18h4" />
+                  </svg>
+                  <div>
+                    <b>Studio iPhone</b><small>This phone · vault owner</small>
+                  </div>
+                </div>
+              </section>
+              <section>
+                <h3>Members</h3>
+                <div class="item">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
+                  </svg>
+                  <div><b>Alex Morgan</b><small>Owner</small></div>
+                </div>
+                <div class="item">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
+                  </svg>
+                  <div><b>Sam Lee</b><small>Approver</small></div>
+                </div>
+              </section>
+            </section>
+            <div class="home" aria-hidden="true"></div>
+          </div>
+          <figcaption>
+            Vault membership · paired devices, roles, and fingerprints.
+          </figcaption>
+        </figure>
+        <figure class="phonefig">
+          <div class="device">
+            <div class="statusbar" aria-hidden="true">
+              9:41<span
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 18v-3m5 3v-6m5 6V9m5 9V6" stroke-width="3" /></svg
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" /></svg
+              ></span>
+            </div>
+            <div class="apphead">
+              <span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                secret-agent</span
+              ><span>Studio vault</span>
+            </div>
+            <section class="screenbody">
+              <h2>Create your vault</h2>
+              <div class="introart">
+                <div class="dial">
+                  <svg viewBox="0 0 120 120" aria-hidden="true">
+                    <g class="ticks" stroke="currentColor">
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(0 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(6 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(12 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(18 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(24 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(30 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(36 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(42 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(48 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(54 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(60 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(66 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(72 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(78 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(84 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(90 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(96 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(102 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(108 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(114 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(120 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(126 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(132 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(138 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(144 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(150 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(156 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(162 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(168 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(174 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(180 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(186 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(192 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(198 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(204 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(210 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(216 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(222 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(228 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(234 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(240 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(246 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(252 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(258 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(264 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(270 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(276 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(282 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(288 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(294 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(300 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(306 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(312 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(318 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(324 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="9"
+                        transform="rotate(330 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(336 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(342 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(348 60 60)"
+                      />
+                      <line
+                        x1="60"
+                        y1="3"
+                        x2="60"
+                        y2="6"
+                        transform="rotate(354 60 60)"
+                      />
+                    </g>
+                    <g fill="none" stroke-width="5">
+                      <circle class="track" cx="60" cy="60" r="46" />
+                      <circle
+                        class="arc"
+                        cx="60"
+                        cy="60"
+                        r="46"
+                        pathLength="100"
+                        stroke-dasharray="75 100"
+                        transform="rotate(-90 60 60)"
+                        stroke-linecap="round"
+                      />
+                    </g>
+                  </svg>
+                  <div class="dialcore">
+                    <svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <rect x="5" y="10" width="14" height="11" rx="2" />
+                      <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+                    </svg>
+                  </div>
+                </div>
+              </div>
+              <h3>The key starts here.</h3>
+              <p>
+                This phone creates and holds the vault’s master key in its
+                Secure Enclave. Paired computers request access from this phone.
+              </p>
+              <div class="stack">
+                <button type="button" class="btn primary" id="create-vault">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M8 3H4v4m12-4h4v4M4 17v4h4m12-4v4h-4M8 9v2m8-2v2m-4-2v4h-1m-3 3q4 3 8 0"
+                    /></svg
+                  >Create vault on this phone
+                </button>
+                <p class="msg" id="create-msg" role="status"></p>
+              </div>
+            </section>
+            <div class="home" aria-hidden="true"></div>
+          </div>
+          <figcaption>First run · create the vault on the phone.</figcaption>
+        </figure>
+        <figure class="phonefig">
+          <div class="device">
+            <div class="statusbar" aria-hidden="true">
+              9:41<span
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 18v-3m5 3v-6m5 6V9m5 9V6" stroke-width="3" /></svg
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" /></svg
+              ></span>
+            </div>
+            <div class="apphead">
+              <span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                secret-agent</span
+              ><span>Studio vault</span>
+            </div>
+            <section class="screenbody">
+              <h2>Save your recovery code</h2>
+              <p>
+                Write down all 13 groups in order. This is the only time the
+                code is shown.
+              </p>
+              <div class="recovery">
+                <span class="label">Example recovery code</span
+                ><code id="recovery-code"
+                  >K7MR Q9XF T4NC V8PA H2DW 6JYS E3LB U5GZ R7QK M4XT P8VN W2FA
+                  D6HC</code
+                >
+              </div>
+              <div class="recbody">
+                <h3>Keep it offline</h3>
+                <p class="hint">
+                  Store the code somewhere you can reach if you lose this phone.
+                </p>
+              </div>
+              <div class="stack">
+                <button type="button" class="btn primary" id="saved-code">
+                  <svg
+                    class="icon"
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="m5 12 4 4 10-10" /></svg
+                  >I’ve saved the code
+                </button>
+                <p class="msg" id="recovery-msg" role="status"></p>
+              </div>
+            </section>
+            <div class="home" aria-hidden="true"></div>
+          </div>
+          <figcaption>First run · one-time recovery handoff.</figcaption>
+        </figure>
+      </div>
+      <p class="groupnote">
+        These iOS screens use Face ID and the Secure Enclave. On Android, use
+        the system biometric prompt and an Android Keystore key backed by
+        StrongBox or the device’s trusted execution environment.
+      </p>
+    </main>
+    <footer class="wrap">
+      <span
+        >secret-agent <span aria-hidden="true">/</span> Design collection</span
+      ><a href="computer.html">Explore the computer ↗</a>
+    </footer>
+    <script>
+      const started = Date.now();
+      const leaseCards = [...document.querySelectorAll("[data-left]")];
+      function tick() {
+        const elapsed = Math.max(0, Math.floor((Date.now() - started) / 1000));
+        for (const card of leaseCards) {
+          if (card.dataset.ended) continue;
+          const left = Math.max(0, Number(card.dataset.left) - elapsed);
+          const clock = [Math.floor(left / 60), left % 60]
+            .map((n) => String(n).padStart(2, "0"))
+            .join(":");
+          card
+            .querySelectorAll("[data-clock], .dial-time")
+            .forEach((el) => (el.textContent = clock));
+          const pct = (100 * left) / Number(card.dataset.total);
+          const arc = card.querySelector(".arc");
+          const bar = card.querySelector(".bar i");
+          if (arc) arc.setAttribute("stroke-dasharray", pct + " 100");
+          if (bar) bar.style.width = pct + "%";
+          if (!left) endLease(card, "Expired");
+        }
+        const all = document.querySelector("#revoke-all");
+        if (all) all.disabled = leaseCards.every((card) => card.dataset.ended);
+      }
+      function endLease(card, state) {
+        card.dataset.ended = state;
+        card
+          .querySelectorAll("[data-clock], .dial-time")
+          .forEach((el) => (el.textContent = state));
+        const arc = card.querySelector(".arc");
+        if (arc) arc.setAttribute("stroke-dasharray", "0 100");
+        const bar = card.querySelector(".bar i");
+        if (bar) bar.style.width = "0%";
+        const revoke = card.querySelector("[data-revoke]");
+        if (revoke) revoke.disabled = true;
+      }
+      document.querySelector("#revoke-all").addEventListener("click", () => {
+        leaseCards
+          .filter((card) => !card.dataset.ended)
+          .forEach((card) => endLease(card, "Revoked"));
+        document.querySelector("#lease-msg").textContent =
+          "All active leases revoked.";
+        tick();
+      });
+      tick();
+      setInterval(tick, 1000);
+
+      for (const card of leaseCards) {
+        card.querySelector("[data-revoke]").addEventListener("click", () => {
+          endLease(card, "Revoked");
+          document.querySelector("#lease-msg").textContent =
+            card.querySelector("strong").textContent + " revoked.";
+          tick();
+        });
+      }
+      const decision = document.querySelector("#approval");
+      decision.addEventListener("click", (e) => {
+        const button = e.target.closest("[data-decision]");
+        if (!button) return;
+        const lease = document.querySelector("[name=lease]:checked").value;
+        decision.querySelector(".msg").textContent =
+          button.dataset.decision === "deny"
+            ? "Request denied."
+            : lease === "Once"
+              ? "Example approved for one use."
+              : "Example approved for 15 minutes.";
+        decision.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        document.querySelector(".choices").disabled = true;
+      });
+      document.querySelector("#store-key").addEventListener("click", (e) => {
+        const max = document.querySelector("#maxlease").value;
+        const mode = document.querySelector("#usemode").value;
+        document.querySelector("#store-msg").textContent =
+          "Example stored · " + max + " · " + mode;
+        document
+          .querySelectorAll(".policy select")
+          .forEach((s) => (s.disabled = true));
+        e.currentTarget.disabled = true;
+      });
+      document.querySelector("#create-vault").addEventListener("click", (e) => {
+        document.querySelector("#create-msg").textContent =
+          "Example vault created. Save the recovery code on the next screen.";
+        e.currentTarget.disabled = true;
+        document.querySelector("#saved-code").focus();
+      });
+      document.querySelector("#saved-code").addEventListener("click", (e) => {
+        document.querySelector(".recovery").hidden = true;
+        document.querySelector("#recovery-msg").textContent =
+          "Recovery code hidden. Setup complete.";
+        e.currentTarget.disabled = true;
+      });
+    </script>
+  </body>
+</html>

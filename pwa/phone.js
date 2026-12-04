@@ -1,0 +1,302 @@
+// The phone's side of the protocol. No UI here: app.js draws it, and
+// test/e2e.mjs drives this same code against a real hub and daemon.
+//
+// `store` keeps the device keys and a little state ({get, set}, async).
+// `gate` is the biometric step: gate.kek() returns 32 bytes that exist only
+// after the user unlocks the device (face, fingerprint or screen lock) (a passkey's PRF output), or
+// null where that is not available.
+
+import * as c from "./crypto.js";
+
+const UMK_LABEL = "secret-agent/umk/v1";
+const UMK_GATE_LABEL = "secret-agent/umk-gate/v1";
+const CK_LABEL = "secret-agent/ck/v1\n";
+const SECRET_LABEL = "secret-agent/secret/v1\n";
+const DELIVERY_LABEL = "secret-agent/delivery/v1\n";
+const DEPOSIT_LABEL = "secret-agent/deposit/v1\n";
+
+export class HubError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+async function hubCall(base, signKey, deviceId, method, path, body) {
+  const text = body === undefined ? "" : JSON.stringify(body);
+  let res;
+  try {
+    res = await fetch(base + path, { method, headers: await c.requestHeaders(signKey, deviceId, method, path, text), body: method === "GET" ? undefined : text });
+  } catch (e) {
+    throw new HubError(0, `Cannot reach the hub (${e.message}).`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HubError(res.status, data.error || `The hub answered ${res.status}.`);
+  return data;
+}
+
+/** The user master key is sealed to this device's key, and inside that, when
+ *  the phone has a biometric gate, under the gate's key: opening it takes
+ *  this device and its unlock. */
+async function wrapUmk(umk, encKey, gate) {
+  const kek = await gate.kek();
+  const inner = kek
+    ? { v: 1, gate: "prf", box: await c.aeadSeal(kek, UMK_GATE_LABEL, umk) }
+    : { v: 1, gate: "none", umk: c.b64u(umk) };
+  return c.hpkeSeal(await c.publicOf(encKey), UMK_LABEL, c.utf8(JSON.stringify(inner)));
+}
+
+export class Phone {
+  constructor(store, gate, state, signKey, encKey) {
+    Object.assign(this, { store, gate, state, signKey, encKey });
+  }
+
+  static async load(store, gate) {
+    const state = await store.get("state");
+    if (!state) return null;
+    return new Phone(store, gate, state, await store.get("signKey"), await store.get("encKey"));
+  }
+
+  /** Creates a vault on this phone. Returns the phone and the recovery code, shown once. */
+  static async create({ hub, name, store, gate }) {
+    hub = hub.replace(/\/+$/, "");
+    const [signKey, encKey] = [await c.newSignKey(), await c.newEncKey()];
+    const umk = c.randomBytes(32), ck = c.randomBytes(32), code = c.randomBytes(32);
+    const label = c.randomId();
+    await gate.enroll?.(name);
+    const made = await hubCall(hub, signKey, "self", "POST", "/v1/vaults", {
+      name, sign_pub: await c.publicOf(signKey), enc_pub: await c.publicOf(encKey), label,
+      umk_wrap: await wrapUmk(umk, encKey, gate),
+      ck_wrap: await c.aeadSeal(umk, CK_LABEL + label, ck),
+      recovery_wrap: await c.aeadSeal(await c.recoveryKek(code), UMK_LABEL, umk),
+      recovery_verifier: c.b64u(await c.sha256(await c.recoveryToken(code))),
+    });
+    const state = { hub, name, vaultLabel: label, hubVaultId: made.vault_id, deviceId: made.device_id, computers: {} };
+    await store.set("signKey", signKey);
+    await store.set("encKey", encKey);
+    await store.set("state", state);
+    const recovery = c.recoveryText(code);
+    umk.fill(0); ck.fill(0); code.fill(0);
+    return { phone: new Phone(store, gate, state, signKey, encKey), recovery };
+  }
+
+  /** Takes over a vault on a new phone with the recovery code. Every
+   *  computer has to join again: each pinned the old phone's keys. */
+  static async restore({ hub, name, recovery, store, gate }) {
+    hub = hub.replace(/\/+$/, "");
+    const code = c.recoveryParse(recovery);
+    const [signKey, encKey] = [await c.newSignKey(), await c.newEncKey()];
+    await gate.enroll?.(name);
+    const got = await hubCall(hub, signKey, "self", "POST", "/v1/recover", {
+      token: c.b64u(await c.recoveryToken(code)), name, sign_pub: await c.publicOf(signKey), enc_pub: await c.publicOf(encKey),
+    });
+    let umk;
+    try {
+      umk = await c.aeadOpen(await c.recoveryKek(code), UMK_LABEL, got.recovery_wrap);
+    } catch {
+      throw new Error("The recovery code matched, but it does not open this vault's key.");
+    }
+    await hubCall(hub, signKey, got.device_id, "POST", "/v1/wrap", { umk_wrap: await wrapUmk(umk, encKey, gate) });
+    const state = { hub, name, vaultLabel: got.label, hubVaultId: got.vault_id, deviceId: got.device_id, computers: {} };
+    await store.set("signKey", signKey);
+    await store.set("encKey", encKey);
+    await store.set("state", state);
+    umk.fill(0); code.fill(0);
+    return new Phone(store, gate, state, signKey, encKey);
+  }
+
+  call(method, path, body) {
+    return hubCall(this.state.hub, this.signKey, this.state.deviceId, method, path, body);
+  }
+
+  remote() { return this.call("GET", "/v1/state"); }
+  events(after, wait = 0) { return this.call("GET", `/v1/events?after=${after}&wait=${wait}`).then((r) => r.events); }
+  revoke(what) { return this.call("POST", "/v1/revoke", what); }
+
+  /** Opens the key hierarchy. This is where the device unlock is asked. */
+  async vaultKey(remote) {
+    const wrap = remote.vault?.umk_wraps?.[this.state.deviceId];
+    if (!wrap) throw new Error("The hub has no key for this phone.");
+    let inner;
+    try {
+      inner = JSON.parse(c.text(await c.hpkeOpen(this.encKey, UMK_LABEL, wrap)));
+    } catch {
+      throw new Error("This phone's key does not open the vault. Its storage may have been cleared: restore with the recovery code.");
+    }
+    let umk;
+    if (inner.gate === "prf") {
+      const kek = await this.gate.kek();
+      if (!kek) throw new Error("This vault needs the passkey it was set up with.");
+      try { umk = await c.aeadOpen(kek, UMK_GATE_LABEL, inner.box); } catch { throw new Error("That passkey does not open this vault."); }
+    } else {
+      umk = c.unb64u(inner.umk);
+    }
+    try {
+      return await c.aeadOpen(umk, CK_LABEL + this.state.vaultLabel, remote.vault.ck_wrap);
+    } finally {
+      umk.fill(0);
+    }
+  }
+
+  // ------------------------------------------------------------ computers
+
+  async invite() {
+    const invite = { hub: this.state.hub, vault_id: this.state.hubVaultId, phone_sign_pub: await c.publicOf(this.signKey), phone_enc_pub: await c.publicOf(this.encKey) };
+    return "sa1." + c.b64u(c.utf8(JSON.stringify(invite)));
+  }
+
+  /** Call after the user compared the fingerprint with the computer's. The
+   *  keys are pinned here: later the hub's copy is not trusted. */
+  async approveDevice(device) {
+    await this.call("POST", `/v1/devices/${device.id}/approve`, {});
+    this.state.computers[device.id] = { name: device.name, enc_pub: device.enc_pub, sign_pub: device.sign_pub };
+    await this.store.set("state", this.state);
+  }
+
+  async removeDevice(id) {
+    await this.call("POST", `/v1/devices/${id}/remove`, {});
+    delete this.state.computers[id];
+    await this.store.set("state", this.state);
+    await this.revoke({ all: true }).catch(() => {});
+  }
+
+  computerName(id) { return this.state.computers[id]?.name || "an unknown computer"; }
+
+  /** True when the hub shows other keys for a computer than the ones approved here. */
+  keyChanged(device) {
+    const pinned = this.state.computers[device.id];
+    return device.kind === "computer" && device.status === "active" && (!pinned || pinned.enc_pub !== device.enc_pub || pinned.sign_pub !== device.sign_pub);
+  }
+
+  // -------------------------------------------------------------- secrets
+
+  /** The secret's metadata. It is bound into the ciphertext, so stored policy cannot be loosened. */
+  static meta(name, policy = {}) {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(name)) throw new Error("A name is 1 to 64 letters, digits, dots, dashes or underscores.");
+    const hosts = (policy.hosts || []).map((h) => h.trim().toLowerCase()).filter(Boolean);
+    let modes = (policy.modes || []).filter(Boolean);
+    // The default keeps the value away from the agent.
+    if (!modes.length) modes = [hosts.length ? "http" : "run"];
+    for (const m of modes) if (!["http", "run", "ssh", "fill"].includes(m)) throw new Error(`Unknown mode ${m}.`);
+    if (modes.some((m) => m !== "run") && !hosts.length) throw new Error("HTTP use needs at least one host.");
+    const header = policy.header || "Authorization: Bearer {}";
+    if (!header.includes("{}") || !header.includes(":")) throw new Error("The header looks like “Authorization: Bearer {}”.");
+    return c.canonicalJson({ name, modes, hosts, header, max_lease_secs: Math.max(1, Math.floor(policy.maxSecs || 3600)) });
+  }
+
+  async addSecret(name, policy, value) {
+    const meta = Phone.meta(name, policy);
+    const ck = await this.vaultKey(await this.remote());
+    try {
+      await this.call("POST", "/v1/secrets", { id: name, meta, box: await c.aeadSeal(ck, SECRET_LABEL + meta, value) });
+    } finally {
+      ck.fill(0);
+    }
+  }
+
+  async deleteSecret(name) {
+    await this.call("POST", `/v1/secrets/${name}/delete`, {});
+    await this.revoke({ secret_id: name }).catch(() => {});
+  }
+
+  /** A key a computer sealed for this phone. Returns its bytes. */
+  async openDeposit(deposit) {
+    try {
+      return await c.hpkeOpen(this.encKey, DEPOSIT_LABEL + deposit.name, deposit.sealed);
+    } catch {
+      throw new Error("This was not sealed for this phone.");
+    }
+  }
+
+  async storeDeposit(deposit, policy) {
+    const value = await this.openDeposit(deposit);
+    try {
+      await this.addSecret(deposit.name, policy, value);
+    } finally {
+      value.fill(0);
+    }
+    await this.call("POST", `/v1/deposits/${deposit.id}/done`, {});
+  }
+
+  rejectDeposit(deposit) { return this.call("POST", `/v1/deposits/${deposit.id}/done`, {}); }
+
+  // ------------------------------------------------------------- requests
+
+  /** Why policy forbids a request, or null. */
+  static refusal(request, meta, pinned) {
+    if (!meta) return "The secret no longer exists.";
+    if (!meta.modes.includes(request.mode)) return `This secret's policy does not allow ${request.mode}.`;
+    if (request.mode !== "run" && !meta.hosts.includes(request.target)) return `This secret's policy does not allow ${request.target}.`;
+    if (!pinned) return "This computer was not approved on this phone.";
+    return null;
+  }
+
+  /** choice: null to deny, {once: true}, or {secs}. Returns the lease, or null when denied. */
+  async decide(request, choice) {
+    const path = `/v1/requests/${request.id}/decide`;
+    if (!choice) {
+      await this.call("POST", path, { approve: false });
+      return null;
+    }
+    const remote = await this.remote();
+    const secret = remote.secrets.find((s) => s.id === request.secret_id);
+    const meta = secret && JSON.parse(secret.meta);
+    const pinned = this.state.computers[request.computer];
+    const refusal = Phone.refusal(request, meta, pinned);
+    if (refusal) {
+      // Answer the computer now instead of leaving it waiting.
+      await this.call("POST", path, { approve: false, note: refusal }).catch(() => {});
+      throw new Error(refusal);
+    }
+    const issued = Math.floor(Date.now() / 1000);
+    const secs = Math.max(1, Math.min(choice.once ? 300 : choice.secs, meta.max_lease_secs));
+    const lease = {
+      lease_id: c.randomId(), vault_id: this.state.vaultLabel, secret_id: request.secret_id,
+      computer_id: request.computer, session_id: request.session || "", mode: request.mode, target: request.target,
+      issued_at: issued, expires_at: issued + secs, max_uses: choice.once ? 1 : null,
+      header: request.mode === "http" ? meta.header : null,
+    };
+    const ck = await this.vaultKey(remote);
+    let value;
+    try {
+      value = await c.aeadOpen(ck, SECRET_LABEL + secret.meta, secret.box);
+    } catch {
+      throw new Error("The stored secret does not open: its policy was changed outside this phone.");
+    } finally {
+      ck.fill(0);
+    }
+    // Sealed to the key pinned when the computer was approved, with the lease bound in, then signed.
+    const info = DELIVERY_LABEL + c.canonicalJson(lease);
+    const sealed = await c.hpkeSeal(pinned.enc_pub, info, value);
+    value.fill(0);
+    const digest = await c.sha256(c.utf8(`${sealed.enc}.${sealed.ct}`));
+    const signature = await c.sign(this.signKey, c.concat(c.utf8(info), c.utf8("\n"), digest));
+    await this.call("POST", path, { approve: true, delivery: { lease, sealed, signature } });
+    return lease;
+  }
+}
+
+/** A short description of a secret's value for the user to compare: never the value. */
+export function valueHint(bytes) {
+  const s = c.text(bytes);
+  const n = [...s].length;
+  return `${n} characters` + (n > 8 ? `, ends in ${[...s].slice(-4).join("")}` : "");
+}
+
+/** The leases that are live now, worked out from the vault's event log. */
+export function liveLeases(events, now = Math.floor(Date.now() / 1000)) {
+  const live = new Map();
+  for (const e of events) {
+    if (e.type === "request_approved" && e.lease_id) live.set(e.lease_id, { lease_id: e.lease_id, secret_id: e.secret_id, computer: e.computer, expires_at: e.expires_at, max_uses: e.max_uses, uses: 0, request: e.request });
+    else if (e.type === "lease_used" && live.has(e.lease_id)) {
+      const l = live.get(e.lease_id);
+      l.uses += 1; l.last = e.detail;
+      if (l.max_uses && l.uses >= l.max_uses) live.delete(e.lease_id);
+    } else if (e.type === "lease_ended") live.delete(e.lease_id);
+    else if (e.type === "lease_revoked") {
+      for (const [id, l] of live) if (e.all || e.secret_id === l.secret_id || (e.lease_id && id.startsWith(e.lease_id))) live.delete(id);
+    } else if (e.type === "secret_deleted") {
+      for (const [id, l] of live) if (l.secret_id === e.secret_id) live.delete(id);
+    } else if (e.type === "device_removed") {
+      for (const [id, l] of live) if (l.computer === e.device) live.delete(id);
+    }
+  }
+  return [...live.values()].filter((l) => l.expires_at > now);
+}

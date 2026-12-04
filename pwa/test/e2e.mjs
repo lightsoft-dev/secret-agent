@@ -1,0 +1,140 @@
+// Drives the phone app's own code (phone.js, crypto.js) against a real hub
+// and a real daemon. Run from the repository root after `cargo build`:
+//   node pwa/test/e2e.mjs
+import { spawn, execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { Phone, valueHint, liveLeases } from "../phone.js";
+import * as c from "../crypto.js";
+
+const BIN = join(process.cwd(), "target/debug");
+const dir = mkdtempSync(join(tmpdir(), "sa-"));
+const HUB = "http://127.0.0.1:18801", ECHO = "127.0.0.1:18802";
+const env = { ...process.env, SECRET_AGENT_HOME: join(dir, "computer"), SECRET_AGENT_SESSION: `test:${process.pid}` };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const memory = () => { const m = new Map(); return { get: async (k) => m.get(k), set: async (k, v) => void m.set(k, v) }; };
+
+const agent = (args, input) => new Promise((resolve) => {
+  const child = execFile(join(BIN, "secret-agent"), args, { env }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+  if (input !== undefined) child.stdin.end(input); else child.stdin.end();
+});
+
+const echo = http.createServer((req, res) => res.end(JSON.stringify({ path: req.url, auth: req.headers.authorization || null }))).listen(18802, "127.0.0.1");
+const hub = spawn(join(BIN, "secret-agent-hub"), ["--listen", "127.0.0.1:18801", "--db", join(dir, "hub.db")], { stdio: ["ignore", "ignore", "inherit"] });
+hub.on("exit", (code) => code && console.error("hub exited with", code));
+let failed = false;
+try {
+  for (let i = 0; i < 50; i++) {
+    if (await fetch(HUB + "/v1/me").then(() => true, () => false)) break;
+    await sleep(100);
+  }
+
+  // The recovery code's text form agrees with the Rust core's vector.
+  assert.equal(c.recoveryText(new Uint8Array(32)), Array(13).fill("AAAA").join("-"));
+
+  // A phone with a biometric gate (a stand-in for a passkey's PRF output).
+  const prf = c.randomBytes(32);
+  let gateUses = 0;
+  const gate = { kek: async () => { gateUses++; return prf; } };
+  const store = memory();
+  const { phone, recovery } = await Phone.create({ hub: HUB, name: "Test phone", store, gate });
+  assert.match(recovery, /^([A-Z2-7]{4}-){12}[A-Z2-7]{4}$/);
+  console.log("ok  vault created");
+
+  // A computer joins; the phone compares fingerprints and approves.
+  const joined = await agent(["join", await phone.invite(), "--name", "atlas"]);
+  assert.equal(joined.code, 0, joined.stderr);
+  const shown = /fingerprint\s+([0-9A-F ]{19})/.exec(joined.stdout)[1];
+  const pending = (await phone.remote()).devices.find((d) => d.status === "pending");
+  assert.equal(await c.fingerprint(pending.sign_pub, pending.enc_pub), shown);
+  await phone.approveDevice(pending);
+  console.log("ok  computer joined, fingerprints match");
+
+  // A secret stored on the phone.
+  await phone.addSecret("test.api", { hosts: [ECHO], modes: ["http", "run"], maxSecs: 600 }, c.utf8("sk_live_FROM_PHONE_9876"));
+  assert.match((await agent(["ls"])).stdout, /test\.api\s+modes=http,run\s+max 600s/);
+
+  // The agent asks; the phone approves a 5-minute lease; Rust opens what JS sealed and signed.
+  const answer = async (choice) => {
+    for (let i = 0; i < 50; i++) {
+      const [request] = (await phone.remote()).requests;
+      if (request) return phone.decide(request, choice);
+      await sleep(100);
+    }
+    throw new Error("no request arrived");
+  };
+  const before = gateUses;
+  let [result, lease] = await Promise.all([agent(["http", "--secret", "test.api", "--reason", "check", "--minutes", "5", `http://${ECHO}/v1/a`]), answer({ secs: 300 })]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { path: "/v1/a", auth: "Bearer [redacted]" });
+  assert.equal(lease.expires_at - lease.issued_at, 300);
+  assert.equal(gateUses, before + 1, "one approval is one biometric check");
+  result = await agent(["http", "--secret", "test.api", "--reason", "again", `http://${ECHO}/v1/b`]);
+  assert.equal(JSON.parse(result.stdout).path, "/v1/b");
+  console.log("ok  lease approved on the phone, used twice by the daemon");
+
+  // The phone sees it as live, and revoking ends it on the computer.
+  await sleep(300);
+  let live = liveLeases(await phone.events(0));
+  assert.equal(live.length, 1);
+  assert.equal(live[0].uses, 2);
+  await phone.revoke({ lease_id: live[0].lease_id });
+  await sleep(1000);
+  assert.match((await agent(["status"])).stdout, /leases\s+none/);
+  assert.equal(liveLeases(await phone.events(0)).length, 0);
+  console.log("ok  revoked from the phone");
+
+  // The lease cannot exceed the secret's maximum, whatever is asked or chosen.
+  [result, lease] = await Promise.all([agent(["http", "--secret", "test.api", "--reason", "long", "--minutes", "600", `http://${ECHO}/v1/c`]), answer({ secs: 36000 })]);
+  assert.equal(lease.expires_at - lease.issued_at, 600);
+  await phone.revoke({ all: true });
+
+  // Deny, and run with masking.
+  [result] = await Promise.all([agent(["http", "--secret", "test.api", "--reason", "no", `http://${ECHO}/v1/d`]), answer(null)]);
+  assert.equal(result.code, 77);
+  [result] = await Promise.all([agent(["run", "--need", "test.api", "--reason", "print", "--", "sh", "-c", "echo v=$TEST_API"]), answer({ once: true })]);
+  assert.equal(result.stdout.trim(), "v=[redacted]");
+  console.log("ok  deny, single use, run with masking");
+
+  // A key typed on the computer: sealed there by Rust, opened and confirmed here.
+  result = await agent(["add", "github.token", "--hosts", ECHO, "--header", "Authorization: token {}"], "ghp_FROM_COMPUTER_wxyz\n");
+  assert.equal(result.code, 0, result.stderr);
+  const [deposit] = (await phone.remote()).deposits;
+  assert.equal(valueHint(await phone.openDeposit(deposit)), "22 characters, ends in wxyz");
+  assert.deepEqual(deposit.suggested.hosts, [ECHO]);
+  await phone.storeDeposit(deposit, { hosts: deposit.suggested.hosts, header: deposit.suggested.header, maxSecs: 900 });
+  [result] = await Promise.all([agent(["http", "--secret", "github.token", "--reason", "gh", `http://${ECHO}/gh`]), answer({ once: true })]);
+  assert.equal(JSON.parse(result.stdout).auth, "token [redacted]");
+  console.log("ok  key entered on the computer, confirmed on the phone");
+
+  // A phone without the gate's key cannot open the vault, even with the device keys.
+  const noFace = new Phone(store, { kek: async () => c.randomBytes(32) }, phone.state, phone.signKey, phone.encKey);
+  await assert.rejects(noFace.vaultKey(await phone.remote()), /passkey does not open/);
+
+  // A hub that swaps a computer's key gets nothing: the phone seals to the key it pinned.
+  assert.equal(phone.keyChanged({ id: pending.id, kind: "computer", status: "active", enc_pub: "other", sign_pub: pending.sign_pub }), true);
+
+  // A new phone takes over with the recovery code; computers must join again.
+  const phone2 = await Phone.restore({ hub: HUB, name: "New phone", recovery, store: memory(), gate: { kek: async () => null } });
+  const remote = await phone2.remote();
+  assert.deepEqual(remote.secrets.map((s) => s.id).sort(), ["github.token", "test.api"]);
+  assert.equal((await phone2.vaultKey(remote)).length, 32);
+  assert.equal(remote.devices.length, 1);
+  await assert.rejects(phone.remote(), /unknown device/);
+  assert.notEqual((await agent(["ls"])).code, 0);
+  await assert.rejects(Phone.restore({ hub: HUB, name: "x", recovery: c.recoveryText(c.randomBytes(32)), store: memory(), gate: { kek: async () => null } }), /does not match/);
+  console.log("ok  restored on a new phone with the recovery code");
+} catch (e) {
+  failed = true;
+  console.error("FAILED", e);
+} finally {
+  await agent(["revoke"]).catch(() => {});
+  execFile("pkill", ["-f", `${BIN}/secret-agent daemon`]);
+  hub.kill(); echo.close();
+  await sleep(200);
+  rmSync(dir, { recursive: true, force: true });
+  process.exit(failed ? 1 : 0);
+}

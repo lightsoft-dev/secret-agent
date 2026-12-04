@@ -1,0 +1,76 @@
+# secret-agent (working name)
+
+A secret manager for AI coding agents. The key lives on your phone; agents get time-boxed leases that you approve there. Where possible the value never reaches the agent: the daemon makes the HTTP call itself.
+
+Status: early. The hub, the computer side and the phone app (a PWA) work end to end.
+
+## Parts
+
+| Path | What | State |
+| --- | --- | --- |
+| `spec/PROTOCOL.md` | Formats and algorithms | draft |
+| `core/` | Crypto and protocol: keys, sealing, recovery code, vault hierarchy, leases | works, tested |
+| `hub/` | `secret-agent-hub`: self-hosted hub (SQLite). Stores ciphertext, relays requests | works |
+| `agent/` | `secret-agent`: daemon, CLI and MCP server for macOS and Linux | works on macOS; Linux not yet tested |
+| `pwa/` | The phone app, as a PWA for iPhone and Android | works; tested in Chrome with a virtual authenticator, not yet on a real phone |
+| `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |
+| `design/` | UI mockups (open `design/index.html`) | mockups |
+
+Not built yet: push notifications (the phone app must be open to see a request), native phone apps, the Cloudflare hub, SSH and browser-fill modes, shared vaults and two-person approval, encrypted secret names.
+
+## Try it
+
+```
+cargo build --release
+B=target/release
+
+# 1. a hub
+$B/secret-agent-hub --listen 127.0.0.1:8787 --db hub.db &
+
+# 2. the phone: open the app, create the vault, write down the recovery code.
+#    For a first look, let the hub serve it (add `--pwa pwa` above) and open http://localhost:8787/app/
+#    On a real phone the app needs HTTPS: see "The phone app" below.
+
+# 3. this computer: Devices → Show the invite on the phone, then
+$B/secret-agent join sa1.…           # compare the fingerprint and allow it on the phone
+
+# 4. store a secret: type it on this computer (it is sealed here for the phone, and stored
+#    when you confirm it on the phone), or add it in the phone app
+printf %s "$TOKEN" | $B/secret-agent add github --hosts api.github.com
+
+# 5. use it
+$B/secret-agent http --secret github --reason "List my repos" --minutes 15 https://api.github.com/user/repos
+$B/secret-agent run --need db.password --reason "Run the migration" -- sh -c 'PGPASSWORD="$DB_PASSWORD" psql …'
+$B/secret-agent status
+$B/secret-agent revoke
+```
+
+For an agent, add the MCP server (`secret-agent mcp`), for example in Claude Code:
+
+```
+claude mcp add secret-agent -- /path/to/secret-agent mcp
+```
+
+## The phone app
+
+`pwa/` is static files. A phone needs it over HTTPS, and passkeys need a real host name, so put the hub and the app behind an HTTPS address the phone can reach (a reverse proxy, a tunnel, or Tailscale's HTTPS). Then open it on the phone and add it to the home screen.
+
+The vault key is sealed twice: to a key this browser generated and cannot export, and under a key that the passkey releases only after the device unlock (face, fingerprint or screen lock). A passkey synced to your other devices is therefore not enough to open the vault, and neither is this phone without its unlock.
+
+Host the app somewhere other than the hub when the secrets matter: whoever serves the app's code can change it. `--pwa` on the hub is for trying it out.
+
+Tests: `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon) and `node pwa/test/browser.mjs` (the app itself in headless Chrome).
+
+## What holds today
+
+- A lease is for one secret, one computer, one agent session, one mode and one target, and it ends: on time, after its uses, when the agent process exits, or when you revoke it from either side.
+- The hub cannot read a value, forge a lease, stretch one, or send one to another computer. The phone seals each value to the asking computer's key and signs the lease; the daemon checks both.
+- Stored policy (allowed hosts and modes, the credential header, the maximum lease) is bound into the secret's ciphertext.
+- Redirects are not followed, and a secret is sent only over https (plain http is allowed to localhost for testing).
+
+## What does not hold yet
+
+- The phone app's device key is protected by the browser, not by the phone's secure chip, and the app is as trustworthy as whoever serves it. Native apps would close both gaps.
+- There is no push yet: you open the app to see a request.
+- The daemon runs as your user, so an agent running as you can read its key file. A separate service account is planned.
+- The hub sees secret names and policy in plaintext, and speaks plain HTTP: put it behind HTTPS.

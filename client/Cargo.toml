@@ -1,0 +1,10 @@
+[package]
+name = "secret-agent-client"
+description = "Signed HTTP client for a secret-agent hub"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+secret-agent-core = { path = "../core" }
+serde_json = "1"
+ureq = "2"

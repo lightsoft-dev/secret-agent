@@ -1,0 +1,16 @@
+[package]
+name = "secret-agent"
+description = "The computer side: daemon, CLI and MCP server"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "secret-agent"
+path = "src/main.rs"
+
+[dependencies]
+secret-agent-core = { path = "../core" }
+secret-agent-client = { path = "../client" }
+libc = "0.2"
+serde_json = "1"
+ureq = "2"

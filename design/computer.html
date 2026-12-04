@@ -1,0 +1,907 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Computer · secret-agent</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f2;
+        --paper: #fffffb;
+        --ink: #192820;
+        --muted: #556459;
+        --line: #cbd2c8;
+        --wash: #e9eee6;
+        --green: #136649;
+        --active: #a6f2c3;
+        --on-active: #153624;
+        --soft: #def1df;
+        --warn: #8a4b13;
+        --warm: #fff0d9;
+        --stage: #c8decd;
+        --desk: #d7dbd0;
+        --frame: #27352d;
+        --night: #182820;
+        --chalk: #f2f6ed;
+        --dim: #b9c9bc;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131b16;
+          --paper: #1b261e;
+          --ink: #f0f4e9;
+          --muted: #b1c1b3;
+          --line: #3b4b40;
+          --wash: #27352c;
+          --green: #a6f2c3;
+          --soft: #294335;
+          --warn: #f5be81;
+          --warm: #382c1e;
+          --stage: #314c3e;
+          --desk: #3f493f;
+          --frame: #536259;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.5 var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        background: none;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid var(--green);
+        outline-offset: 3px;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      figure,
+      dl,
+      dd,
+      pre {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        line-height: 1.09;
+        letter-spacing: -0.045em;
+      }
+      h1 {
+        font-size: clamp(46px, 6.1vw, 88px);
+        font-weight: 580;
+        letter-spacing: -0.055em;
+      }
+      h2 {
+        font-size: clamp(30px, 4vw, 52px);
+        font-weight: 590;
+      }
+      h3 {
+        font-size: 22px;
+        font-weight: 620;
+      }
+      .wrap {
+        width: min(1264px, 90%);
+        margin: auto;
+      }
+      .icon {
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        flex: none;
+        vertical-align: middle;
+      }
+      .brand,
+      .row,
+      .between,
+      .actions {
+        display: flex;
+        align-items: center;
+      }
+      .row,
+      .actions {
+        gap: 10px;
+      }
+      .between {
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .brand {
+        gap: 10px;
+        font-size: 22px;
+        letter-spacing: -0.06em;
+        font-weight: 690;
+        line-height: 1;
+      }
+      .brandmark {
+        width: 33px;
+        height: 33px;
+        border-radius: 9px;
+        background: var(--night);
+        color: var(--active);
+        display: inline-grid;
+        place-items: center;
+      }
+      .brandmark .icon {
+        width: 24px;
+        height: 24px;
+      }
+      .mast {
+        border-bottom: 1px solid var(--line);
+      }
+      .mastin {
+        min-height: 78px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 22px;
+      }
+      .mast nav {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+      .mast nav a {
+        font-size: 14px;
+        padding: 8px 13px;
+        border-radius: 6px;
+        color: var(--muted);
+      }
+      .mast nav a[aria-current],
+      .mast nav a:hover {
+        color: var(--ink);
+        background: var(--wash);
+      }
+      .mono,
+      code,
+      pre,
+      .label,
+      .dial-time {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .label {
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        font-weight: 650;
+        text-transform: uppercase;
+        line-height: 1.5;
+      }
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: var(--muted);
+        margin-bottom: 20px;
+      }
+      .eyebrow:before {
+        content: "";
+        width: 20px;
+        height: 2px;
+        background: var(--green);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .green {
+        color: var(--green);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .lede {
+        font-size: clamp(16px, 1.45vw, 20px);
+        line-height: 1.5;
+        color: var(--muted);
+        max-width: 57ch;
+      }
+      .hero {
+        padding: 60px 0 40px;
+      }
+      .hero .lede {
+        margin-top: 15px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--paper);
+        font-weight: 620;
+        font-size: 14px;
+        min-height: 44px;
+        padding: 9px 14px;
+      }
+      .primary {
+        background: var(--active);
+        border-color: var(--active);
+        color: var(--on-active);
+      }
+      .btn:hover {
+        filter: brightness(0.96);
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.58;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 7px;
+        color: var(--green);
+        background: var(--soft);
+        border-radius: 4px;
+        font: 600 10px/1.4 var(--mono);
+      }
+      .tag.warning {
+        color: var(--warn);
+        background: var(--warm);
+      }
+      .dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        border-radius: 50%;
+      }
+      .panel {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      .bar {
+        height: 5px;
+        background: var(--line);
+        overflow: hidden;
+        border-radius: 10px;
+      }
+      .bar i {
+        display: block;
+        width: var(--pct, 85%);
+        height: 100%;
+        background: var(--green);
+      }
+      footer.wrap {
+        margin-top: 60px;
+        padding: 20px 0 30px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer a:hover {
+        text-decoration: underline;
+      }
+      .skip {
+        position: absolute;
+        left: 10px;
+        top: -100px;
+        background: var(--paper);
+        padding: 8px;
+        z-index: 10;
+      }
+      .skip:focus {
+        top: 10px;
+      }
+      @media (max-width: 660px) {
+        .wrap {
+          width: calc(100% - 32px);
+        }
+        .mastin {
+          min-height: 0;
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 10px;
+          padding: 16px 0 8px;
+        }
+        .mast nav {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .mast nav a {
+          padding: 8px;
+        }
+        .hero {
+          padding: 38px 0 28px;
+        }
+        footer.wrap {
+          margin-top: 36px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+
+      .ruler {
+        display: flex;
+        justify-content: space-between;
+        align-items: end;
+        height: 19px;
+        color: inherit;
+      }
+      .ruler i {
+        width: 1px;
+        height: 5px;
+        background: currentColor;
+        opacity: 0.48;
+      }
+      .ruler i:nth-child(5n + 1) {
+        height: 12px;
+        opacity: 0.85;
+      }
+      .ruler i:first-child,
+      .ruler i:last-child {
+        height: 18px;
+      }
+      .workstations {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 22px;
+        align-items: start;
+      }
+      .desktopstage {
+        background: var(--desk);
+        border: 1px solid var(--line);
+        border-radius: 17px;
+        padding: 0 18px 24px;
+      }
+      .macbar {
+        font-size: 12px;
+        height: 34px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .macbar .icon {
+        width: 16px;
+        height: 16px;
+      }
+      .popover {
+        max-width: 410px;
+        margin: 12px auto 0;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px;
+        box-shadow: 0 5px 15px #15231b15;
+      }
+      .popover .brand {
+        font-size: 21px;
+      }
+      .popover .brandmark {
+        width: 28px;
+        height: 28px;
+      }
+      .popover .tag {
+        white-space: nowrap;
+      }
+      .popover h2,
+      .termblock h2 {
+        font-size: 20px;
+      }
+      .popsect {
+        margin-top: 17px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      .popsect h3 {
+        font-size: 16px;
+        letter-spacing: -0.025em;
+      }
+      .popsect p {
+        font-size: 13px;
+        color: var(--muted);
+        margin: 5px 0;
+      }
+      .popsect .label {
+        color: var(--muted);
+      }
+      .popsect .btn {
+        font-size: 12px;
+        min-height: 34px;
+        padding: 6px 9px;
+      }
+      .leaseitem {
+        padding: 12px 0 2px;
+      }
+      .leaseitem code {
+        font-size: 14px;
+      }
+      .leaseitem .bar {
+        margin: 7px 0;
+      }
+      .pending {
+        border-left: 2px solid var(--warn);
+        background: var(--warm);
+        padding: 10px 12px;
+        margin-top: 9px;
+      }
+      .pending strong {
+        display: block;
+        font-size: 14px;
+      }
+      .pending small {
+        display: block;
+        font-size: 12px;
+        margin-top: 4px;
+      }
+      .pending span {
+        font-size: 12px;
+        font-weight: 650;
+        color: var(--warn);
+      }
+      .addkey summary {
+        cursor: pointer;
+        font-size: 15px;
+        font-weight: 650;
+      }
+      .addkey label {
+        font-size: 13px;
+        display: block;
+        margin: 8px 0 4px;
+      }
+      .addkey textarea {
+        width: 100%;
+        resize: vertical;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 8px;
+      }
+      .drop {
+        border: 1px dashed var(--muted);
+        border-radius: 7px;
+        padding: 10px;
+      }
+      .drop input {
+        width: 100%;
+        font-size: 12px;
+      }
+      .drop.over {
+        border-color: var(--green);
+        background: var(--soft);
+      }
+      .termblock {
+        margin-bottom: 22px;
+      }
+      .termblock h2 {
+        margin: 0 0 10px;
+      }
+      .terminal {
+        background: var(--night);
+        color: var(--chalk);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .termhead {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 11px 16px;
+        color: var(--dim);
+        border-bottom: 1px solid #405248;
+        font: 11px var(--mono);
+      }
+      .termhead .icon {
+        height: 16px;
+        width: 16px;
+      }
+      .termtext {
+        font: 13px/1.72 var(--mono);
+        padding: 17px 18px;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      .termtext b {
+        color: var(--active);
+        font-weight: 550;
+      }
+      .termtext em {
+        font-style: normal;
+        color: var(--dim);
+      }
+      .termtext .denied {
+        color: #f1bf86;
+      }
+      .outcome {
+        margin-top: 0;
+        border-top: 1px solid #405248;
+        padding-top: 14px;
+      }
+      .terminal .label {
+        color: var(--dim);
+      }
+      .computer-note {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 10px;
+      }
+      .addkey .msg {
+        font-size: 13px;
+        color: var(--green);
+      }
+      @media (max-width: 830px) {
+        .workstations {
+          grid-template-columns: 1fr;
+        }
+        .desktopstage {
+          padding-inline: 12px;
+        }
+        .termtext {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="brand" href="index.html"
+          ><span class="brandmark"
+            ><svg
+              class="icon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+              /></svg></span
+          ><span>secret-agent</span></a
+        >
+        <nav aria-label="Surfaces">
+          <a href="index.html">Overview</a><a href="phone.html">Phone</a
+          ><a href="computer.html" aria-current="page">Computer</a
+          ><a href="landing.html">Website</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap" id="main">
+      <section class="hero">
+        <div class="eyebrow label">Computer</div>
+        <h1>Vault status at a glance.</h1>
+        <p class="lede">
+          Track active leases on the computer. Pending requests show exactly
+          which decision is waiting on the phone.
+        </p>
+      </section>
+      <div class="workstations">
+        <figure>
+          <div class="desktopstage">
+            <div class="macbar">
+              <b>Atlas MacBook</b
+              ><span class="row"
+                ><svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                  />
+                </svg>
+                <svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="7" width="18" height="10" rx="2" />
+                  <path d="M5 10h12v4H5z" fill="currentColor" stroke="none" />
+                  <path d="M22 10v4" />
+                </svg>
+                <span>09:41</span></span
+              >
+            </div>
+            <section class="popover">
+              <div class="between">
+                <div class="brand">
+                  <span class="brandmark"
+                    ><svg
+                      class="icon"
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8M16 4h4v4"
+                      /></svg></span
+                  ><span>secret-agent</span>
+                </div>
+                <span class="tag"><i class="dot"></i> Connected</span>
+              </div>
+              <div class="popsect">
+                <div class="between">
+                  <h2>Active leases</h2>
+                  <button type="button" class="btn" id="revoke-all">
+                    Revoke all
+                  </button>
+                </div>
+                <div class="leaseitem" data-left="768" data-total="900">
+                  <div class="between">
+                    <code>stripe.prod</code
+                    ><code class="green" data-clock>12:48</code>
+                  </div>
+                  <div class="bar" style="--pct: 85.3%"><i></i></div>
+                  <p>Claude Code · c7a2 · 3 uses</p>
+                </div>
+                <div class="leaseitem" data-left="346" data-total="900">
+                  <div class="between">
+                    <code>deploy.read</code
+                    ><code class="green" data-clock>05:46</code>
+                  </div>
+                  <div class="bar" style="--pct: 38.4%"><i></i></div>
+                  <p>Codex · b841 · 1 use</p>
+                </div>
+                <p role="status" id="lease-msg"></p>
+              </div>
+              <div class="popsect">
+                <h3>Pending request</h3>
+                <div class="pending">
+                  <span>Production</span
+                  ><strong
+                    >stripe.prod
+                    <small>GET api.stripe.com/v1/balance</small></strong
+                  ><small>Claude Code · session c7a2 · 15 min</small>
+                  <p>Approve on your phone</p>
+                </div>
+              </div>
+              <details class="popsect addkey" open>
+                <summary>Add a key</summary>
+                <p>
+                  The daemon seals the key for your phone on this computer.
+                  Confirm storage on the phone.
+                </p>
+                <label for="paste-key">Paste a sample value</label
+                ><textarea
+                  id="paste-key"
+                  rows="1"
+                  placeholder="Sample value"
+                  autocomplete="off"
+                  spellcheck="false"
+                ></textarea>
+                <div class="drop" id="drop-area">
+                  <label for="key-file">Or drop a sample file here</label
+                  ><input type="file" id="key-file" />
+                </div>
+                <p>
+                  <button type="button" class="btn" id="preview-key">
+                    Preview registration
+                  </button>
+                </p>
+                <p class="msg" role="status" id="key-msg"></p>
+              </details>
+            </section>
+          </div>
+          <figcaption class="computer-note">
+            macOS · menu bar popover
+          </figcaption>
+        </figure>
+        <div>
+          <section class="termblock">
+            <h2>Linux status</h2>
+            <div class="terminal">
+              <div class="termhead">
+                <svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="4" width="20" height="16" rx="3" />
+                  <path d="m6 9 3 3-3 3m6 0h5" /></svg
+                >Studio Linux / shell
+              </div>
+              <pre class="termtext"><b>$</b> secret-agent status
+<em>Daemon</em>     Connected · Studio vault
+<em>Phone</em>      Studio iPhone · reachable
+
+<b>ACTIVE LEASES</b>           LEFT    USES
+stripe.prod   c7a2      12:48   3
+  Claude Code · Atlas MacBook
+deploy.read   b841      05:46   1
+  Codex · Atlas MacBook
+
+<b>PENDING</b>  stripe.prod · Claude Code · c7a2
+GET api.stripe.com/v1/balance · 15 min
+Approve on your phone
+
+<em>Revoke all</em>  secret-agent revoke --all
+<em>Add a key</em>   secret-agent add
+            Paste or supply a file locally.
+            Sealed for Studio iPhone.</pre>
+            </div>
+          </section>
+          <section class="termblock">
+            <h2>Agent terminal</h2>
+            <div class="terminal">
+              <div class="termhead">
+                <svg
+                  class="icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="2" y="4" width="20" height="16" rx="3" />
+                  <path d="m6 9 3 3-3 3m6 0h5" /></svg
+                >Atlas MacBook / agent session
+              </div>
+              <pre
+                class="termtext"
+              ><b>$</b> secret-agent http --secret stripe.prod \
+  --reason "Reconcile payouts" \
+  https://api.stripe.com/v1/balance
+Waiting for approval on iPhone ... lease 15 min</pre>
+              <pre
+                class="termtext outcome"
+              ><span class="label">After approval</span>
+<b>Approved · lease 15 min · session c7a2</b>
+HTTP 200 · response returned to agent</pre>
+              <pre
+                class="termtext outcome"
+              ><span class="label">After denial</span>
+<span class="denied">Denied on Studio iPhone.</span>
+Request stopped before contacting api.stripe.com.</pre>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+    <footer class="wrap">
+      <span
+        >secret-agent <span aria-hidden="true">/</span> Design collection</span
+      ><a href="landing.html">Explore the website ↗</a>
+    </footer>
+    <script>
+      const started = Date.now();
+      const leaseCards = [...document.querySelectorAll("[data-left]")];
+      function tick() {
+        const elapsed = Math.max(0, Math.floor((Date.now() - started) / 1000));
+        for (const card of leaseCards) {
+          if (card.dataset.ended) continue;
+          const left = Math.max(0, Number(card.dataset.left) - elapsed);
+          const clock = [Math.floor(left / 60), left % 60]
+            .map((n) => String(n).padStart(2, "0"))
+            .join(":");
+          card
+            .querySelectorAll("[data-clock], .dial-time")
+            .forEach((el) => (el.textContent = clock));
+          const pct = (100 * left) / Number(card.dataset.total);
+          const arc = card.querySelector(".arc");
+          const bar = card.querySelector(".bar i");
+          if (arc) arc.setAttribute("stroke-dasharray", pct + " 100");
+          if (bar) bar.style.width = pct + "%";
+          if (!left) endLease(card, "Expired");
+        }
+        const all = document.querySelector("#revoke-all");
+        if (all) all.disabled = leaseCards.every((card) => card.dataset.ended);
+      }
+      function endLease(card, state) {
+        card.dataset.ended = state;
+        card
+          .querySelectorAll("[data-clock], .dial-time")
+          .forEach((el) => (el.textContent = state));
+        const arc = card.querySelector(".arc");
+        if (arc) arc.setAttribute("stroke-dasharray", "0 100");
+        const bar = card.querySelector(".bar i");
+        if (bar) bar.style.width = "0%";
+        const revoke = card.querySelector("[data-revoke]");
+        if (revoke) revoke.disabled = true;
+      }
+      document.querySelector("#revoke-all").addEventListener("click", () => {
+        leaseCards
+          .filter((card) => !card.dataset.ended)
+          .forEach((card) => endLease(card, "Revoked"));
+        document.querySelector("#lease-msg").textContent =
+          "All active leases revoked.";
+        tick();
+      });
+      tick();
+      setInterval(tick, 1000);
+
+      const drop = document.querySelector("#drop-area");
+      const file = document.querySelector("#key-file");
+      const sample = document.querySelector("#paste-key");
+      const status = document.querySelector("#key-msg");
+      let dropped = false;
+      drop.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        drop.classList.add("over");
+      });
+      drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+      drop.addEventListener("drop", (e) => {
+        e.preventDefault();
+        drop.classList.remove("over");
+        dropped = e.dataTransfer.files.length > 0;
+        status.textContent = dropped
+          ? "Sample file selected."
+          : "Choose a sample file.";
+      });
+      document.querySelector("#preview-key").addEventListener("click", () => {
+        if (!sample.value && !file.files.length && !dropped) {
+          status.textContent = "Paste a sample value or choose a file first.";
+          sample.focus();
+          return;
+        }
+        sample.value = "";
+        file.value = "";
+        dropped = false;
+        status.textContent =
+          "Registration preview ready. Next step on the phone: Confirm new key.";
+      });
+    </script>
+  </body>
+</html>
