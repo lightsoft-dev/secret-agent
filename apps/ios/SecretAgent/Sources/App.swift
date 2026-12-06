@@ -6,11 +6,12 @@ struct SecretAgentApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(model).tint(Palette.active).onAppear { model.start() }
+            RootView().environmentObject(model).tint(Palette.action).onAppear { model.start() }
         }
     }
 }
 
+// Guard post tokens: the same values as the web app (design/NOTES-v2.md).
 enum Palette {
     static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -18,15 +19,18 @@ enum Palette {
             return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
         })
     }
-    static let bg = dynamic(0xf7f7f2, 0x131b16)
-    static let paper = dynamic(0xfffffb, 0x1b261e)
-    static let ink = dynamic(0x192820, 0xf0f4e9)
-    static let muted = dynamic(0x556459, 0xb1c1b3)
-    static let rule = dynamic(0xcbd2c8, 0x3b4b40)
-    static let active = dynamic(0x136649, 0xa6f2c3)
-    static let button = dynamic(0xa6f2c3, 0xa6f2c3)
-    static let onButton = dynamic(0x153624, 0x153624)
-    static let warn = dynamic(0x8a4b13, 0xf5be81)
-    static let warm = dynamic(0xfff0d9, 0x382c1e)
-    static let danger = dynamic(0xa1321f, 0xff9d8a)
+    static let ground = dynamic(0xf3f2ed, 0x181b1c)
+    static let field = dynamic(0xfdfcf8, 0x222728)
+    static let ink = dynamic(0x222627, 0xf2f2ed)
+    static let muted = dynamic(0x555e60, 0xb0b6b6)
+    static let line = dynamic(0xc2c6c2, 0x464d4e)
+    static let panel = dynamic(0x252b2c, 0x292f30)
+    static let panelInk = dynamic(0xfaf9f2, 0xfaf9f2)
+    static let etch = dynamic(0x82908e, 0x82908e)
+    static let metal = dynamic(0x424b4b, 0x424b4b)
+    static let signal = dynamic(0xffb057, 0xffb057)
+    static let accent = dynamic(0x894800, 0xffb057)
+    static let action = dynamic(0x203dce, 0xadbaff)
+    static let actionInk = dynamic(0xffffff, 0x122167)
+    static let danger = dynamic(0xac3027, 0xff968c)
 }

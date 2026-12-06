@@ -4,73 +4,247 @@ import SwiftUI
 private extension Dictionary where Key == String, Value == Any {
     func s(_ key: String) -> String { self[key] as? String ?? "" }
     func i(_ key: String) -> Int { (self[key] as? NSNumber)?.intValue ?? 0 }
+    var rowId: String { s("id") }
 }
 
 private func oneLine(_ s: String, _ limit: Int = 240) -> String {
     String(s.map { $0.isNewline || $0 == "\t" ? " " : $0 }.prefix(limit))
 }
 
-// MARK: - building blocks
+private func duration(_ secs: Int) -> String {
+    secs % 3600 == 0 ? "\(secs / 3600) h" : secs >= 60 ? "\(secs / 60) min" : "\(secs) s"
+}
 
-struct Card<Content: View>: View {
+private let modeLabels = ["http": "Send an HTTP header", "ssh": "Connect over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
+
+/// JSON values cross to the background task that talks to the hub.
+struct SendableJSON: @unchecked Sendable {
+    let value: JSON
+    init(_ value: JSON) { self.value = value }
+}
+
+// MARK: - parts
+
+private let mono = Font.system(.body, design: .monospaced)
+
+/// A small uppercase caption in the monospace face.
+struct Legend: View {
+    let text: String
+    var color: Color = Palette.muted
+    init(_ text: String, color: Color = Palette.muted) { self.text = text; self.color = color }
+    var body: some View {
+        Text(text.uppercased()).font(.system(size: 11, weight: .semibold, design: .monospaced)).kerning(1).foregroundStyle(color)
+    }
+}
+
+struct Heading: View {
+    let text: String
+    var monospaced = false
+    init(_ text: String, monospaced: Bool = false) { self.text = text; self.monospaced = monospaced }
+    var body: some View {
+        Text(text).font(.system(size: monospaced ? 28 : 36, weight: .semibold, design: monospaced ? .monospaced : .default))
+            .kerning(monospaced ? 0 : -1.4).lineSpacing(-4).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct Note: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.footnote).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true) }
+}
+
+struct SolidButton: ButtonStyle {
+    var fill = Palette.action, ink = Palette.actionInk
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 48)
+            .background(fill).foregroundStyle(ink).clipShape(RoundedRectangle(cornerRadius: 3))
+            .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+struct OutlineButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(Palette.ink)
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Palette.line)).opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// A text-only control: blue for routine routes, red for anything that takes access away.
+struct LinkButton: ButtonStyle {
+    var color = Palette.action
+    var wide = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.semibold)).foregroundStyle(color)
+            .frame(maxWidth: wide ? .infinity : nil, minHeight: 44).contentShape(Rectangle())
+            .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// A fact between two rules.
+struct Receipt<Content: View>: View {
+    let label: String
+    var color: Color = Palette.muted
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) { content }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.paper).overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.rule))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+        VStack(alignment: .leading, spacing: 5) {
+            Legend(label, color: color)
+            content
+        }
+        .padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
 }
 
-struct PrimaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46)
-            .background(Palette.button.opacity(configuration.isPressed ? 0.7 : 1)).foregroundStyle(Palette.onButton)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-    }
-}
-
-struct PlainButton: ButtonStyle {
-    var color: Color = Palette.ink
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(color)
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Palette.rule)).opacity(configuration.isPressed ? 0.6 : 1)
-    }
-}
-
-struct Row: View {
-    let label: String, value: String
-    var mono = false
+/// Text set apart with a bar on its leading edge: codes, commands, fingerprints.
+struct Marked<Content: View>: View {
+    var fill: Color = Palette.field
+    @ViewBuilder var content: Content
     var body: some View {
-        HStack(alignment: .top) {
-            Text(label).foregroundStyle(Palette.muted).frame(width: 84, alignment: .leading)
-            Text(value).font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
-        }.font(.subheadline)
+        content.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(fill)
+            .overlay(alignment: .leading) { Rectangle().fill(Palette.accent).frame(width: 3) }
     }
 }
 
-struct MessageLine: View {
-    @EnvironmentObject var model: AppModel
+/// One entry in a ruled list.
+struct Entry<Content: View>: View {
+    @ViewBuilder var content: Content
     var body: some View {
-        if !model.message.isEmpty {
-            Text(model.message).font(.callout).foregroundStyle(model.messageOK ? Palette.active : Palette.danger)
-                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("message")
+        VStack(alignment: .leading, spacing: 5) { content }
+            .padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+    }
+}
+
+struct SectionHead<Trailing: View>: View {
+    let title: String
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack {
+            Text(title).font(.system(size: 21, weight: .semibold)).kerning(-0.6)
+            Spacer()
+            trailing
+        }
+        .frame(minHeight: 44).overlay(alignment: .bottom) { Rectangle().fill(Palette.ink).frame(height: 1) }
+    }
+}
+
+struct Field<Content: View>: View {
+    let label: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.subheadline.weight(.semibold))
+            content.padding(.horizontal, 12).frame(minHeight: 48).background(Palette.field)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(Palette.line))
         }
     }
 }
 
-struct Screen<Content: View>: View {
-    let title: String
+struct Check: View {
+    let label: String
+    @Binding var on: Bool
+    var body: some View {
+        Button { on.toggle() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 22)).foregroundStyle(on ? Palette.action : Palette.muted)
+                Text(label).foregroundStyle(Palette.ink)
+                Spacer()
+            }.frame(minHeight: 46).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The gate drawing: a shutter in a frame, lifted while any lease is open. Its caption says the same in words.
+struct Gate: View {
+    let open: Bool, waiting: Bool
+    let caption: String
+    var body: some View {
+        VStack(spacing: 8) {
+            GeometryReader { geo in
+                let (w, h) = (geo.size.width * 0.68, geo.size.height)
+                ZStack(alignment: .top) {
+                    VStack { Spacer(); Rectangle().fill(Palette.etch).frame(height: 2) }
+                    ZStack(alignment: .top) {
+                        Path { p in
+                            p.move(to: CGPoint(x: 0, y: h)); p.addLine(to: .zero); p.addLine(to: CGPoint(x: w, y: 0)); p.addLine(to: CGPoint(x: w, y: h))
+                        }.stroke(Palette.etch, lineWidth: 5)
+                        HStack(spacing: 0) {
+                            ForEach(0..<12, id: \.self) { _ in Rectangle().fill(Palette.panel).overlay(Rectangle().stroke(Palette.metal, lineWidth: 1)) }
+                        }
+                        .frame(width: w - 14, height: h * (open ? 0.35 : 0.92))
+                        .overlay(alignment: .bottom) { Rectangle().fill(Palette.signal).frame(height: waiting ? 7 : 3) }
+                        .padding(.top, 3)
+                    }.frame(width: w, height: h)
+                }.frame(maxWidth: .infinity)
+            }.frame(height: 96).accessibilityHidden(true)
+            HStack {
+                Text(open ? "Access open" : "Access closed")
+                Spacer()
+                Text(caption)
+            }.font(.system(size: 11, design: .monospaced)).textCase(.uppercase).kerning(0.6).foregroundStyle(Palette.panelInk)
+        }
+    }
+}
+
+/// The dark signal plate at the top of the post and of setup.
+struct Plate<Content: View>: View {
+    let legend: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Rectangle().fill(Palette.signal).frame(width: 8, height: 8)
+                Legend(legend, color: Palette.signal)
+            }
+            content
+        }
+        .padding(22).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.panel).foregroundStyle(Palette.panelInk).clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
+struct Mast: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        HStack(spacing: 10) {
+            // The mark: a gate frame with three bars.
+            HStack(spacing: 4) { ForEach(0..<3, id: \.self) { _ in Rectangle().fill(Palette.ink).frame(width: 3, height: 14) } }
+                .frame(width: 26, height: 23, alignment: .top)
+                .overlay { Path { p in p.move(to: CGPoint(x: 1.5, y: 23)); p.addLine(to: CGPoint(x: 1.5, y: 1.5)); p.addLine(to: CGPoint(x: 24.5, y: 1.5)); p.addLine(to: CGPoint(x: 24.5, y: 23)) }.stroke(Palette.ink, lineWidth: 3) }
+                .accessibilityHidden(true)
+            Text("secret-agent").font(.system(size: 18, weight: .bold)).kerning(-0.6)
+            Spacer()
+            Legend(model.phone?.state.name ?? "Unregistered")
+        }
+        .padding(.bottom, 10).overlay(alignment: .bottom) { Rectangle().fill(Palette.ink).frame(height: 1) }
+    }
+}
+
+/// Every screen: the mast, any notice, then the content.
+struct Sheet<Content: View>: View {
+    @EnvironmentObject var model: AppModel
+    var back: (label: String, to: Route)? = nil
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(title).font(.system(size: 28, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading)
-                MessageLine()
+            VStack(alignment: .leading, spacing: 14) {
+                Mast().padding(.bottom, 8)
+                if !model.message.isEmpty {
+                    Text(model.message).font(.callout).foregroundStyle(model.messageOK ? Palette.ink : Palette.danger)
+                        .padding(.vertical, 10).padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading).background(Palette.field)
+                        .overlay(alignment: .leading) { Rectangle().fill(model.messageOK ? Palette.action : Palette.danger).frame(width: 3) }
+                        .accessibilityIdentifier("message")
+                }
+                if let back {
+                    Button("← " + back.label) { model.message = ""; model.route = back.to }.buttonStyle(LinkButton())
+                }
                 content
-            }.padding(16)
+            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 32)
         }
-        .background(Palette.bg).foregroundStyle(Palette.ink).scrollDismissesKeyboard(.interactively)
+        .background(Palette.ground).foregroundStyle(Palette.ink).scrollDismissesKeyboard(.interactively)
     }
 }
 
@@ -81,17 +255,37 @@ struct PolicyFields: View {
     @Binding var allowRun: Bool
     var body: some View {
         Group {
-            Text("Hosts it may be sent to (comma separated)").font(.footnote).foregroundStyle(Palette.muted)
-            TextField("api.example.com", text: $hosts).textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            Text("Header it goes in").font(.footnote).foregroundStyle(Palette.muted)
-            TextField("Authorization: Bearer {}", text: $header).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Picker("Longest lease", selection: $maxSecs) {
-                Text("15 minutes").tag(900); Text("1 hour").tag(3600); Text("8 hours").tag(28800)
+            Field(label: "Allowed hosts, separated by commas") {
+                TextField("api.example.com", text: $hosts).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             }
-            Toggle("Also allow handing the value to a command", isOn: $allowRun).font(.subheadline)
+            Field(label: "HTTP header template") {
+                TextField("Authorization: Bearer {}", text: $header).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Longest lease").font(.subheadline.weight(.semibold))
+                Choices(options: [900, 3600, 28800], selected: maxSecs) { maxSecs = $0 }
+            }
+            Check(label: "Also pass the value to a command", on: $allowRun)
         }
     }
     static func hostList(_ text: String) -> [String] { text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+}
+
+struct Choices: View {
+    let options: [Int]
+    let selected: Int
+    let pick: (Int) -> Void
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(options, id: \.self) { secs in
+                Button(secs == 0 ? "One use" : duration(secs)) { pick(secs) }
+                    .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46)
+                    .foregroundStyle(selected == secs ? Palette.action : Palette.ink)
+                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(selected == secs ? Palette.action : Palette.line, lineWidth: selected == secs ? 2 : 1))
+                    .accessibilityAddTraits(selected == secs ? .isSelected : [])
+            }
+        }
+    }
 }
 
 // MARK: - root
@@ -99,25 +293,57 @@ struct PolicyFields: View {
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
-        if model.phone == nil {
-            SetupView()
-        } else if let code = model.recovery {
-            Screen(title: "Save your recovery code") {
-                Text("Write it on paper. It is the only way back if this phone is lost, and it is not shown again.").foregroundStyle(Palette.muted)
-                Card { Text(code.replacingOccurrences(of: "-", with: " ")).font(.system(size: 18, design: .monospaced)).lineSpacing(8).accessibilityIdentifier("recovery") }
-                Button("I wrote it down") { model.recovery = nil }.buttonStyle(PrimaryButton())
-            }
-        } else {
-            TabView {
-                RequestsTab().tabItem { Label("Requests", systemImage: "tray.and.arrow.down") }.badge(model.waitingCount)
-                LeasesTab().tabItem { Label("Leases", systemImage: "timer") }
-                KeysTab().tabItem { Label("Keys", systemImage: "key") }
-                DevicesTab().tabItem { Label("Devices", systemImage: "laptopcomputer") }
-                ActivityTab().tabItem { Label("Activity", systemImage: "list.bullet") }
+        Group {
+            if model.phone == nil {
+                SetupView()
+            } else if let code = model.recovery {
+                Sheet {
+                    Legend("One-time record")
+                    Heading("Keep this code")
+                    Text("Write down every group in order. You’ll need them if this phone is lost.")
+                    Marked { Text(code.replacingOccurrences(of: "-", with: " ")).font(.system(size: 19, weight: .semibold, design: .monospaced)).lineSpacing(9).accessibilityIdentifier("recovery") }
+                    Note("Closing this screen hides the code for good.")
+                    Button("I saved the code") { model.recovery = nil; model.route = .post }.buttonStyle(SolidButton())
+                }
+            } else if let confirm = model.confirm {
+                Sheet {
+                    Legend("Confirm change")
+                    Heading(confirm.heading)
+                    Text(confirm.detail)
+                    Button(confirm.label) { model.act(done: confirm.done, then: confirm.from, confirm.work) }
+                        .buttonStyle(SolidButton(fill: Palette.danger, ink: Palette.ground)).disabled(model.busy).accessibilityIdentifier("confirm-action")
+                    Button("Keep as is") { model.confirm = nil }.buttonStyle(OutlineButton())
+                }
+            } else if model.remote == nil {
+                Sheet { Heading("Connecting to vault…") }
+            } else {
+                switch model.route {
+                case .post: PostView()
+                case .access(let id): AccessReview(id: id)
+                case .pairing(let id): PairingReview(id: id)
+                case .incoming(let id): IncomingReview(id: id)
+                case .keys: KeyInventory()
+                case .newKey: NewKey()
+                case .roster: Roster()
+                case .invite(let command): InviteView(command: command)
+                case .journal: Journal()
+                case .settings: SettingsView()
+                }
             }
         }
     }
 }
+
+struct ReviewEnded: View {
+    var body: some View {
+        Sheet(back: ("Back to post", .post)) {
+            Heading("Review ended")
+            Text("The hub’s record changed. Return to the post for the current queue.")
+        }
+    }
+}
+
+// MARK: - setup
 
 struct SetupView: View {
     @EnvironmentObject var model: AppModel
@@ -134,53 +360,54 @@ struct SetupView: View {
     private var needsAccount: Bool { accountRequired && !restoring }
 
     var body: some View {
-        Screen(title: restoring ? "Restore your vault" : "Create your vault") {
-            Text(restoring ? "Enter the recovery code. This phone takes over the vault, and each computer joins again."
-                           : "This phone creates the vault's key and keeps it. Computers ask; you decide here.").foregroundStyle(Palette.muted)
-            if !KeyStore.hardware {
-                Text("No Secure Enclave here (Simulator): the keys are software keys.").font(.footnote).padding(8).background(Palette.warm).foregroundStyle(Palette.warn).clipShape(RoundedRectangle(cornerRadius: 6))
+        Sheet {
+            Plate(legend: "Vault setup") {
+                Heading(restoring ? "Recover your post" : "Set up your post")
+                Text(restoring ? "This phone takes control of the vault. Each computer will need to pair again."
+                               : "Keep keys on this phone. Decide which computers can use them, and for how long.").font(.subheadline)
+                Gate(open: false, waiting: false, caption: "Unregistered").padding(.top, 10)
             }
-            Text("This phone's name").font(.footnote).foregroundStyle(Palette.muted)
-            TextField("My phone", text: $name).textFieldStyle(.roundedBorder)
-            if restoring {
-                Text("Recovery code").font(.footnote).foregroundStyle(Palette.muted)
-                TextEditor(text: $code).font(.system(.body, design: .monospaced)).frame(height: 96).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.rule))
-            }
-            if needsAccount {
-                Text("Your email").font(.footnote).foregroundStyle(Palette.muted)
-                TextField("you@example.com", text: $email).textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress).textContentType(.emailAddress)
-                if codeSent {
-                    Text("Code from the email").font(.footnote).foregroundStyle(Palette.muted)
-                    TextField("000000", text: $emailCode).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).keyboardType(.numberPad).textContentType(.oneTimeCode)
-                    Text("The account is only for this hub: it counts your vaults. Your keys stay on this phone.").font(.footnote).foregroundStyle(Palette.muted)
-                } else {
-                    Text("This hub keeps vaults under an account. It sends a code to check the address; there is no password.").font(.footnote).foregroundStyle(Palette.muted)
+            if !KeyStore.hardware { Note("This device has no hardware key store (Simulator): the keys are software keys.") }
+            Text(restoring ? "Recovery details" : "Phone registration").font(.system(size: 21, weight: .semibold)).kerning(-0.6).padding(.top, 8)
+            Field(label: "Phone name") { TextField("My phone", text: $name) }
+            if advanced {
+                Field(label: "Hub URL") {
+                    TextField("https://secret-agent.dev", text: $hub).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).accessibilityIdentifier("hub")
                 }
             }
+            if restoring {
+                Field(label: "Saved recovery code") {
+                    TextEditor(text: $code).font(mono).frame(height: 96).scrollContentBackground(.hidden).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                }
+            }
+            if needsAccount {
+                Field(label: "Account email") {
+                    TextField("you@example.com", text: $email).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress).textContentType(.emailAddress).disabled(codeSent)
+                }
+                if codeSent {
+                    Field(label: "Code from your inbox") { TextField("000000", text: $emailCode).font(mono).keyboardType(.numberPad).textContentType(.oneTimeCode) }
+                }
+                Note("The account only counts vaults on this hub. It has no password and holds no key.")
+            }
             if needsAccount && !codeSent {
-                Button("Send code") {
+                Button("Email me a code") {
                     let (hub, email) = (hub, email.trimmingCharacters(in: .whitespaces))
-                    model.act(done: "Check your email for the code.") { _ in
+                    model.act(done: "Check your inbox for the code.") { _ in
                         let dev = try await Phone.sendCode(hub: hub, email: email)
                         await MainActor.run { codeSent = true; if let dev { emailCode = dev } }
                     }
-                }.buttonStyle(PrimaryButton()).disabled(model.busy || !email.contains("@"))
+                }.buttonStyle(SolidButton()).disabled(model.busy || !email.contains("@"))
             } else {
-                Button(restoring ? "Restore vault" : "Create vault") {
+                Button(restoring ? "Recover on this phone" : "Create this vault") {
+                    model.route = .post
                     model.setUp(hub: hub, name: name, recoveryCode: restoring ? code : nil,
                                 account: needsAccount ? (email.trimmingCharacters(in: .whitespaces), emailCode.trimmingCharacters(in: .whitespaces)) : nil)
-                }.buttonStyle(PrimaryButton()).disabled(model.busy)
-                if needsAccount { Button("Send a new code") { codeSent = false; emailCode = ""; model.message = "" }.buttonStyle(PlainButton()) }
+                }.buttonStyle(SolidButton()).disabled(model.busy).accessibilityIdentifier("setup-submit")
+                if needsAccount { Button("Change email or request another code") { codeSent = false; emailCode = ""; model.message = "" }.buttonStyle(LinkButton(wide: true)) }
             }
-            Button(restoring ? "Create a new vault instead" : "I have a recovery code") { restoring.toggle(); model.message = "" }.buttonStyle(PlainButton())
+            Button(restoring ? "Start with an empty vault" : "Use my recovery code") { restoring.toggle(); model.message = "" }.buttonStyle(OutlineButton())
             // Only someone running their own hub needs this.
-            DisclosureGroup("Self-hosted hub", isExpanded: $advanced) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Leave this as it is unless you run your own hub.").font(.footnote).foregroundStyle(Palette.muted)
-                    TextField("https://secret-agent.dev", text: $hub).textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).accessibilityIdentifier("hub")
-                }.padding(.top, 6)
-            }.font(.subheadline).tint(Palette.muted).padding(.top, 8)
+            Button(advanced ? "Hide hub address" : "Configure hub address") { advanced.toggle() }.buttonStyle(LinkButton(wide: true))
         }
         .onAppear { if !model.presetHub.isEmpty { hub = model.presetHub; advanced = true } }
         // Ask the hub whether a new vault needs an account, again whenever the address changes.
@@ -188,199 +415,264 @@ struct SetupView: View {
     }
 }
 
-// MARK: - requests
+// MARK: - the post
 
-struct RequestsTab: View {
-    @EnvironmentObject var model: AppModel
-    var body: some View {
-        Screen(title: model.waitingCount > 0 ? "Approve access?" : "Nothing is waiting") {
-            ForEach(model.list("requests"), id: \.requestId) { RequestCard(request: $0) }
-            ForEach(model.pendingDevices, id: \.requestId) { DeviceCard(device: $0) }
-            ForEach(model.list("deposits"), id: \.requestId) { DepositCard(deposit: $0) }
-            if model.waitingCount == 0 {
-                Text("Requests from your computers appear here.").foregroundStyle(Palette.muted).frame(maxWidth: .infinity).padding(.top, 40)
-            }
-        }
+struct Waiting {
+    let route: Route, kind: String, name: String, created: Int
+}
+
+extension AppModel {
+    /// Everything that needs a decision, oldest first.
+    var queue: [Waiting] {
+        let items = list("requests").map { Waiting(route: .access($0.rowId), kind: "Key access", name: $0.s("secret_id"), created: $0.i("created")) }
+            + pendingDevices.map { Waiting(route: .pairing($0.rowId), kind: "Computer pairing", name: $0.s("name"), created: $0.i("created")) }
+            + list("deposits").map { Waiting(route: .incoming($0.rowId), kind: "Incoming key", name: $0.s("name"), created: $0.i("created")) }
+        return items.sorted { $0.created < $1.created }
+    }
+    func ask(_ heading: String, _ detail: String, _ label: String, done: String, from: Route, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
+        message = ""
+        confirm = Confirm(from: from, heading: heading, detail: detail, label: label, done: done, work: work)
     }
 }
 
-private extension Dictionary where Key == String, Value == Any {
-    var requestId: String { s("id") }
-}
-
-struct RequestCard: View {
+struct PostView: View {
     @EnvironmentObject var model: AppModel
-    let request: JSON
-    @State private var pick: Int? = nil  // nil until chosen; 0 means once
-
-    private var meta: JSON? {
-        guard let secret = model.list("secrets").first(where: { $0.s("id") == request.s("secret_id") }) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON
-    }
-
     var body: some View {
-        let maxSecs = meta?.i("max_lease_secs") ?? 0
-        let options = Array(Set([0, 900, 3600, maxSecs])).sorted()
-        let asked = request["once"] as? Bool == true ? 0 : (options.first { $0 >= min(request.i("secs"), maxSecs) && $0 <= maxSecs } ?? maxSecs)
-        let chosen = pick ?? asked
-        let refusal = model.phone?.refusal(request, meta: meta)
-        let mode = request.s("mode")
-        Card {
-            Text(request.s("secret_id")).font(.system(.title3, design: .monospaced).weight(.semibold))
-            Text(mode == "run" ? "Run a command" : "\(mode == "http" ? "HTTP request" : mode.uppercased()) to \(request.s("target"))").font(.subheadline).foregroundStyle(Palette.muted)
-            if mode == "run" { Text(oneLine(request.s("target"))).font(.system(.footnote, design: .monospaced)) }
-            Row(label: "Computer", value: model.phone?.computerName(request.s("computer")) ?? "")
-            Row(label: "Session", value: oneLine(request.s("session")), mono: true)
-            Row(label: "Asks for", value: request["once"] as? Bool == true ? "one use" : "\(max(1, request.i("secs") / 60)) minutes")
-            VStack(alignment: .leading, spacing: 3) {
-                Text("REASON WRITTEN BY THE AGENT").font(.caption2.weight(.semibold)).kerning(1).foregroundStyle(Palette.warn)
-                Text("“\(oneLine(request.s("reason")))”").font(.subheadline)
-            }
-            .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Palette.warm)
-            .overlay(alignment: .leading) { Rectangle().fill(Palette.warn).frame(width: 3) }.clipShape(RoundedRectangle(cornerRadius: 6))
-            if let refusal {
-                Text(refusal).foregroundStyle(Palette.danger).font(.callout)
-            } else {
-                Text("Allow access for").font(.footnote).foregroundStyle(Palette.muted)
-                HStack(spacing: 6) {
-                    ForEach(options, id: \.self) { secs in
-                        Button(secs == 0 ? "Once" : secs % 3600 == 0 ? "\(secs / 3600) h" : "\(secs / 60) min") { pick = secs }
-                            .frame(maxWidth: .infinity, minHeight: 42)
-                            .foregroundStyle(chosen == secs ? Palette.active : Palette.ink)
-                            .background(chosen == secs ? Palette.active.opacity(0.14) : .clear)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(chosen == secs ? Palette.active : Palette.rule))
-                            .disabled(secs > maxSecs).opacity(secs > maxSecs ? 0.4 : 1)
-                    }
+        let waiting = model.queue
+        let leases = liveLeases(model.events, now: Int(model.now.timeIntervalSince1970))
+        Sheet {
+            Plate(legend: "Decision queue") {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(String(format: "%02d", waiting.count)).font(.system(size: 64, weight: .medium, design: .monospaced)).kerning(-4).accessibilityIdentifier("waiting-count")
+                    Text("waiting").font(.system(size: 32, weight: .semibold)).kerning(-1.2)
                 }
-                Button("Approve") {
-                    let request = SendableJSON(request)
-                    model.act(done: "\(request.value.s("secret_id")): approved.") { try await $0?.decide(request.value, chosen == 0 ? .once : .seconds(chosen)) }
-                }.buttonStyle(PrimaryButton()).disabled(model.busy).accessibilityIdentifier("approve")
+                Text(waiting.first.map { "\($0.kind) · \($0.name)" } ?? "No decisions pending.").font(.subheadline)
+                Gate(open: !leases.isEmpty, waiting: !waiting.isEmpty, caption: "\(leases.count) lease\(leases.count == 1 ? "" : "s")").padding(.top, 10)
+                if let next = waiting.first {
+                    Button("Review next item") { model.message = ""; model.route = next.route }
+                        .buttonStyle(SolidButton(fill: Palette.signal, ink: Palette.panel)).accessibilityIdentifier("review-next")
+                }
             }
-            Button("Deny") {
-                let request = SendableJSON(request)
-                model.act(done: "\(request.value.s("secret_id")): denied.") { try await $0?.decide(request.value, .deny) }
-            }.buttonStyle(PlainButton()).disabled(model.busy)
+            SectionHead(title: "Open leases") {
+                if !leases.isEmpty {
+                    Button("End all leases") {
+                        model.ask("End every lease?", "Every computer loses its current access to every key.", "End every lease", done: "All leases revoked.", from: .post) { try await $0?.revoke(["all": true]) }
+                    }.buttonStyle(LinkButton(color: Palette.danger))
+                }
+            }.padding(.top, 14)
+            if leases.isEmpty { Text("All leases are closed.").foregroundStyle(Palette.muted).padding(.vertical, 6) }
+            ForEach(leases) { LeaseEntry(lease: $0) }
+            SectionHead(title: "Post controls") { EmptyView() }.padding(.top, 18)
+            ForEach([("Key inventory", Route.keys), ("Device roster", .roster), ("Event journal", .journal), ("Phone settings", .settings)], id: \.0) { label, route in
+                Button { model.message = ""; model.route = route } label: {
+                    HStack { Text(label).fontWeight(.semibold); Spacer(); Text("↗").font(.system(size: 18, design: .monospaced)).foregroundStyle(Palette.muted) }
+                        .frame(minHeight: 52).contentShape(Rectangle())
+                        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+                }.buttonStyle(.plain)
+            }
         }
     }
 }
 
-/// JSON values cross to the background task that talks to the hub.
-struct SendableJSON: @unchecked Sendable {
-    let value: JSON
-    init(_ value: JSON) { self.value = value }
-}
-
-struct DeviceCard: View {
+struct LeaseEntry: View {
     @EnvironmentObject var model: AppModel
-    let device: JSON
+    let lease: LiveLease
     var body: some View {
-        Card {
-            Text("A computer wants to join").font(.footnote).foregroundStyle(Palette.muted)
-            Text(device.s("name")).font(.title3.weight(.semibold))
-            Text("Approve only if the computer shows this same fingerprint.").font(.footnote).foregroundStyle(Palette.muted)
-            Text(fingerprint(signPub: device.s("sign_pub"), encPub: device.s("enc_pub"))).font(.system(size: 19, design: .monospaced)).accessibilityIdentifier("fingerprint")
-            Button("Allow this computer") {
-                let device = SendableJSON(device)
-                model.act(done: "\(device.value.s("name")) can now ask for secrets.") { try await $0?.approveDevice(device.value) }
-            }.buttonStyle(PrimaryButton()).disabled(model.busy)
-            Button("Refuse") {
-                let id = device.s("id")
-                model.act(done: "Refused.") { try await $0?.removeDevice(id) }
-            }.buttonStyle(PlainButton()).disabled(model.busy)
+        let left = max(0, lease.expiresAt - Int(model.now.timeIntervalSince1970))
+        let computer = model.phone?.computerName(lease.computer) ?? ""
+        Entry {
+            HStack(alignment: .firstTextBaseline) {
+                Text(lease.secret).font(.system(.headline, design: .monospaced))
+                Spacer()
+                Text(String(format: "%d:%02d", left / 60, left % 60)).font(.system(size: 26, design: .monospaced)).kerning(-1.5).foregroundStyle(Palette.accent)
+                    .accessibilityLabel("Time remaining \(left / 60) minutes \(left % 60) seconds")
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Palette.line)
+                    Rectangle().fill(Palette.accent).frame(width: geo.size.width * min(1, Double(left) / Double(max(1, lease.expiresAt - lease.issuedAt))))
+                }
+            }.frame(height: 6)
+            Text("\(computer)\(lease.session.isEmpty ? "" : " · " + oneLine(lease.session, 60))").font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+            Text("\(modeLabels[lease.mode] ?? lease.mode)\(lease.target.isEmpty ? "" : " · " + oneLine(lease.target, 80))").font(.footnote).foregroundStyle(Palette.muted)
+            Text("\(lease.uses) use\(lease.uses == 1 ? "" : "s")\(lease.maxUses.map { " of \($0)" } ?? "")\(lease.last.isEmpty ? "" : " · " + oneLine(lease.last, 60))").font(.footnote).foregroundStyle(Palette.muted)
+            Button("End lease") {
+                let id = lease.id
+                model.ask("End this lease?", "Close access to \(lease.secret) for \(computer).", "End this lease", done: "Lease revoked.", from: .post) { try await $0?.revoke(["lease_id": id]) }
+            }.buttonStyle(LinkButton(color: Palette.danger))
         }
     }
 }
 
-struct DepositCard: View {
+// MARK: - decisions
+
+struct AccessReview: View {
     @EnvironmentObject var model: AppModel
-    let deposit: JSON
+    let id: String
+    @State private var pick: Int? = nil  // nil until chosen; 0 means one use
+
+    var body: some View {
+        if let request = model.list("requests").first(where: { $0.rowId == id }) { page(request) } else { ReviewEnded() }
+    }
+
+    private func page(_ request: JSON) -> some View {
+        let secret = model.list("secrets").first { $0.rowId == request.s("secret_id") }
+        let meta = secret.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.s("meta").utf8))) as? JSON }
+        let maxSecs = meta?.i("max_lease_secs") ?? 0
+        let device = model.list("devices").first { $0.rowId == request.s("computer") }
+        let match = device.map { $0.s("status") == "active" && model.phone?.state.computers[$0.rowId] != nil && model.phone?.keyChanged($0) == false } ?? false
+        let refusal = !match ? "The computer’s current keys could not be matched to a paired computer." : model.phone?.refusal(request, meta: meta)
+        let options = [0] + Array(Set([900, 3600, maxSecs].filter { $0 > 0 && $0 <= maxSecs })).sorted()
+        let once = request["once"] as? Bool == true
+        let asked = once ? 0 : (options.last { $0 <= min(request.i("secs"), maxSecs) } ?? 0)
+        let chosen = pick ?? asked
+        let mode = request.s("mode")
+        return Sheet(back: ("Back to post", .post)) {
+            Legend("Access request")
+            Heading(request.s("secret_id"), monospaced: true)
+            Receipt(label: match ? "Paired keys match" : "Computer unverified", color: match ? Palette.muted : Palette.danger) {
+                Text(model.phone?.computerName(request.s("computer")) ?? "").fontWeight(.semibold)
+                Text("Session · \(oneLine(request.s("session")).isEmpty ? "unspecified" : oneLine(request.s("session")))").font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+            }
+            Legend(modeLabels[mode] ?? mode)
+            Text(oneLine(request.s("target"))).font(.system(.callout, design: .monospaced))
+            Note("Requested duration · \(once ? "one use" : duration(request.i("secs")))")
+            // What the agent wrote is a claim, not a fact the phone checked.
+            VStack(alignment: .leading, spacing: 4) {
+                Legend("Agent’s words")
+                Text(request.s("reason").isEmpty ? "(No reason supplied)" : oneLine(request.s("reason"), 600)).accessibilityIdentifier("agent-reason")
+            }
+            .padding(.leading, 14).padding(.vertical, 2).frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) { Rectangle().fill(Palette.accent).frame(width: 3) }
+            if let refusal {
+                Marked { Text(refusal).foregroundStyle(Palette.danger) }
+            } else {
+                Text("Grant duration").font(.subheadline.weight(.semibold)).padding(.top, 4)
+                Choices(options: options, selected: chosen) { pick = $0 }
+                Note("Key limit · \(duration(maxSecs))" + (chosen == 0 ? ". One use expires after \(duration(min(300, maxSecs)))." : ""))
+                Button(chosen == 0 ? "Grant one use" : "Grant \(duration(chosen))") {
+                    let request = SendableJSON(request)
+                    model.act(done: "Access granted.", then: .post) { _ = try await $0?.decide(request.value, chosen == 0 ? .once : .seconds(chosen)) }
+                }.buttonStyle(SolidButton()).disabled(model.busy).accessibilityIdentifier("grant")
+            }
+            Button("Refuse access") {
+                let request = SendableJSON(request)
+                model.act(done: "Access refused.", then: .post) { _ = try await $0?.decide(request.value, .deny) }
+            }.buttonStyle(LinkButton(color: Palette.danger, wide: true)).disabled(model.busy)
+        }
+    }
+}
+
+struct PairingReview: View {
+    @EnvironmentObject var model: AppModel
+    let id: String
+    @State private var matched = false
+    var body: some View {
+        if let device = model.pendingDevices.first(where: { $0.rowId == id }) {
+            Sheet(back: ("Back to post", .post)) {
+                Legend("Pairing request")
+                Heading("Compare fingerprints")
+                Receipt(label: "Name supplied by computer") { Text(device.s("name")).fontWeight(.semibold) }
+                Text("Read the fingerprint on the computer that ran the join command. Every group must match before you pair it.")
+                Marked { Text(fingerprint(signPub: device.s("sign_pub"), encPub: device.s("enc_pub"))).font(.system(size: 20, weight: .semibold, design: .monospaced)).lineSpacing(8).accessibilityIdentifier("fingerprint") }
+                Check(label: "I compared every group", on: $matched)
+                Button("Pair this computer") {
+                    let device = SendableJSON(device)
+                    model.act(done: "Computer paired.", then: .post) { try await $0?.approveDevice(device.value) }
+                }.buttonStyle(SolidButton()).disabled(model.busy || !matched).accessibilityIdentifier("pair")
+                Note("Refusing this computer also revokes all open leases.")
+                Button("Refuse pairing") {
+                    let id = device.rowId
+                    model.act(done: "Pairing refused.", then: .post) { try await $0?.removeDevice(id) }
+                }.buttonStyle(LinkButton(color: Palette.danger, wide: true)).disabled(model.busy)
+            }
+        } else { ReviewEnded() }
+    }
+}
+
+struct IncomingReview: View {
+    @EnvironmentObject var model: AppModel
+    let id: String
     @State private var hosts = ""
     @State private var header = "Authorization: Bearer {}"
     @State private var maxSecs = 3600
     @State private var allowRun = false
-    @State private var hint = "…"
-    @State private var loaded = false
+    @State private var hint: String?
+    @State private var problem: String?
 
     var body: some View {
-        Card {
-            Text("New key from a computer").font(.footnote).foregroundStyle(Palette.muted)
-            Text(deposit.s("name")).font(.system(.title3, design: .monospaced).weight(.semibold))
-            Row(label: "Sent from", value: model.phone?.computerName(deposit.s("computer")) ?? "")
-            Row(label: "Value", value: hint, mono: true)
-            if loaded {
-                Text("Compare the ending with the key you created. Tighten the policy before storing.").font(.footnote).foregroundStyle(Palette.muted)
-                PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
-                Button("Store") {
-                    let (deposit, policy) = (SendableJSON(deposit), Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
-                    model.act(done: "\(deposit.value.s("name")) stored.") { try await $0?.storeDeposit(deposit.value, policy: policy) }
-                }.buttonStyle(PrimaryButton()).disabled(model.busy)
-            } else {
-                // Opening it uses the vault's device key, so it asks for the device unlock.
-                Button("Show what was sent") {
-                    let suggested = deposit["suggested"] as? JSON ?? [:]
-                    hosts = (suggested["hosts"] as? [String] ?? []).joined(separator: ", ")
-                    allowRun = (suggested["modes"] as? [String] ?? []).contains("run")
-                    if let h = suggested["header"] as? String { header = h }
-                    let (deposit, phone) = (SendableJSON(deposit), model.phone)
-                    Task.detached {
-                        let text = (try? phone?.openDeposit(deposit.value)).map { valueHint($0) } ?? "This was not sealed for this phone."
-                        await MainActor.run { hint = text; loaded = true }
-                    }
-                }.buttonStyle(PrimaryButton())
+        if let deposit = model.list("deposits").first(where: { $0.rowId == id }) {
+            let exists = model.list("secrets").contains { $0.rowId == deposit.s("name") }
+            Sheet(back: ("Back to post", .post)) {
+                Legend("Incoming key")
+                Heading(deposit.s("name"), monospaced: true)
+                Text("Submitted by \(model.phone?.computerName(deposit.s("computer")) ?? ""). Compare this hint with the original value.")
+                Receipt(label: "Opened on this phone", color: problem == nil ? Palette.muted : Palette.danger) {
+                    Text(hint ?? problem ?? "Sealed").font(.system(.body, design: .monospaced).weight(.semibold)).accessibilityIdentifier("value-hint")
+                }
+                if hint == nil && problem == nil {
+                    // Opening it uses the vault's device key, so the phone asks for its unlock.
+                    Button("Open on this phone") { open(deposit) }.buttonStyle(SolidButton())
+                } else if hint != nil {
+                    Text("Storage policy").font(.system(size: 21, weight: .semibold)).kerning(-0.6)
+                    Note("Review the computer’s suggested settings before saving.")
+                    PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
+                    if exists { Text("Saving replaces the existing key with this name.").foregroundStyle(Palette.danger) }
+                    Button(exists ? "Replace stored key" : "Accept and save key") {
+                        let (deposit, policy) = (SendableJSON(deposit), Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
+                        model.act(done: "Incoming key saved.", then: .post) { try await $0?.storeDeposit(deposit.value, policy: policy) }
+                    }.buttonStyle(exists ? SolidButton(fill: Palette.danger, ink: Palette.ground) : SolidButton()).disabled(model.busy).accessibilityIdentifier("accept-key")
+                }
+                Button("Discard incoming key") {
+                    let deposit = SendableJSON(deposit)
+                    model.act(done: "Incoming key discarded.", then: .post) { try await $0?.rejectDeposit(deposit.value) }
+                }.buttonStyle(LinkButton(color: Palette.danger, wide: true)).disabled(model.busy)
             }
-            Button("Discard") {
-                let deposit = SendableJSON(deposit)
-                model.act(done: "Discarded.") { try await $0?.rejectDeposit(deposit.value) }
-            }.buttonStyle(PlainButton()).disabled(model.busy)
+        } else { ReviewEnded() }
+    }
+
+    private func open(_ deposit: JSON) {
+        let suggested = deposit["suggested"] as? JSON ?? [:]
+        hosts = (suggested["hosts"] as? [String] ?? []).joined(separator: ", ")
+        allowRun = (suggested["modes"] as? [String] ?? []).contains("run")
+        if let h = suggested["header"] as? String { header = h }
+        if let m = (suggested["max_lease_secs"] as? NSNumber)?.intValue, [900, 3600, 28800].contains(m) { maxSecs = m }
+        let (deposit, phone) = (SendableJSON(deposit), model.phone)
+        Task.detached {
+            let text = (try? phone?.openDeposit(deposit.value)).map { valueHint($0) }
+            await MainActor.run { if let text { hint = text } else { problem = "This was not sealed for this phone." } }
         }
     }
 }
 
-// MARK: - leases
+// MARK: - post controls
 
-struct LeasesTab: View {
+struct KeyInventory: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
-        let leases = liveLeases(model.events, now: Int(model.now.timeIntervalSince1970))
-        Screen(title: "Active leases") {
-            if leases.isEmpty {
-                Text("No computer holds a secret right now.").foregroundStyle(Palette.muted).frame(maxWidth: .infinity).padding(.top, 40)
-            } else {
-                Button("Revoke all") { model.act(done: "Every lease is revoked.") { try await $0?.revoke(["all": true]) } }.buttonStyle(PlainButton(color: Palette.danger)).disabled(model.busy)
-                Card {
-                    ForEach(leases) { lease in
-                        HStack(spacing: 12) {
-                            let left = Double(lease.expiresAt) - model.now.timeIntervalSince1970
-                            ZStack {
-                                Circle().stroke(Palette.rule, lineWidth: 3)
-                                Circle().trim(from: 0, to: max(0, min(1, left / Double(max(1, lease.expiresAt - lease.issuedAt)))))
-                                    .stroke(Palette.active, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
-                                Text(String(format: "%d:%02d", max(0, Int(left)) / 60, max(0, Int(left)) % 60)).font(.system(size: 12, design: .monospaced))
-                            }.frame(width: 58, height: 58)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(lease.secret).font(.system(.headline, design: .monospaced))
-                                Text("\(model.phone?.computerName(lease.computer) ?? "") · \(oneLine(lease.session, 40))").font(.caption).foregroundStyle(Palette.muted)
-                                Text("\(lease.uses) use\(lease.uses == 1 ? "" : "s")\(lease.maxUses.map { " of \($0)" } ?? "")\(lease.last.isEmpty ? "" : " · " + oneLine(lease.last, 50))").font(.caption).foregroundStyle(Palette.muted)
-                            }
-                            Spacer()
-                            Button("Revoke") {
-                                let id = lease.id
-                                model.act(done: "Revoked.") { try await $0?.revoke(["lease_id": id]) }
-                            }.buttonStyle(.bordered).disabled(model.busy)
-                        }
-                    }
+        Sheet(back: ("Back to post", .post)) {
+            Heading("Key inventory")
+            let secrets = model.list("secrets")
+            if secrets.isEmpty { Text("The vault has no keys. Save one here or send one from a paired computer.") }
+            ForEach(secrets, id: \.rowId) { secret in
+                let meta = ((try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON) ?? [:]
+                let parts = [(meta["modes"] as? [String] ?? []).joined(separator: " / "), (meta["hosts"] as? [String] ?? []).joined(separator: ", "), "Limit " + duration(max(1, meta.i("max_lease_secs")))]
+                Entry {
+                    Text(secret.rowId).font(.system(.headline, design: .monospaced))
+                    Text(parts.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+                    Button("Delete key") {
+                        let id = secret.rowId
+                        model.ask("Delete this key?", "\(id) will be erased. Its open leases will be revoked.", "Permanently delete key", done: "Key erased.", from: .keys) { try await $0?.deleteSecret(id) }
+                    }.buttonStyle(LinkButton(color: Palette.danger))
                 }
             }
+            Button("Enter a new key") { model.message = ""; model.route = .newKey }.buttonStyle(SolidButton())
         }
     }
 }
 
-// MARK: - keys
-
-struct KeysTab: View {
+struct NewKey: View {
     @EnvironmentObject var model: AppModel
-    @State private var adding = false
     @State private var name = ""
     @State private var value = ""
     @State private var hosts = ""
@@ -389,128 +681,112 @@ struct KeysTab: View {
     @State private var allowRun = false
 
     var body: some View {
-        Screen(title: "Keys") {
-            let secrets = model.list("secrets")
-            if secrets.isEmpty {
-                Text("No keys yet. Add one here, or run “secret-agent add NAME” on a computer.").foregroundStyle(Palette.muted)
-            } else {
-                Card {
-                    ForEach(secrets, id: \.requestId) { secret in
-                        let meta = ((try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON) ?? [:]
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(secret.s("id")).font(.system(.headline, design: .monospaced))
-                                Text(((meta["modes"] as? [String] ?? []) + (meta["hosts"] as? [String] ?? [])).joined(separator: " · ")).font(.caption).foregroundStyle(Palette.muted)
-                            }
-                            Spacer()
-                            Button("Delete", role: .destructive) {
-                                let id = secret.s("id")
-                                model.act(done: "\(id) deleted.") { try await $0?.deleteSecret(id) }
-                            }.buttonStyle(.bordered).disabled(model.busy)
-                        }
-                    }
+        Sheet(back: ("Back to inventory", .keys)) {
+            Heading("New vault key")
+            Field(label: "Key identifier") { TextField("stripe.prod", text: $name).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            Field(label: "Secret value") { SecureField("", text: $value) }
+            PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
+            Button("Save new key") {
+                let (n, v, policy) = (name.trimmingCharacters(in: .whitespaces), Data(value.utf8), Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
+                let save: @Sendable (Phone?) async throws -> Void = { phone in
+                    guard !v.isEmpty else { throw KitError.message("Enter the value to save.") }
+                    try await phone?.addSecret(name: n, policy: policy, value: v)
                 }
-            }
-            if adding {
-                Card {
-                    TextField("Name, for example stripe.prod", text: $name).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Value", text: $value).textFieldStyle(.roundedBorder)
-                    PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
-                    Button("Store") {
-                        let (n, v, policy) = (name.trimmingCharacters(in: .whitespaces), Data(value.utf8), Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
-                        model.act(done: "Stored.") { phone in
-                            guard !v.isEmpty else { throw KitError.message("The value is empty.") }
-                            try await phone?.addSecret(name: n, policy: policy, value: v)
-                            await MainActor.run { adding = false; name = ""; value = ""; hosts = "" }
-                        }
-                    }.buttonStyle(PrimaryButton()).disabled(model.busy)
-                    Button("Cancel") { adding = false; value = "" }.buttonStyle(PlainButton())
+                if model.list("secrets").contains(where: { $0.rowId == n }) {
+                    model.ask("Replace this key?", "Saving will overwrite the value and policy for \(n).", "Replace stored key", done: "Key replaced.", from: .keys, save)
+                } else {
+                    model.act(done: "New key saved.", then: .keys, save)
                 }
-            } else {
-                Button("Add a key on this phone") { adding = true }.buttonStyle(PlainButton())
-            }
+            }.buttonStyle(SolidButton()).disabled(model.busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 }
 
-// MARK: - devices
-
-struct DevicesTab: View {
+struct Roster: View {
     @EnvironmentObject var model: AppModel
-    @State private var invite: String?
     var body: some View {
-        Screen(title: "Devices") {
-            if !KeyStore.hardware {
-                Text("Software keys (Simulator).").font(.footnote).foregroundStyle(Palette.warn)
-            }
-            Card {
-                ForEach(model.list("devices"), id: \.requestId) { device in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(device.s("name")).font(.headline)
-                            Text(device.s("kind") == "phone" ? "This phone · holds the key" : device.s("status") == "pending" ? "Waiting for your approval" : "Computer").font(.caption).foregroundStyle(Palette.muted)
-                            if model.phone?.keyChanged(device) == true { Text("Its key is not the one you approved").font(.caption).foregroundStyle(Palette.warn) }
-                        }
-                        Spacer()
-                        if device.s("kind") != "phone" {
-                            Button("Remove", role: .destructive) {
-                                let (id, name) = (device.s("id"), device.s("name"))
-                                model.act(done: "\(name) removed.") { try await $0?.removeDevice(id) }
-                            }.buttonStyle(.bordered).disabled(model.busy)
-                        }
+        Sheet(back: ("Back to post", .post)) {
+            Heading("Device roster")
+            ForEach(model.list("devices"), id: \.rowId) { device in
+                let (phone, pending) = (device.s("kind") == "phone", device.s("status") == "pending")
+                let changed = !phone && !pending && model.phone?.keyChanged(device) == true
+                Entry {
+                    Legend(phone ? "Vault phone" : pending ? "Waiting for comparison" : changed ? "Key mismatch · unverified" : "Paired keys match", color: changed ? Palette.danger : Palette.muted)
+                    Text(device.s("name")).font(.headline)
+                    Text(device.rowId).font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.muted)
+                    if pending {
+                        Button("Compare fingerprint") { model.message = ""; model.route = .pairing(device.rowId) }.buttonStyle(LinkButton())
+                    } else if !phone {
+                        Button("Remove computer") {
+                            let (id, name) = (device.rowId, device.s("name"))
+                            model.ask("Remove this computer?", "\(name) must pair again. Removing it also revokes every open lease.", "Remove and revoke leases", done: "Computer removed.", from: .roster) { try await $0?.removeDevice(id) }
+                        }.buttonStyle(LinkButton(color: Palette.danger))
                     }
                 }
             }
-            Text("ADD A COMPUTER").font(.caption.weight(.semibold)).kerning(1).foregroundStyle(Palette.muted).padding(.top, 8)
-            if let invite {
-                Card {
-                    Text("Run this on the computer. It shows a fingerprint; approve it here once the two match.").font(.footnote).foregroundStyle(Palette.muted)
-                    Text("secret-agent join \(invite)").font(.system(size: 11, design: .monospaced)).lineLimit(6).textSelection(.enabled).accessibilityIdentifier("invite")
-                    Button("Copy") { UIPasteboard.general.string = "secret-agent join \(invite)"; model.message = "Copied."; model.messageOK = true }.buttonStyle(PlainButton())
-                }
-            } else {
-                Button("Show the invite") { invite = model.phone?.invite() }.buttonStyle(PlainButton())
-            }
+            Button("Prepare pairing invite") {
+                if let invite = model.phone?.invite() { model.message = ""; model.route = .invite("secret-agent join " + invite) }
+            }.buttonStyle(SolidButton())
         }
     }
 }
 
-// MARK: - activity
-
-struct ActivityTab: View {
+struct InviteView: View {
     @EnvironmentObject var model: AppModel
-    private func line(_ e: JSON) -> String {
-        switch e.s("type") {
-        case "request_created": return "Request · \(e.s("secret_id")) · \(e.s("mode")) \(oneLine(e.s("target"), 40))"
-        case "request_approved": return "Approved · \(e.s("secret_id"))"
-        case "request_denied": return "Denied · \(e.s("secret_id"))"
-        case "request_cancelled": return "Timed out · \(e.s("secret_id"))"
-        case "lease_used": return "Used · \(e.s("secret_id")) · \(oneLine(e.s("detail"), 60))"
-        case "lease_ended": return "Ended · \(e.s("secret_id")) · \(oneLine(e.s("detail")))"
-        case "lease_revoked": return "Revoked · \(e["all"] as? Bool == true ? "every lease" : e.s("secret_id").isEmpty ? "a lease" : e.s("secret_id"))"
-        case "secret_saved": return "Key stored · \(e.s("secret_id"))"
-        case "secret_deleted": return "Key deleted · \(e.s("secret_id"))"
-        case "deposit_created": return "Key sent from a computer · \(e.s("name"))"
-        case "device_pending": return "\(e.s("name")) asked to join"
-        case "device_approved": return "\(e.s("name")) approved"
-        case "device_removed": return "\(e.s("name")) removed"
-        case "vault_created": return "Vault created"
-        case "vault_recovered": return "Vault restored on a new phone"
-        default: return e.s("type")
+    let command: String
+    var body: some View {
+        Sheet(back: ("Back to roster", .roster)) {
+            Legend("Pair a computer")
+            Heading("Run the invite")
+            Text("Run this command on the computer you want to pair. Return to the post to compare fingerprints.")
+            Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.field).accessibilityIdentifier("invite")
+            Button("Copy join command") { UIPasteboard.general.string = command; model.message = "Join command copied."; model.messageOK = true }.buttonStyle(SolidButton())
+            Button("Return to post") { model.message = ""; model.route = .post }.buttonStyle(OutlineButton())
         }
     }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var model: AppModel
     var body: some View {
-        Screen(title: "Activity") {
-            let recent = Array(model.events.suffix(80).reversed())
-            if recent.isEmpty { Text("Nothing yet.").foregroundStyle(Palette.muted) } else {
-                Card {
-                    ForEach(Array(recent.enumerated()), id: \.offset) { _, e in
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(Date(timeIntervalSince1970: TimeInterval(e.i("at"))), style: .time).font(.caption).foregroundStyle(Palette.muted).frame(width: 64, alignment: .leading)
-                            Text(line(e)).font(.subheadline)
-                        }
+        Sheet(back: ("Back to post", .post)) {
+            Heading("Phone settings")
+            Receipt(label: "Connected hub") { Text(model.phone?.state.hub ?? "").font(.system(.callout, design: .monospaced)) }
+            Receipt(label: "Vault protection") {
+                Text(KeyStore.hardware ? "This phone’s hardware key store holds the vault key. Using it asks for the device unlock."
+                                       : "Software keys (Simulator). Nothing here is protected by hardware.")
+            }
+            Receipt(label: "Request notifications") { Text("Not available in this build. Keep the app open to see requests arrive.") }
+        }
+    }
+}
+
+struct Journal: View {
+    @EnvironmentObject var model: AppModel
+    private static let names = ["request_created": "Access requested", "request_approved": "Access granted", "request_denied": "Access refused",
+        "request_cancelled": "Request closed", "lease_used": "Lease used", "lease_ended": "Lease closed", "lease_revoked": "Lease revoked",
+        "secret_saved": "Key saved", "secret_deleted": "Key erased", "deposit_created": "Incoming key received", "device_pending": "Pairing requested",
+        "device_approved": "Computer paired", "device_removed": "Computer removed", "vault_created": "Vault registered", "vault_recovered": "Vault recovered"]
+    private static let day: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMd"); return f }()
+    private static let hour: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
+
+    var body: some View {
+        Sheet(back: ("Back to post", .post)) {
+            Heading("Event journal")
+            let recent = Array(model.events.suffix(120).reversed())
+            if recent.isEmpty { Text("The hub has recorded no events.") }
+            ForEach(Array(recent.enumerated()), id: \.offset) { _, e in
+                let date = Date(timeIntervalSince1970: TimeInterval(e.i("at")))
+                let subject = e["all"] as? Bool == true ? "All leases" : [e.s("secret_id"), e.s("name"), e.s("lease_id")].first { !$0.isEmpty } ?? ""
+                HStack(alignment: .top, spacing: 16) {
+                    Text("\(Self.day.string(from: date))\n\(Self.hour.string(from: date))").font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.muted).frame(width: 76, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(Self.names[e.s("type")] ?? e.s("type")).fontWeight(.semibold).foregroundStyle(e.s("type") == "request_denied" ? Palette.danger : Palette.ink)
+                        Text([subject, e.s("mode"), oneLine(e.s("target"), 60), oneLine(e.s("detail"), 80)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
                     }
                 }
+                .padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
             }
         }
     }

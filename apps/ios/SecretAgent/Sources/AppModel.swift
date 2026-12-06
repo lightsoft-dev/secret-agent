@@ -4,6 +4,18 @@ import SwiftUI
 
 extension Phone: @unchecked Sendable {}
 
+/// One screen at a time: the post, one decision, or one of the post's controls.
+enum Route: Equatable {
+    case post, access(String), pairing(String), incoming(String), keys, newKey, roster, invite(String), journal, settings
+}
+
+/// A destructive change waits on its own screen until it is confirmed.
+struct Confirm {
+    let from: Route
+    let heading: String, detail: String, label: String, done: String
+    let work: @Sendable (Phone?) async throws -> Void
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var phone: Phone?
@@ -14,6 +26,8 @@ final class AppModel: ObservableObject {
     @Published var messageOK = false
     @Published var busy = false
     @Published var now = Date()
+    @Published var route: Route = .post
+    @Published var confirm: Confirm?
     private var following = false
 
     init() {
@@ -35,8 +49,48 @@ final class AppModel: ObservableObject {
 
     func start() {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.now = Date() } }
-        Task { await refresh(); follow() }
+        Task {
+            await refresh(); follow()
+            #if DEBUG
+            await debugScript()
+            #endif
+        }
     }
+
+    #if DEBUG
+    /// Launch arguments that stand in for taps when the Simulator is driven from a script:
+    /// `-autosetup` creates a vault on the `-hub` address, `-decide` accepts the oldest waiting item,
+    /// `-open post|review|keys|roster|journal|settings` picks the first screen.
+    private func debugScript() async {
+        let args = CommandLine.arguments
+        if args.contains("-autosetup"), phone == nil {
+            setUp(hub: presetHub, name: "Test phone", recoveryCode: nil)
+            while phone == nil || busy { try? await Task.sleep(nanoseconds: 200_000_000) }
+            if let invite = phone?.invite() { print("INVITE \(invite)") }
+        }
+        if args.contains("-skiprecovery") { recovery = nil }
+        if args.contains("-decide"), let phone, let next = queue.first {
+            switch next.route {
+            case .pairing(let id): if let d = pendingDevices.first(where: { $0["id"] as? String == id }) { try? await phone.approveDevice(d) }
+            case .access(let id): if let r = list("requests").first(where: { $0["id"] as? String == id }) { _ = try? await phone.decide(r, .seconds(900)) }
+            case .incoming(let id): if let d = list("deposits").first(where: { $0["id"] as? String == id }) { try? await phone.storeDeposit(d, policy: Policy(hosts: (d["suggested"] as? JSON)?["hosts"] as? [String] ?? [])) }
+            default: break
+            }
+            await refresh()
+            print("DECIDED")
+        }
+        if let i = args.firstIndex(of: "-open"), args.count > i + 1 {
+            switch args[i + 1] {
+            case "review": if let next = queue.first { route = next.route }
+            case "keys": route = .keys
+            case "roster": route = .roster
+            case "journal": route = .journal
+            case "settings": route = .settings
+            default: route = .post
+            }
+        }
+    }
+    #endif
 
     func refresh() async {
         guard let phone else { return }
@@ -71,7 +125,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Runs an action off the main thread (the device unlock blocks while it is on screen), then refreshes.
-    func act(done: String = "", _ work: @escaping @Sendable (Phone?) async throws -> Void) {
+    func act(done: String = "", then: Route? = nil, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
         guard !busy else { return }
         busy = true
         message = ""
@@ -83,6 +137,7 @@ final class AppModel: ObservableObject {
                 self.busy = false
                 self.message = text
                 self.messageOK = ok
+                if ok, let then { self.confirm = nil; self.route = then }
             }
             await self.refresh()
             await MainActor.run { self.follow() }

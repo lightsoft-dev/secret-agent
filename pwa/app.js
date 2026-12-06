@@ -80,398 +80,502 @@ async function disablePush(phone) {
   await phone.call("POST", "/v1/push/unsubscribe", {});
 }
 
-// --------------------------------------------------------------------- view
-
+// Screen state is in memory. Recovery text, form values and invites never enter the route or history.
 const app = document.getElementById("app");
-const nav = document.getElementById("nav");
+const defaultHub = location.pathname.startsWith("/app") ? location.origin : "https://secret-agent.dev";
+const setup = { name: "My phone", hub: defaultHub, email: "", emailCode: "", code: "", sent: false, advanced: false, restore: false };
+const S = { phone: null, gateInfo: null, push: "checking", remote: null, events: [], screen: "loading",
+  busy: false, message: "", error: false, syncError: "", recovery: "", review: null, add: null, invite: "", confirm: null };
+let infoHub = "", hubInfo = null;
 
-function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === false || v == null) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className = v;
-    else el.setAttribute(k, v === true ? "" : v);
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value == null || value === false) continue;
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? "" : value);
   }
-  for (const child of children.flat(Infinity)) if (child != null && child !== false) el.append(child);
-  return el;
+  node.append(...children.flat(Infinity).filter(child => child != null && child !== false));
+  return node;
 }
-
-const S = { push: "unsupported", phone: null, remote: null, events: [], tab: "requests", picks: {}, draft: {}, msg: "", ok: false, busy: false, gateInfo: undefined };
-const errorText = (e) => (e && e.name === "NotAllowedError" ? "The device unlock was cancelled or timed out." : (e && e.message) || String(e));
-const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const oneLine = (s) => String(s || "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 240);
-
-/** Runs an action with the buttons disabled, then shows what went wrong or right. */
-async function act(fn, done) {
+const div = (cls, ...children) => el("div", { class: cls }, children);
+const p = (text, cls = "dim") => el("p", { class: cls }, text);
+const title = (text, cls) => el("h1", { id: "screen-title", tabindex: "-1", class: cls }, text);
+const legend = text => div("legend", text);
+const sheet = (...children) => el("section", { class: "sheet" }, children);
+const code = text => el("code", { class: "literal", dir: "auto" }, text);
+const button = (id, label, click, cls = "", attrs = {}) => el("button", {
+  id, type: "button", class: cls, disabled: S.busy, onclick: click, ...attrs
+}, label);
+const go = (id, label, page, cls = "menu") => button(id, label, () => navigate(page), cls);
+const back = (page = "home", label = "Back to post") => go("back", label, page, "back");
+const errorText = err => err?.name === "NotAllowedError" ? "Unlock was cancelled or timed out." : err?.message || String(err);
+const time = seconds => new Date(seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function duration(secs) {
+  if (secs >= 3600 && secs % 3600 === 0) return secs / 3600 + " h";
+  if (secs >= 60 && secs % 60 === 0) return secs / 60 + " min";
+  return secs + " s";
+}
+function field(id, label, data, key, attrs = {}, tag = "input") {
+  const input = el(tag, { id, disabled: S.busy, autocomplete: "off", autocapitalize: "none", spellcheck: "false",
+    oninput: e => { data[key] = e.target.value; }, ...attrs });
+  input.value = data[key];
+  return el("label", { class: "field", for: id }, el("span", {}, label), input);
+}
+function checkbox(id, label, checked, change, disabled = false) {
+  return el("label", { class: "check", for: id }, el("input", { id, type: "checkbox", checked, disabled: S.busy || disabled,
+    onchange: e => change(e.target.checked) }), label);
+}
+function goTo(page) {
+  S.screen = page;
+  S.review = null;
+  S.add = null;
+  S.invite = "";
+  S.confirm = null;
+}
+function navigate(page) {
+  goTo(page);
+  S.message = "";
+  render(true);
+}
+async function act(work, success = "") {
   if (S.busy) return;
-  Object.assign(S, { busy: true, msg: "", ok: false });
+  S.busy = true;
+  S.message = "";
   render();
   try {
-    await fn();
-    Object.assign(S, { msg: done || "", ok: true });
-  } catch (e) {
-    Object.assign(S, { msg: errorText(e), ok: false });
+    await work();
+    S.message = success;
+    S.error = false;
+  } catch (err) {
+    S.message = errorText(err);
+    S.error = true;
+  } finally {
+    if (S.phone) await refresh();
+    S.busy = false;
+    render();
   }
-  S.busy = false;
-  await refresh();
 }
-
-async function refresh() {
-  if (S.phone) {
-    try {
-      [S.remote, S.events] = [await S.phone.remote(), await S.phone.events(0)];
-    } catch (e) {
-      Object.assign(S, { msg: errorText(e), ok: false });
+function mast() {
+  return el("header", { class: "mast" }, div("wordmark",
+    el("span", { class: "mark", "aria-hidden": "true" }, el("i"), el("i"), el("i")), "secret-agent"),
+    el("span", { class: "serial" }, S.phone?.state.name || "guard post"));
+}
+// The gate elevation encodes the same state as its text caption.
+function elevation(open, waiting, right) {
+  return el("figure", {}, div("elevation" + (open ? " open" : "") + (waiting ? " waiting" : ""),
+    el("div", { class: "portal", "aria-hidden": "true" }, div("shutter", Array.from({ length: 12 }, () => el("i"))))),
+    el("figcaption", { class: "plate-foot" }, el("span", {}, open ? "Access open" : "Access closed"), el("span", {}, right)));
+}
+function checkHub() {
+  const hub = setup.hub.trim().replace(/\/+$/, "");
+  if (infoHub === hub && hubInfo) return;
+  infoHub = hub;
+  hubInfo = null;
+  if (!/^https?:\/\//i.test(hub)) return;
+  Phone.hubInfo(hub).then(info => {
+    if (infoHub === hub && setup.hub.trim().replace(/\/+$/, "") === hub) {
+      hubInfo = info;
+      if (S.screen === "setup") render();
     }
-  }
-  render();
+  });
 }
-
-function brand() {
-  return h("div", { class: "brand" }, h("span", {}, "secret-agent"), h("span", {}, S.phone ? S.phone.state.name : ""));
-}
-
-const message = () => (S.msg ? h("p", { class: "msg" + (S.ok ? " ok" : ""), role: "status" }, S.msg) : null);
-
-// -------------------------------------------------------------------- setup
-
-const DEFAULT_HUB = "https://secret-agent.dev";
-
-function setup() {
-  // Served by a hub (at /app/), the app uses that hub. Otherwise it uses the project's hosted one.
-  const own = location.pathname.startsWith("/app") ? location.origin : DEFAULT_HUB;
-  const d = (S.draft.setup ||= { hub: own, name: "My phone", restore: false, code: "", advanced: false, email: "", emailCode: "", sent: false, info: null, infoFor: null });
-  // Ask the hub once whether a new vault needs an account.
-  if (d.infoFor !== d.hub && /^https?:\/\//.test(d.hub)) {
-    d.infoFor = d.hub;
-    Phone.hubInfo(d.hub).then((info) => { if (d.infoFor === d.hub) { d.info = info; render(); } });
-  }
-  const needsAccount = !d.restore && d.info?.account_required;
-  const field = (label, key, attrs = {}) => [h("label", { for: key }, label), h("input", { id: key, type: "text", value: d[key], oninput: (e) => (d[key] = e.target.value), autocapitalize: "off", autocorrect: "off", spellcheck: "false", ...attrs })];
-  return [
-    brand(),
-    h("h1", {}, d.restore ? "Restore your vault" : "Create your vault"),
-    h("p", { class: "muted" }, d.restore
-      ? "Enter the recovery code. This phone takes over the vault, and each computer joins again."
-      : "This phone creates the vault's key and keeps it. Computers ask; you decide here."),
-    field("This phone's name", "name"),
-    needsAccount ? [
-      field("Your email", "email", { type: "email", inputmode: "email", autocomplete: "email", placeholder: "you@example.com" }),
-      d.sent
-        ? [field("Code from the email", "emailCode", { inputmode: "numeric", autocomplete: "one-time-code", class: "mono", placeholder: "000000" }),
-          h("p", { class: "small muted" }, "The account is only for this hub: it counts your vaults. Your keys stay on this phone.")]
-        : h("p", { class: "small muted" }, "This hub keeps vaults under an account. It sends a code to check the address; there is no password."),
-    ] : null,
-    d.restore ? [h("label", { for: "code" }, "Recovery code"), h("textarea", { id: "code", class: "mono", autocapitalize: "characters", spellcheck: "false", placeholder: "XXXX-XXXX-XXXX-…", oninput: (e) => (d.code = e.target.value) }, d.code)] : null,
-    message(),
-    needsAccount && !d.sent ? h("button", { class: "primary wide", id: "send-code", disabled: S.busy, onclick: () => act(async () => {
-      const sent = await Phone.sendCode(d.hub, d.email.trim());
-      d.sent = true;
-      if (sent.dev_code) d.emailCode = sent.dev_code;  // a development hub has no mail to send
-    }, "Check your email for the code.") }, "Send code") :
-    h("button", { class: "primary wide", disabled: S.busy, onclick: () => act(async () => {
-      if (!/^https?:\/\//.test(d.hub)) throw new Error("The hub address starts with https://");
-      if (d.restore) {
-        S.phone = await Phone.restore({ hub: d.hub, name: d.name, recovery: d.code, store, gate });
-      } else {
-        const made = await Phone.create({ hub: d.hub, name: d.name, store, gate, account: needsAccount ? { email: d.email.trim(), code: d.emailCode.trim() } : undefined });
-        S.phone = made.phone;
-        S.recovery = made.recovery;
+function setupPage() {
+  const account = !setup.restore && hubInfo?.account_required;
+  const sendCode = async () => {
+    const sent = await Phone.sendCode(setup.hub.trim(), setup.email.trim());
+    setup.sent = true;
+    setup.emailCode = sent.dev_code || "";
+  };
+  const submit = () => act(async () => {
+    const hub = setup.hub.trim().replace(/\/+$/, "");
+    const name = setup.name.trim();
+    if (!/^https?:\/\//i.test(hub)) throw new Error("Enter a complete hub URL.");
+    if (!name) throw new Error("Give this phone a name.");
+    if (setup.restore) {
+      S.phone = await Phone.restore({ hub, name, recovery: setup.code.trim(), store, gate });
+      goTo("home");
+    } else {
+      if (infoHub !== hub || !hubInfo) {
+        infoHub = hub;
+        hubInfo = await Phone.hubInfo(hub);
       }
-      S.gateInfo = await store.get("gate");
-      delete S.draft.setup;
-    }) }, d.restore ? "Restore vault" : "Create vault"),
-    needsAccount && d.sent ? h("button", { class: "wide", disabled: S.busy, onclick: () => { d.sent = false; d.emailCode = ""; S.msg = ""; render(); } }, "Send a new code") : null,
-    h("button", { class: "wide", onclick: () => { d.restore = !d.restore; S.msg = ""; render(); } }, d.restore ? "Create a new vault instead" : "I have a recovery code"),
-    // Only someone running their own hub needs this.
-    d.advanced
-      ? [h("h2", {}, "Self-hosted hub"), h("p", { class: "small muted" }, "Leave this as it is unless you run your own hub."), field("Hub address", "hub", { type: "url", placeholder: DEFAULT_HUB, inputmode: "url" })]
-      : h("button", { class: "wide small", style: "border:0;color:var(--muted)", id: "advanced", onclick: () => { d.advanced = true; render(); } }, "Use a self-hosted hub"),
-  ];
+      if (hubInfo.account_required && !setup.sent) {
+        if (!setup.email.trim()) throw new Error("Enter the email address for this vault.");
+        await sendCode();
+        return;
+      }
+      const made = await Phone.create({ hub, name, store, gate, account: hubInfo.account_required ?
+        { email: setup.email.trim(), code: setup.emailCode.trim() } : undefined });
+      S.phone = made.phone;
+      S.recovery = made.recovery;
+      goTo("recovery");
+    }
+    setup.code = setup.emailCode = setup.email = "";
+    await connect();
+  });
+  const form = el("form", { class: "column", onsubmit: e => { e.preventDefault(); submit(); } },
+    el("h2", {}, setup.restore ? "Recovery details" : "Phone registration"),
+    field("phone-name", "Phone name", setup, "name", { required: true, autocomplete: "nickname" }),
+    setup.advanced && field("hub-url", "Hub URL", setup, "hub", { type: "url", required: true, class: "mono",
+      oninput: e => { setup.hub = e.target.value; setup.sent = false; setup.emailCode = ""; infoHub = ""; hubInfo = null; },
+      onchange: checkHub }),
+    setup.restore ? field("restore-code", "Saved recovery code", setup, "code", { required: true, class: "mono" }, "textarea") : null,
+    account && field("account-email", "Account email", setup, "email", { required: true, type: "email", autocomplete: "email", readonly: setup.sent }),
+    account && setup.sent && field("email-code", "Code from your inbox", setup, "emailCode", { required: true, autocomplete: "one-time-code", inputmode: "numeric" }),
+    el("button", { id: "setup-submit", type: "submit", class: "primary", disabled: S.busy }, setup.restore ? "Recover on this phone" :
+      account && !setup.sent ? "Email me a code" : "Create this vault"),
+    account && setup.sent && button("reset-email", "Change email or request another code", () => {
+      setup.sent = false; setup.emailCode = ""; render();
+    }, "quiet wide"),
+    button("setup-switch", setup.restore ? "Start with an empty vault" : "Use my recovery code", () => {
+      setup.restore = !setup.restore; S.message = ""; render(true);
+    }, "wide"),
+    button("advanced", setup.advanced ? "Hide hub address" : "Configure hub address", () => {
+      setup.advanced = !setup.advanced; render();
+    }, "quiet wide", { "aria-expanded": String(setup.advanced) }));
+  return div("layout", div("plate", legend("Vault setup"), title(setup.restore ? "Recover your post" : "Set up your post"),
+    p(setup.restore ? "This phone takes control of the vault. Each computer will need to pair again." :
+      "Keep keys on this phone. Decide which computers can use them, and for how long."), elevation(false, false, "Unregistered")), form);
 }
-
-function recoveryScreen() {
-  return [
-    brand(),
-    h("h1", {}, "Save your recovery code"),
-    h("p", { class: "muted" }, "Write it on paper. It is the only way back if this phone is lost or its browser data is cleared, and it is not shown again."),
-    h("div", { class: "card mono code", id: "recovery-code" }, S.recovery.replaceAll("-", " ")),
-    h("button", { class: "primary wide", onclick: () => { S.recovery = null; render(); } }, "I wrote it down"),
-  ];
+function recoveryPage() {
+  return sheet(legend("One-time record"), title("Keep this code"),
+    p("Write down every group in order. You’ll need them if this phone is lost or its browser storage is cleared."),
+    el("div", { id: "recovery-code", class: "code" }, S.recovery.replaceAll("-", " ")),
+    p("Closing this screen hides the code for good.", "small"),
+    button("finish-recovery", "I saved the code", () => { S.recovery = ""; navigate("home"); }, "primary"));
 }
-
-// ----------------------------------------------------------------- requests
-
-const what = (r) => ({ http: `HTTP request to ${r.target}`, ssh: `SSH to ${r.target}`, fill: `Fill a password on ${r.target}`, run: "Run a command" }[r.mode] || r.mode);
-
-function requestCard(r) {
-  const secret = S.remote.secrets.find((s) => s.id === r.secret_id);
-  const meta = secret && JSON.parse(secret.meta);
-  const max = meta ? meta.max_lease_secs : 0;
-  const refusal = Phone.refusal(r, meta, S.phone.state.computers[r.computer]);
-  // Once, 15 minutes, an hour, and the key's own maximum when it is none of those.
-  const options = [["once", "Once", 0], ["900", "15 min", 900], ["3600", "1 h", 3600]];
-  if (max !== 900 && max !== 3600) options.push(["max", max >= 3600 ? `${Math.round(max / 3600)} h` : `${Math.max(1, Math.round(max / 60))} min`, max]);
-  options.sort((a, b) => a[2] - b[2]);
-  const asked = r.once ? "once" : (options.find((o) => o[2] >= Math.min(r.secs, max) && o[2] <= max) || options.findLast((o) => o[2] <= max))[0];
-  const pick = (S.picks[r.id] ||= asked);
-  const choice = pick === "once" ? { once: true } : { secs: pick === "max" ? max : Number(pick) };
-  return h("div", { class: "card", "data-request": r.id },
-    h("div", { class: "name mono" }, r.secret_id),
-    h("div", { class: "muted small" }, what(r)),
-    r.mode === "run" ? h("div", { class: "invite mono", style: "margin-top:8px" }, oneLine(r.target)) : null,
-    h("dl", { class: "kv" },
-      h("dt", {}, "Computer"), h("dd", {}, S.phone.computerName(r.computer)),
-      h("dt", {}, "Session"), h("dd", { class: "mono" }, oneLine(r.session)),
-      h("dt", {}, "Asks for"), h("dd", {}, r.once ? "one use" : `${Math.round(r.secs / 60)} minutes`)),
-    h("div", { class: "said" }, h("b", {}, "Reason written by the agent"), `“${oneLine(r.reason)}”`),
-    refusal
-      ? h("p", { class: "msg" }, refusal)
-      : [h("div", { class: "small muted" }, "Allow access for"),
-        h("div", { class: "picker", role: "group", "aria-label": "Lease length" }, options.map(([id, label, secs]) =>
-          h("button", { "aria-pressed": String(pick === id), disabled: secs > max, title: secs > max ? "Longer than this key allows" : null, onclick: () => { S.picks[r.id] = id; render(); } }, label)))],
-    refusal ? null : h("button", { class: "primary wide", disabled: S.busy, onclick: () => act(() => S.phone.decide(r, choice), `${r.secret_id}: approved.`) }, "Approve"),
-    h("button", { class: "wide", disabled: S.busy, onclick: () => act(() => S.phone.decide(r, null), `${r.secret_id}: denied.`) }, "Deny"));
-}
-
-function depositCard(dep) {
-  const d = (S.draft[dep.id] ||= { hosts: (dep.suggested?.hosts || []).join(", "), run: (dep.suggested?.modes || []).includes("run"), header: dep.suggested?.header || "Authorization: Bearer {}", maxSecs: "3600", hint: null });
-  if (d.hint === null) {
-    d.hint = "…";
-    S.phone.openDeposit(dep).then((v) => { d.hint = valueHint(v); v.fill(0); }, (e) => { d.hint = errorText(e); }).then(render);
+function queue() {
+  const items = [];
+  for (const [kind, rows] of [["request", S.remote.requests], ["computer", S.remote.devices.filter(d => d.status === "pending")], ["deposit", S.remote.deposits]]) {
+    for (const row of rows) items.push({ kind, row });
   }
-  const hosts = () => d.hosts.split(",").map((s) => s.trim()).filter(Boolean);
-  const policy = () => ({ hosts: hosts(), modes: [...(hosts().length ? ["http"] : []), ...(d.run || !hosts().length ? ["run"] : [])], header: d.header, maxSecs: Number(d.maxSecs) });
-  return h("div", { class: "card", "data-deposit": dep.id },
-    h("div", { class: "muted small" }, "New key from a computer"),
-    h("div", { class: "name mono" }, dep.name),
-    h("dl", { class: "kv" },
-      h("dt", {}, "Sent from"), h("dd", {}, S.phone.computerName(dep.computer)),
-      h("dt", {}, "Value"), h("dd", { class: "mono" }, d.hint)),
-    h("p", { class: "small muted" }, "Compare the ending with the key you created. Tighten the policy before storing."),
-    policyFields(d),
-    h("button", { class: "primary wide", disabled: S.busy, onclick: () => act(async () => { await S.phone.storeDeposit(dep, policy()); delete S.draft[dep.id]; }, `${dep.name} stored.`) }, "Store"),
-    h("button", { class: "wide", disabled: S.busy, onclick: () => act(() => S.phone.rejectDeposit(dep), "Discarded.") }, "Discard"));
+  return items.sort((a, b) => a.row.created - b.row.created || a.row.id.localeCompare(b.row.id));
 }
-
+function policyDraft(suggested = {}) {
+  const hosts = suggested.hosts || [];
+  const modes = suggested.modes?.length ? suggested.modes : [hosts.length ? "http" : "run"];
+  return { name: "", value: "", hosts: hosts.join(", "), modes: new Set(modes),
+    header: suggested.header || "Authorization: Bearer {}", maxSecs: String(suggested.max_lease_secs || 3600) };
+}
+const modeLabels = { http: "Send an HTTP header", ssh: "Connect over SSH", fill: "Fill a password", run: "Pass the value to a command" };
 function policyFields(d) {
-  const input = (label, key, attrs = {}) => [h("label", {}, label), h("input", { type: "text", value: d[key], oninput: (e) => (d[key] = e.target.value), autocapitalize: "off", autocorrect: "off", spellcheck: "false", ...attrs })];
-  return [
-    input("Hosts it may be sent to (comma separated)", "hosts", { placeholder: "api.example.com" }),
-    input("Header it goes in", "header", { class: "mono" }),
-    h("label", {}, "Longest lease"),
-    h("select", { onchange: (e) => (d.maxSecs = e.target.value) }, [["900", "15 minutes"], ["3600", "1 hour"], ["28800", "8 hours"]].map(([v, t]) => h("option", { value: v, selected: d.maxSecs === v }, t))),
-    h("div", { class: "checks" }, h("label", {}, h("input", { type: "checkbox", checked: d.run, onchange: (e) => (d.run = e.target.checked) }), "Also allow handing the value to a command")),
-  ];
+  return [field("policy-hosts", "Allowed hosts, separated by commas", d, "hosts", { class: "mono", placeholder: "api.example.com" }),
+    el("fieldset", {}, el("legend", {}, "Permitted uses"), Object.entries(modeLabels).map(([mode, label]) =>
+      checkbox("mode-" + mode, label, d.modes.has(mode), checked => checked ? d.modes.add(mode) : d.modes.delete(mode)))),
+    field("policy-header", "HTTP header template", d, "header", { class: "mono" }),
+    field("policy-limit", "Maximum lease in seconds", d, "maxSecs", { required: true, type: "number", min: "1", step: "1", inputmode: "numeric" })];
 }
-
-function deviceRequest(dev) {
-  const fp = (S.draft["fp" + dev.id] ||= { text: "…" });
-  if (fp.text === "…") c.fingerprint(dev.sign_pub, dev.enc_pub).then((t) => { fp.text = t; render(); });
-  return h("div", { class: "card", "data-device": dev.id },
-    h("div", { class: "muted small" }, "A computer wants to join"),
-    h("div", { class: "name" }, dev.name),
-    h("p", { class: "small muted", style: "margin-top:8px" }, "Approve only if the computer shows this same fingerprint."),
-    h("div", { class: "mono code" }, fp.text),
-    h("button", { class: "primary wide", disabled: S.busy, onclick: () => act(() => S.phone.approveDevice(dev), `${dev.name} can now ask for secrets.`) }, "Allow this computer"),
-    h("button", { class: "wide", disabled: S.busy, onclick: () => act(() => S.phone.removeDevice(dev.id), "Refused.") }, "Refuse"));
+function policy(d) {
+  const maxSecs = Number(d.maxSecs);
+  if (!Number.isSafeInteger(maxSecs) || maxSecs < 1) throw new Error("Enter a positive whole number of seconds.");
+  if (!d.modes.size) throw new Error("Choose at least one permitted use.");
+  return { hosts: d.hosts.split(",").map(host => host.trim()).filter(Boolean), modes: [...d.modes], header: d.header, maxSecs };
 }
-
-const waiting = () => ({
-  devices: S.remote.devices.filter((d) => d.status === "pending"),
-  deposits: S.remote.deposits,
-  requests: S.remote.requests,
-});
-
-function requestsTab() {
-  const w = waiting();
-  const any = w.devices.length + w.deposits.length + w.requests.length;
-  return [
-    h("h1", {}, any ? "Approve access?" : "Nothing is waiting"),
-    message(),
-    S.gateInfo?.prf ? null : h("p", { class: "small tag warn", style: "display:block;padding:8px 10px" },
-      S.gateInfo ? "This device's passkey does not support PRF, so the device unlock is asked but the vault key is held by this device alone." : "This device has no unlock step for the vault: its key is held by this browser alone."),
-    w.requests.map(requestCard), w.devices.map(deviceRequest), w.deposits.map(depositCard),
-    S.push === "off" ? h("div", { class: "card", id: "push-offer" },
-      h("div", { class: "name", style: "font-size:15px" }, "Hear about requests right away"),
-      h("p", { class: "small muted", style: "margin:4px 0 0" }, "Without notifications you only see a request while this app is open."),
-      h("button", { class: "wide", disabled: S.busy, onclick: () => act(async () => { await enablePush(S.phone); S.push = await pushState(); }, "Notifications are on.") }, "Turn on notifications")) : null,
-    S.push === "blocked" ? h("p", { class: "small muted" }, "Notifications are blocked for this app in the phone's settings.") : null,
-    S.push === "unsupported" && /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone
-      ? h("p", { class: "small muted" }, "For notifications on an iPhone, add this app to the Home Screen (Share, then Add to Home Screen) and open it from there.") : null,
-    any ? null : h("div", { class: "empty" }, "Requests from your computers appear here."),
-  ];
+function beginReview(item) {
+  if (!item) return;
+  goTo("review");
+  const review = { ...item };
+  S.review = review;
+  S.message = "";
+  const { kind, row } = item;
+  if (kind === "deposit") review.policy = policyDraft(row.suggested);
+  render(true);
+  if (kind === "request") return;
+  const read = kind === "computer" ? c.fingerprint(row.sign_pub, row.enc_pub) : S.phone.openDeposit(row).then(bytes => {
+    try { return valueHint(bytes); } finally { bytes.fill(0); }
+  });
+  read.then(text => { review.proof = text; }, err => { review.problem = errorText(err); })
+    .then(() => { if (S.review === review) render(); });
 }
-
-// ------------------------------------------------------------------- leases
-
-function ring(lease) {
-  const total = Math.max(1, lease.expires_at - (lease.issued_at || lease.expires_at - 900)), R = 25, C = 2 * Math.PI * R;
-  return h("div", { class: "ring", "data-expires": lease.expires_at, "data-total": total },
-    svg(`<svg viewBox="0 0 58 58" width="58" height="58"><circle cx="29" cy="29" r="${R}" fill="none" style="stroke:var(--line)" stroke-width="3"/><circle class="arc" cx="29" cy="29" r="${R}" fill="none" style="stroke:var(--green)" stroke-width="3" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>`),
-    h("span", { class: "mono" }, ""));
+function finishReview(work, message) {
+  return act(async () => { await work(); goTo("home"); }, message);
 }
-const svg = (markup) => new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
-
-function tick() {
-  const now = Date.now() / 1000;
-  let expired = false;
-  for (const el of document.querySelectorAll(".ring")) {
-    const left = Number(el.dataset.expires) - now, C = 2 * Math.PI * 25;
-    el.querySelector("span").textContent = left > 0 ? mmss(left) : "0:00";
-    el.querySelector(".arc").setAttribute("stroke-dashoffset", String(C * (1 - Math.max(0, Math.min(1, left / Number(el.dataset.total))))));
-    if (left <= 0) expired = true;
+function receipt(label, ...content) {
+  return div("receipt", legend(label), content);
+}
+function reviewPage() {
+  const r = S.review.row;
+  const kind = S.review.kind;
+  const current = queue().find(item => item.kind === kind && item.row.id === r.id);
+  if (!current || JSON.stringify(current.row) !== JSON.stringify(r)) {
+    return sheet(back(), title("Review ended"), p("The hub’s record changed. Return to the post for the current queue."));
   }
-  if (expired) render();
+  if (kind === "request") return requestPage(r);
+  if (kind === "computer") return sheet(back(), legend("Pairing request"), title("Compare fingerprints"),
+    receipt("Name supplied by computer", el("strong", {}, r.name)),
+    p("Read the fingerprint on the computer that ran the join command. Every group must match before you pair it."),
+    el("div", { id: "fingerprint", class: "code" }, S.review.proof || S.review.problem || "Reading keys…"),
+    checkbox("matched", "I compared every group", S.review.matched, value => { S.review.matched = value; render(); }, !S.review.proof),
+    button("pair", "Pair this computer", () => finishReview(() => S.phone.approveDevice(r), "Computer paired."), "primary",
+      { disabled: S.busy || !S.review.proof || !S.review.matched }),
+    p("Refusing this computer also revokes all open leases.", "small"),
+    button("refuse-pair", "Refuse pairing", () => finishReview(() => S.phone.removeDevice(r.id), "Pairing refused."), "danger-link wide"));
+  const d = S.review.policy;
+  const exists = S.remote.secrets.some(s => s.id === r.name);
+  return sheet(back(), legend("Incoming key"), title(r.name, "mono"),
+    p("Submitted by " + S.phone.computerName(r.computer) + ". Compare this hint with the original value."),
+    receipt("Opened on this phone", el("strong", { id: "value-hint", class: "mono" }, S.review.proof || S.review.problem || "Opening key…")),
+    el("h2", {}, "Storage policy"), p("Review the computer’s suggested settings before saving.", "small"),
+    policyFields(d), exists && p("Saving replaces the existing key with this name.", "error"),
+    button("accept-key", exists ? "Replace stored key" : "Accept and save key", () => finishReview(() => S.phone.storeDeposit(r, policy(d)), "Incoming key saved."),
+      exists ? "destructive" : "primary", { disabled: S.busy || !S.review.proof }),
+    button("discard-key", "Discard incoming key", () => finishReview(() => S.phone.rejectDeposit(r), "Incoming key discarded."), "danger-link wide"));
 }
-
-function leasesTab() {
-  const issued = Object.fromEntries(S.events.filter((e) => e.type === "request_approved").map((e) => [e.lease_id, e]));
-  const leases = liveLeases(S.events).map((l) => ({ ...l, ...{ issued_at: issued[l.lease_id]?.at, mode: issued[l.lease_id]?.mode, target: issued[l.lease_id]?.target, session: issued[l.lease_id]?.session } }));
-  return [
-    h("div", { style: "display:flex;justify-content:space-between;align-items:center" }, h("h1", {}, "Active leases"),
-      leases.length ? h("button", { class: "small danger", disabled: S.busy, onclick: () => act(() => S.phone.revoke({ all: true }), "Every lease is revoked.") }, "Revoke all") : null),
-    message(),
-    leases.length ? h("div", { class: "card" }, leases.map((l) => h("div", { class: "row", "data-lease": l.lease_id },
-      ring(l),
-      h("div", { class: "main" },
-        h("div", { class: "name mono" }, l.secret_id),
-        h("div", { class: "small muted" }, `${S.phone.computerName(l.computer)} · ${oneLine(l.session)}`),
-        h("div", { class: "small muted" }, `${l.uses} use${l.uses === 1 ? "" : "s"}${l.max_uses ? ` of ${l.max_uses}` : ""}${l.last ? ` · ${oneLine(l.last).slice(0, 60)}` : ""}`)),
-      h("button", { class: "small", disabled: S.busy, onclick: () => act(() => S.phone.revoke({ lease_id: l.lease_id }), "Revoked.") }, "Revoke"))))
-      : h("div", { class: "empty" }, "No computer holds a secret right now."),
-  ];
+function readMeta(secret) {
+  try { return JSON.parse(secret?.meta); } catch { return null; }
 }
-
-// --------------------------------------------------------------------- keys
-
-function keysTab() {
-  const d = (S.draft.add ||= { open: false, name: "", value: "", hosts: "", run: false, header: "Authorization: Bearer {}", maxSecs: "3600" });
-  const hosts = () => d.hosts.split(",").map((s) => s.trim()).filter(Boolean);
-  return [
-    h("h1", {}, "Keys"),
-    message(),
-    S.remote.secrets.length ? h("div", { class: "card" }, S.remote.secrets.map((s) => {
-      const meta = JSON.parse(s.meta);
-      return h("div", { class: "row" },
-        h("div", { class: "main" },
-          h("div", { class: "name mono" }, s.id),
-          h("div", { class: "small muted" }, [meta.modes.join(" + "), meta.hosts.join(", "), `up to ${meta.max_lease_secs >= 3600 ? meta.max_lease_secs / 3600 + " h" : meta.max_lease_secs / 60 + " min"}`].filter(Boolean).join(" · "))),
-        h("button", { class: "small danger", disabled: S.busy, onclick: () => confirm(`Delete ${s.id}?`) && act(() => S.phone.deleteSecret(s.id), `${s.id} deleted.`) }, "Delete"));
-    })) : h("div", { class: "empty" }, "No keys yet. Add one here, or run “secret-agent add NAME” on a computer."),
-    d.open ? h("div", { class: "card" },
-      h("label", {}, "Name"), h("input", { type: "text", class: "mono", value: d.name, placeholder: "stripe.prod", oninput: (e) => (d.name = e.target.value), autocapitalize: "off", autocorrect: "off", spellcheck: "false" }),
-      h("label", {}, "Value"), h("input", { type: "password", value: d.value, oninput: (e) => (d.value = e.target.value), autocomplete: "off" }),
-      policyFields(d),
-      h("button", { class: "primary wide", disabled: S.busy, onclick: () => act(async () => {
-        if (!d.value) throw new Error("The value is empty.");
-        await S.phone.addSecret(d.name.trim(), { hosts: hosts(), modes: [...(hosts().length ? ["http"] : []), ...(d.run || !hosts().length ? ["run"] : [])], header: d.header, maxSecs: Number(d.maxSecs) }, c.utf8(d.value));
-        delete S.draft.add;
-      }, "Stored.") }, "Store"),
-      h("button", { class: "wide", onclick: () => { delete S.draft.add; render(); } }, "Cancel"))
-      : h("button", { class: "wide", onclick: () => { d.open = true; render(); } }, "Add a key on this phone"),
-  ];
+function requestPage(r) {
+  const meta = readMeta(S.remote.secrets.find(s => s.id === r.secret_id));
+  const max = meta?.max_lease_secs;
+  const device = S.remote.devices.find(d => d.id === r.computer);
+  const pinned = S.phone.state.computers[r.computer];
+  const match = device?.status === "active" && pinned && !S.phone.keyChanged(device);
+  const refusal = !match ? "The computer’s current keys could not be matched to a paired computer." :
+    !Array.isArray(meta?.modes) || !Array.isArray(meta?.hosts) || !Number.isSafeInteger(max) || max < 1 ?
+    "A usable key policy is missing." : Phone.refusal(r, meta, pinned);
+  const options = [0, ...new Set([900, 3600, max].filter(n => n > 0 && n <= max).sort((a,b) => a-b))];
+  const requested = r.once ? 0 : Math.min(r.secs, max);
+  // Start with a single use if no timed preset fits the requested duration.
+  const selected = options.includes(S.review.seconds) ? S.review.seconds : options.filter(n => n <= requested).at(-1) || 0;
+  const label = selected ? "Grant " + duration(selected) : "Grant one use";
+  return sheet(back(), legend("Access request"), title(r.secret_id, "mono"),
+    receipt(match ? "Paired keys match" : "Computer unverified", el("strong", {}, S.phone.computerName(r.computer)),
+      p(["Session", r.session || "unspecified"].join(" · "), "small mono literal")),
+    legend(modeLabels[r.mode] || r.mode), code(r.target), p("Requested duration · " + (r.once ? "one use" : duration(r.secs)), "small"),
+    div("quote", legend("Agent’s words"), el("blockquote", { id: "agent-reason", class: "literal", dir: "auto" }, r.reason || "(No reason supplied)")),
+    refusal ? p(refusal, "notice error") : [
+      el("fieldset", {}, el("legend", {}, "Grant duration"), div("choices", options.map(secs =>
+        button("duration-" + secs, secs ? duration(secs) : "One use", () => { S.review.seconds = secs; render(); }, "",
+          { "aria-pressed": String(selected === secs) })))),
+      p("Key limit · " + duration(max) + (selected ? "" : ". One use expires after " + duration(Math.min(300, max)) + "."), "small"),
+      button("grant", label, () => finishReview(() => S.phone.decide(r, selected ? { secs: selected } : { once: true }), "Access granted."), "primary")],
+    button("refuse-access", "Refuse access", () => finishReview(() => S.phone.decide(r, null), "Access refused."), "danger-link wide"));
 }
-
-// ------------------------------------------------------------------ devices
-
-function devicesTab() {
-  const invite = (S.draft.invite ||= { text: null });
-  return [
-    h("h1", {}, "Devices"),
-    message(),
-    h("div", { class: "card" }, S.remote.devices.map((dev) => h("div", { class: "row" },
-      h("div", { class: "main" },
-        h("div", { class: "name" }, dev.name),
-        h("div", { class: "small muted" }, dev.kind === "phone" ? "This phone · holds the key" : dev.status === "pending" ? "Waiting for your approval" : "Computer"),
-        S.phone.keyChanged(dev) ? h("div", { class: "tag warn" }, "Its key is not the one you approved") : null),
-      dev.kind === "phone" ? null : h("button", { class: "small danger", disabled: S.busy, onclick: () => confirm(`Remove ${dev.name}? Its leases end now.`) && act(() => S.phone.removeDevice(dev.id), `${dev.name} removed.`) }, "Remove")))),
-    S.push === "on" ? h("button", { class: "wide", disabled: S.busy, onclick: () => act(async () => { await disablePush(S.phone); S.push = await pushState(); }, "Notifications are off.") }, "Turn off notifications") : null,
-    h("h2", {}, "Add a computer"),
-    invite.text
-      ? h("div", { class: "card" },
-        h("p", { class: "small muted" }, "Run this on the computer. It will show a fingerprint; approve it here once the two match."),
-        h("div", { class: "invite mono", id: "invite" }, `secret-agent join ${invite.text}`),
-        h("button", { class: "wide", onclick: () => navigator.clipboard?.writeText(`secret-agent join ${invite.text}`).then(() => { S.msg = "Copied."; S.ok = true; render(); }) }, "Copy"))
-      : h("button", { class: "wide", onclick: async () => { invite.text = await S.phone.invite(); render(); } }, "Show the invite"),
-  ];
+function confirmAction(from, heading, detail, label, operation, success) {
+  goTo("confirm");
+  S.confirm = { from, heading, detail, label, operation, success };
+  S.message = "";
+  render(true);
 }
-
-// ----------------------------------------------------------------- activity
-
-function activityTab() {
-  const line = (e) => ({
-    request_created: `Request · ${e.secret_id} · ${e.mode} ${oneLine(e.target).slice(0, 40)}`,
-    request_approved: `Approved · ${e.secret_id}`,
-    request_denied: `Denied · ${e.secret_id}`,
-    request_cancelled: `Timed out · ${e.secret_id}`,
-    lease_used: `Used · ${e.secret_id} · ${oneLine(e.detail).slice(0, 60)}`,
-    lease_ended: `Ended · ${e.secret_id} · ${oneLine(e.detail)}`,
-    lease_revoked: `Revoked · ${e.all ? "every lease" : e.secret_id || "a lease"}`,
-    secret_saved: `Key stored · ${e.secret_id}`,
-    secret_deleted: `Key deleted · ${e.secret_id}`,
-    deposit_created: `Key sent from a computer · ${e.name}`,
-    device_pending: `${e.name} asked to join`,
-    device_approved: `${e.name} approved`,
-    device_removed: `${e.name} removed`,
-    vault_created: "Vault created",
-    vault_recovered: "Vault restored on a new phone",
-  }[e.type] || e.type);
-  const recent = S.events.slice(-80).reverse();
-  return [h("h1", {}, "Activity"), recent.length ? h("div", { class: "card" }, recent.map((e) => h("div", { class: "event" }, h("time", {}, clock(e.at)), h("div", {}, line(e))))) : h("div", { class: "empty" }, "Nothing yet.")];
+function confirmationPage() {
+  const { from, heading, detail, label, operation, success } = S.confirm;
+  return sheet(legend("Confirm change"), title(heading), p(detail),
+    button("confirm-action", label, () => act(async () => { await operation(); goTo(from); }, success), "destructive"),
+    go("keep-current", "Keep as is", from, "wide"));
 }
-
-// --------------------------------------------------------------------- shell
-
-const TABS = [["requests", "Requests", requestsTab], ["leases", "Leases", leasesTab], ["keys", "Keys", keysTab], ["devices", "Devices", devicesTab], ["activity", "Activity", activityTab]];
-
-function render() {
-  const signedIn = S.phone && S.remote && !S.recovery;
-  nav.hidden = !signedIn;
-  if (!S.phone) return app.replaceChildren(...setup().flat(Infinity).filter(Boolean));
-  if (S.recovery) return app.replaceChildren(...recoveryScreen());
-  if (!S.remote) return app.replaceChildren(brand(), message() || h("div", { class: "empty" }, "Connecting to the hub…"));
-  const w = waiting(), count = w.devices.length + w.deposits.length + w.requests.length;
-  const focused = document.activeElement?.closest?.("#app") && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
-  // Leave a form the user is typing in alone; it is redrawn on the next action.
-  if (!focused) app.replaceChildren(brand(), ...TABS.find((t) => t[0] === S.tab)[2]().flat(Infinity).filter(Boolean));
-  nav.replaceChildren(h("div", {}, TABS.map(([id, label]) => h("button", { "aria-current": S.tab === id ? "page" : null, onclick: () => { S.tab = id; S.msg = ""; document.activeElement?.blur?.(); render(); } },
-    label, id === "requests" && count ? h("span", { class: "count" }, String(count)) : null))));
-  tick();
+function leaseRow(lease, issued) {
+  const remaining = Math.max(1, lease.expires_at - issued.at);
+  return el("article", { class: "group", "data-lease": lease.lease_id, "data-expires": lease.expires_at },
+    div("line", el("h3", { class: "mono" }, lease.secret_id), el("time", { class: "timer", "aria-label": "Time remaining" })),
+    el("progress", { max: remaining, value: remaining, "aria-label": "Lease time remaining" }),
+    p(S.phone.computerName(lease.computer) + (issued.session ? " · " + issued.session : ""), "small mono literal"),
+    p((modeLabels[issued.mode] || issued.mode || "Access") + (issued.target ? " · " + issued.target : ""), "small literal"),
+    p(lease.uses + (lease.uses === 1 ? " use" : " uses") + (lease.max_uses ? " of " + lease.max_uses : "") +
+      (lease.last ? " · " + lease.last : ""), "small literal"),
+    button("close-" + lease.lease_id, "End lease", () => confirmAction("home", "End this lease?",
+      "Close access to " + lease.secret_id + " for " + S.phone.computerName(lease.computer) + ".",
+      "End this lease", () => S.phone.revoke({ lease_id: lease.lease_id }), "Lease revoked."), "danger-link"));
 }
-
+function homePage() {
+  const waiting = queue(), leases = liveLeases(S.events), issued = new Map(S.events.filter(e => e.type === "request_approved").map(e => [e.lease_id,e]));
+  const next = waiting[0];
+  return div("layout", div("plate", legend(S.syncError ? "Last known state" : "Decision queue"),
+    div("state-title", el("span", { id: "waiting-count", class: "count" }, String(waiting.length).padStart(2, "0")), title("waiting")),
+    p(next ? ({ request: "Key access", computer: "Computer pairing", deposit: "Incoming key" }[next.kind] + " · " +
+      (next.row.secret_id || next.row.name)) : "No decisions pending."),
+    elevation(leases.length > 0, !!next, leases.length + (leases.length === 1 ? " lease" : " leases")),
+    next && button("review-next", "Review next item", () => beginReview(next))),
+    div("column", el("section", { id: "live-leases" },
+      div("section-head", el("h2", {}, "Open leases"), leases.length > 0 && button("close-all", "End all leases", () =>
+        confirmAction("home", "End every lease?", "Every computer loses its current access to every key.",
+          "End every lease", () => S.phone.revoke({ all: true }), "All leases revoked."), "danger-link")),
+      leases.length ? leases.map(l => leaseRow(l, issued.get(l.lease_id))) : p("All leases are closed.", "empty")),
+      el("nav", { class: "directory", "aria-label": "Vault management" }, div("section-head", el("h2", {}, "Post controls")),
+        go("open-keys", "Key inventory", "keys"), go("open-devices", "Device roster", "devices"),
+        go("open-log", "Event journal", "log"), go("open-settings", "Phone settings", "settings")),
+      !S.gateInfo?.prf && p("This vault relies on the browser’s device key. Passkey encryption is unavailable.", "small")));
+}
+function tick() {
+  const now = Math.floor(Date.now() / 1000);
+  for (const node of app.querySelectorAll("[data-expires]")) {
+    const left = Number(node.dataset.expires) - now;
+    if (left <= 0) { render(); return; }
+    const timer = node.querySelector("time");
+    timer.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+    timer.dateTime = "PT" + left + "S";
+    node.querySelector("progress").value = left;
+  }
+}
+function keysPage() {
+  const keys = S.remote.secrets;
+  return sheet(back(), title("Key inventory"),
+    keys.length ? keys.map(key => {
+      const meta = readMeta(key);
+      return el("article", { class: "group", "data-key": key.id },
+        el("h3", { class: "mono" }, key.id),
+        p(meta ? [meta.modes?.join(" / "), meta.hosts?.join(", "), "Limit " + duration(meta.max_lease_secs)].filter(Boolean).join(" · ") : "Unreadable policy", "small mono"),
+        button("delete-" + key.id, "Delete key", () => confirmAction("keys", "Delete this key?", key.id + " will be erased. Its open leases will be revoked.",
+          "Permanently delete key", () => S.phone.deleteSecret(key.id), "Key erased."), "danger-link"));
+    }) : p("The vault has no keys. Save one here or send one from a paired computer."),
+    button("new-key", "Enter a new key", () => { goTo("add"); S.add = policyDraft({ modes: ["http"] }); S.message = ""; render(true); }, "primary"));
+}
+function addPage() {
+  const d = S.add;
+  const save = async () => {
+    if (!d.value) throw new Error("Enter the value to save.");
+    const bytes = c.utf8(d.value);
+    try { await S.phone.addSecret(d.name.trim(), policy(d), bytes); } finally { bytes.fill(0); }
+    d.value = ""; goTo("keys");
+  };
+  return sheet(back("keys", "Back to inventory"), title("New vault key"),
+    field("key-name", "Key identifier", d, "name", { class: "mono", placeholder: "stripe.prod", maxlength: "64" }),
+    field("key-value", "Secret value", d, "value", { type: "password", autocomplete: "new-password" }),
+    policyFields(d), button("save-key", "Save new key", () => {
+      const name = d.name.trim();
+      if (S.remote.secrets.some(key => key.id === name)) {
+        confirmAction("keys", "Replace this key?", "Saving will overwrite the value and policy for " + name + ".",
+          "Replace stored key", save, "Key replaced.");
+      } else {
+        act(save, "New key saved.");
+      }
+    }, "primary"));
+}
+function devicesPage() {
+  return sheet(back(), title("Device roster"), S.remote.devices.map(dev => {
+    const phone = dev.kind === "phone", pending = dev.status === "pending";
+    const status = phone ? "Vault phone" : pending ? "Waiting for comparison" : S.phone.keyChanged(dev) ? "Key mismatch · unverified" : "Paired keys match";
+    return el("article", { class: "group", "data-device": dev.id }, legend(status), el("h3", {}, dev.name), code(dev.id),
+      !phone && !pending && button("remove-" + dev.id, "Remove computer", () => confirmAction("devices", "Remove this computer?",
+        dev.name + " must pair again. Removing it also revokes every open lease.", "Remove and revoke leases",
+        () => S.phone.removeDevice(dev.id), "Computer removed."), "danger-link"),
+      pending && button("inspect-" + dev.id, "Compare fingerprint", () => beginReview({ kind: "computer", row: dev }), "quiet wide"));
+  }), button("make-invite", "Prepare pairing invite", () => act(async () => {
+    const token = await S.phone.invite(); goTo("invite"); S.invite = "secret-agent join " + token;
+  }), "primary"));
+}
+function invitePage() {
+  return sheet(back("devices", "Back to roster"), legend("Pair a computer"), title("Run the invite"),
+    p("Run this command on the computer you want to pair. Return to the post to compare fingerprints."),
+    el("code", { id: "invite-command", class: "command" }, S.invite),
+    button("copy-invite", "Copy join command", () => act(async () => {
+      if (!navigator.clipboard) throw new Error("Select the command and copy it manually.");
+      await navigator.clipboard.writeText(S.invite);
+    }, "Join command copied."), "primary"), go("invite-home", "Return to post", "home", "wide"));
+}
+function settingsPage() {
+  const label = { on: "Enabled", off: "Disabled", blocked: "Blocked in phone settings",
+    checking: "Checking availability…", unsupported: "Unavailable in this browser" }[S.push];
+  const on = S.push === "on";
+  return sheet(back(), title("Phone settings"), receipt("Connected hub", code(S.phone.state.hub)),
+    receipt("Vault protection", p(S.gateInfo?.prf ? "This device key and a passkey unlock protect the vault key." :
+      "This browser’s device key protects the vault key.")),
+    el("h2", {}, "Request notifications"), p(label),
+    S.push === "blocked" && p("Allow notifications in this phone’s settings to receive requests.", "small"),
+    S.push === "unsupported" && /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone &&
+      p("Add this app to your Home Screen and open it there to receive alerts.", "small"),
+    (on || S.push === "off") && button("toggle-push", on ? "Disable request alerts" : "Enable request alerts", () => act(async () => {
+      await (on ? disablePush(S.phone) : enablePush(S.phone)); S.push = await pushState();
+    }), "primary"));
+}
+const eventNames = { request_created: "Access requested", request_approved: "Access granted", request_denied: "Access refused",
+  request_cancelled: "Request closed", lease_used: "Lease used", lease_ended: "Lease closed", lease_revoked: "Lease revoked",
+  secret_saved: "Key saved", secret_deleted: "Key erased", deposit_created: "Incoming key received", device_pending: "Pairing requested",
+  device_approved: "Computer paired", device_removed: "Computer removed", vault_created: "Vault registered", vault_recovered: "Vault recovered" };
+function logPage() {
+  return sheet(back(), title("Event journal"), S.events.length ? el("ol", { class: "log" }, S.events.slice().reverse().map(e => {
+    const date = new Date(e.at * 1000);
+    return el("li", { "data-event": e.seq }, el("time", { datetime: date.toISOString() }, date.toLocaleDateString([], { month: "short", day: "numeric" }),
+      el("br"), time(e.at)), div("", el("strong", { class: e.type === "request_denied" ? "error" : "" }, eventNames[e.type] || e.type),
+        p([e.all ? "All leases" : e.secret_id || e.name || e.lease_id, e.mode, e.target, e.detail].filter(Boolean).join(" · "), "small mono literal")));
+  })) : p("The hub has recorded no events."));
+}
+const pages = { setup: setupPage, recovery: recoveryPage, home: homePage, review: reviewPage, keys: keysPage,
+  add: addPage, devices: devicesPage, invite: invitePage, settings: settingsPage, log: logPage, confirm: confirmationPage };
+let lastPage = "";
+function render(focusHeading = false) {
+  const previous = document.activeElement;
+  const id = previous?.id;
+  const caret = previous?.matches("input,textarea") ? [previous.selectionStart, previous.selectionEnd] : null;
+  const loading = S.screen === "loading" || (S.phone && !S.remote && S.screen !== "recovery");
+  const page = loading ? "loading" : S.screen;
+  const changed = lastPage !== page;
+  lastPage = page;
+  app.dataset.screen = page;
+  const content = loading ? sheet(title("Connecting to vault…")) : pages[page]();
+  app.replaceChildren(...[mast(), S.message && p(S.message, "notice" + (S.error ? " error" : "")),
+    S.syncError && p("Hub update failed. " + S.syncError, "notice error"), content].filter(Boolean));
+  app.querySelectorAll(".notice").forEach(node => node.setAttribute("role", "status"));
+  if (changed || focusHeading) {
+    document.getElementById("screen-title")?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  } else if (id) {
+    const replacement = document.getElementById(id);
+    replacement?.focus({ preventScroll: true });
+    if (replacement && caret && caret[0] != null) replacement.setSelectionRange(...caret);
+  }
+  if (page === "home") tick();
+}
+// Fetch subsequent event pages as well. Hosted hubs cap the size of a single reply.
+let generation = 0;
+async function refresh() {
+  const version = ++generation;
+  try {
+    const [remote, first] = await Promise.all([S.phone.remote(), S.phone.events(S.events.at(-1)?.seq || 0)]);
+    const events = [...first];
+    let page = first;
+    while (page.length >= 500) {
+      page = await S.phone.events(page.at(-1).seq);
+      events.push(...page);
+    }
+    if (version !== generation) return;
+    const changed = S.syncError || events.length || JSON.stringify(remote) !== JSON.stringify(S.remote);
+    S.remote = remote;
+    S.events.push(...events);
+    S.syncError = "";
+    if (changed && !S.busy) render();
+  } catch (err) {
+    if (version !== generation) return;
+    S.syncError = errorText(err);
+    if (!S.busy) render();
+  }
+}
 async function follow() {
-  let after = S.events.at(-1)?.seq || 0;
   for (;;) {
     try {
-      const events = await S.phone.events(after, 25);
-      if (events.length) {
-        after = events.at(-1).seq;
-        if (!S.busy) await refresh();
-      }
-    } catch {
-      await new Promise((r) => setTimeout(r, 4000));
+      await S.phone.events(S.events.at(-1)?.seq || 0, 25);
+      while (S.busy) await new Promise(resolve => setTimeout(resolve, 250));
+      await refresh();
+    } catch (err) {
+      S.syncError = errorText(err);
+      if (!S.busy) render();
+      await new Promise(resolve => setTimeout(resolve, 4000));
     }
   }
 }
-
-async function start() {
-  S.phone = await Phone.load(store, gate);
+async function connect() {
   S.gateInfo = await store.get("gate");
-  render();
-  if (!S.phone) {
-    // Wait for setup to finish.
-    await new Promise((resolve) => { const t = setInterval(() => S.phone && (clearInterval(t), resolve()), 200); });
-  }
-  S.push = await pushState().catch(() => "unsupported");
+  pushState().catch(() => "unsupported").then(state => {
+    S.push = state;
+    if (S.screen === "settings") render();
+  });
   await refresh();
-  setInterval(tick, 1000);
-  document.addEventListener("visibilitychange", () => !document.hidden && refresh());
   follow();
 }
-
+async function start() {
+  S.phone = await Phone.load(store, gate);
+  goTo(S.phone ? "home" : "setup");
+  render();
+  if (S.phone) await connect();
+  else checkHub();
+}
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 navigator.storage?.persist?.();
-start();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && S.phone && !S.busy) {
+    refresh();
+    pushState().then(state => { S.push = state; if (S.screen === "settings") render(); }).catch(() => {});
+  }
+});
+setInterval(tick, 1000);
+start().catch(err => { S.message = errorText(err); S.error = true; render(); });

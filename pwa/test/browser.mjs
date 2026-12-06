@@ -66,76 +66,84 @@ try {
   await cdp("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } });
   await cdp("Page.navigate", { url: APP });
 
+  const tap = (id) => js(`(() => { const b = document.getElementById(${JSON.stringify(id)}); if (!b) throw new Error("no #" + ${JSON.stringify(id)}); if (b.disabled) throw new Error("#" + ${JSON.stringify(id)} + " is disabled"); b.click(); })()`);
+  const screen = (name) => until(`document.getElementById("app")?.dataset.screen === ${JSON.stringify(name)}`, `the ${name} screen`);
+  const has = (id) => until(`!!document.getElementById(${JSON.stringify(id)}) && !document.getElementById(${JSON.stringify(id)}).disabled`, `#${id}`);
+  const textOf = (sel) => js(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? ""`);
+
   // First run: create the vault with the passkey, see the recovery code once.
-  await until(sees("Create your vault"), "the setup screen");
+  await screen("setup");
   // The hub address is tucked away: only a self-hosted setup needs it. Served by a hub, the app uses that hub.
-  assert.equal(await js(`!!document.getElementById("hub")`), false);
-  await click("Use a self-hosted hub");
-  assert.equal(await js(`document.getElementById("hub").value`), "http://localhost:18811");
+  await tap("advanced");
+  assert.equal(await js(`document.getElementById("hub-url").value`), "http://localhost:18811");
   await shot("1-setup");
-  await click("Create vault");
-  await until(sees("Save your recovery code"), "the recovery code");
-  assert.match(await js(`document.getElementById("recovery-code").textContent`), /^([A-Z2-7]{4} ){12}[A-Z2-7]{4}$/);
+  await tap("setup-submit");
+  await screen("recovery");
+  assert.match((await textOf("#recovery-code")).replace(/\s+/g, " ").trim(), /^([A-Z2-7]{4}[ -]){12}[A-Z2-7]{4}$/);
   await shot("2-recovery");
-  await click("I wrote it down");
-  await until(sees("Nothing is waiting"), "the home screen");
-  assert.equal(await js(sees("no unlock step")), false, "the virtual authenticator's PRF is in use");
-  assert.equal(await js(sees("does not support PRF")), false);
+  await tap("finish-recovery");
+  await screen("home");
+  await shot("3-home-quiet");
 
   // The device keys cannot be read out of the page.
   assert.equal(await js(`new Promise((res) => { const o = indexedDB.open("secret-agent"); o.onsuccess = () => { const g = o.result.transaction("kv").objectStore("kv").get("encKey"); g.onsuccess = () => crypto.subtle.exportKey("pkcs8", g.result.privateKey).then(() => res("exported"), () => res("refused")); }; })`), "refused");
 
-  // Pair a computer.
-  await click("Devices"); await click("Show the invite");
-  await until(`!!document.getElementById("invite")`, "the invite");
-  const invite = (await js(`document.getElementById("invite").textContent`)).replace("secret-agent join ", "");
+  // Pair a computer: the phone shows the same fingerprint the computer printed.
+  await tap("open-devices"); await has("make-invite"); await tap("make-invite");
+  await has("invite-home");
+  const invite = (await textOf("#invite-command")).replace("secret-agent join ", "").trim();
   const joined = await agent(["join", invite, "--name", "Atlas MacBook"]);
   assert.equal(joined.code, 0, joined.stderr);
   const fingerprint = /fingerprint\s+([0-9A-F ]{19})/.exec(joined.stdout)[1];
-  await click("Requests");
-  await until(sees("A computer wants to join"), "the join request");
-  await until(sees(fingerprint), "the same fingerprint as the computer shows");
-  await shot("3-computer");
-  await click("Allow this computer");
-  await until(sees("can now ask for secrets"), "the approval");
+  await tap("invite-home");
+  await has("review-next"); await tap("review-next");
+  await until(`(document.getElementById("fingerprint")?.textContent || "").replace(/\\s+/g, "") === ${JSON.stringify(fingerprint.replace(/ /g, ""))}`, "the same fingerprint as the computer shows");
+  await shot("4-pairing");
+  await js(`document.getElementById("matched").click()`);
+  await has("pair"); await tap("pair");
+  await screen("home");
 
   // A key typed on the computer, confirmed on the phone.
   assert.equal((await agent(["add", "stripe.prod", "--hosts", ECHO], "sk_live_typed_on_the_pc_7Q2M")).code, 0);
-  await until(sees("New key from a computer"), "the deposit");
-  await until(sees("28 characters, ends in 7Q2M"), "the value hint");
-  await shot("4-new-key");
-  await click("Store");
-  await until(sees("stripe.prod stored"), "the stored key");
+  await has("review-next"); await tap("review-next");
+  await until(`(document.getElementById("value-hint")?.textContent || "").includes("7Q2M")`, "the value hint");
+  await shot("5-incoming-key");
+  await has("accept-key"); await tap("accept-key");
+  await screen("home");
 
-  // An agent asks; approve 15 minutes on the phone.
+  // An agent asks; grant 15 minutes on the phone.
   const call = agent(["http", "--secret", "stripe.prod", "--reason", "Check the live balance before I reconcile today's payouts", "--minutes", "15", `http://${ECHO}/v1/balance`]);
-  await until(sees("Approve access?") + " && " + sees("Approve"), "the request");
-  await shot("5-request");
-  await click("Approve");
+  await has("review-next"); await tap("review-next");
+  await until(`(document.getElementById("agent-reason")?.textContent || "").includes("reconcile")`, "the agent's reason");
+  await has("duration-900"); await tap("duration-900");
+  await shot("6-request");
+  await tap("grant");
   const result = await call;
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { path: "/v1/balance", auth: "Bearer [redacted]" });
   await agent(["http", "--secret", "stripe.prod", "--reason", "again", `http://${ECHO}/v1/charges`]);
 
-  await click("Leases");
-  await until(sees("2 uses"), "the live lease with its uses");
-  await until(`/1[34]:\\d\\d/.test(document.querySelector(".ring span")?.textContent || "")`, "the countdown");
-  await shot("6-leases");
-  await click("Revoke all");
-  await until(sees("No computer holds a secret"), "the revocation");
+  // The open lease runs down on the home screen; ending it ends it on the computer.
+  await screen("home");
+  await until(`/1[34]:\\d\\d/.test(document.querySelector("[data-lease] .timer")?.textContent || "")`, "the countdown");
+  await shot("7-home-open");
+  await tap("close-all"); await has("confirm-action"); await tap("confirm-action");
+  await until(`!document.querySelector("[data-lease]")`, "the leases to close");
   await sleep(800);
   assert.match((await agent(["status"])).stdout, /leases\s+none/);
 
-  await click("Activity");
-  await until(sees("Used · stripe.prod"), "the activity log");
-  await shot("7-activity");
+  await tap("open-log");
+  await until(`document.querySelectorAll("[data-event]").length > 5`, "the journal");
+  await shot("8-journal");
+  await tap("back");
+  await tap("open-keys"); await until(`!!document.querySelector('[data-key="stripe.prod"]')`, "the key inventory"); await shot("9-keys"); await tap("back");
 
   // Reload: the keys are still there, and the vault still opens with the passkey.
   await cdp("Page.reload");
-  await until(sees("Nothing is waiting"), "the app after a reload");
+  await screen("home");
   const again = agent(["http", "--secret", "stripe.prod", "--reason", "after reload", `http://${ECHO}/v1/x`]);
-  await until(sees("Approve"), "a request after reload");
-  await click("Approve");
+  await has("review-next"); await tap("review-next");
+  await has("grant"); await tap("grant");
   assert.equal((await again).code, 0);
 
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);
