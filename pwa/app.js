@@ -446,7 +446,8 @@ function addPage() {
 function devicesPage() {
   return sheet(back(), title("Device roster"), S.remote.devices.map(dev => {
     const phone = dev.kind === "phone", pending = dev.status === "pending";
-    const status = phone ? "Vault phone" : pending ? "Waiting for comparison" : S.phone.keyChanged(dev) ? "Key mismatch · unverified" : "Paired keys match";
+    const status = phone ? "Vault phone" : pending ? "Waiting for comparison" : S.phone.keyChanged(dev) ? "Key mismatch · unverified" :
+      dev.admitted === false ? "Paired · waiting for the hub’s host" : "Paired keys match";
     return el("article", { class: "group", "data-device": dev.id }, legend(status), el("h3", {}, dev.name), code(dev.id),
       !phone && !pending && button("remove-" + dev.id, "Remove computer", () => confirmAction("devices", "Remove this computer?",
         dev.name + " must pair again. Removing it also revokes every open lease.", "Remove and revoke leases",
@@ -483,7 +484,7 @@ function settingsPage() {
 const eventNames = { request_created: "Access requested", request_approved: "Access granted", request_denied: "Access refused",
   request_cancelled: "Request closed", lease_used: "Lease used", lease_ended: "Lease closed", lease_revoked: "Lease revoked",
   secret_saved: "Key saved", secret_deleted: "Key erased", deposit_created: "Incoming key received", device_pending: "Pairing requested",
-  device_approved: "Computer paired", device_removed: "Computer removed", vault_created: "Vault registered", vault_recovered: "Vault recovered" };
+  device_approved: "Computer paired", device_admitted: "Computer admitted by hub host", device_removed: "Computer removed", vault_created: "Vault registered", vault_recovered: "Vault recovered" };
 function logPage() {
   return sheet(back(), title("Event journal"), S.events.length ? el("ol", { class: "log" }, S.events.slice().reverse().map(e => {
     const date = new Date(e.at * 1000);

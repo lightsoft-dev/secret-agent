@@ -714,7 +714,7 @@ struct Roster: View {
                 let (phone, pending) = (device.s("kind") == "phone", device.s("status") == "pending")
                 let changed = !phone && !pending && model.phone?.keyChanged(device) == true
                 Entry {
-                    Legend(phone ? "Vault phone" : pending ? "Waiting for comparison" : changed ? "Key mismatch · unverified" : "Paired keys match", color: changed ? Palette.danger : Palette.muted)
+                    Legend(phone ? "Vault phone" : pending ? "Waiting for comparison" : changed ? "Key mismatch · unverified" : device["admitted"] as? Bool == false ? "Paired · waiting for the hub’s host" : "Paired keys match", color: changed ? Palette.danger : Palette.muted)
                     Text(device.s("name")).font(.headline)
                     Text(device.rowId).font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.muted)
                     if pending {
@@ -769,7 +769,7 @@ struct Journal: View {
     private static let names = ["request_created": "Access requested", "request_approved": "Access granted", "request_denied": "Access refused",
         "request_cancelled": "Request closed", "lease_used": "Lease used", "lease_ended": "Lease closed", "lease_revoked": "Lease revoked",
         "secret_saved": "Key saved", "secret_deleted": "Key erased", "deposit_created": "Incoming key received", "device_pending": "Pairing requested",
-        "device_approved": "Computer paired", "device_removed": "Computer removed", "vault_created": "Vault registered", "vault_recovered": "Vault recovered"]
+        "device_approved": "Computer paired", "device_admitted": "Computer admitted by hub host", "device_removed": "Computer removed", "vault_created": "Vault registered", "vault_recovered": "Vault recovered"]
     private static let day: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMd"); return f }()
     private static let hour: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
 

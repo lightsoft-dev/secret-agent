@@ -55,10 +55,11 @@ struct Waiting: Identifiable {
 
 @MainActor
 final class Model: ObservableObject {
-    enum Enrollment: Equatable { case unknown, notEnrolled, pending, active, removed, unreachable }
+    enum Enrollment: Equatable { case unknown, notEnrolled, pending, awaitingHost, active, removed, unreachable }
 
     @Published var enrollment: Enrollment = .unknown
     @Published var computer = ""
+    @Published var deviceId = ""
     @Published var hub = ""
     @Published var leases: [Lease] = []
     @Published var waiting: [Waiting] = []
@@ -97,11 +98,13 @@ final class Model: ObservableObject {
             return
         }
         computer = reply["computer"] as? String ?? ""
+        deviceId = reply["device_id"] as? String ?? ""
         hub = reply["hub"] as? String ?? ""
         if let print = reply["fingerprint"] as? String { fingerprint = print }
         switch reply["enrollment"] as? String {
         case "active": enrollment = .active
         case "pending": enrollment = .pending
+        case "waiting for the hub's host": enrollment = .awaitingHost
         case "not enrolled": enrollment = .removed
         default: enrollment = .unreachable
         }

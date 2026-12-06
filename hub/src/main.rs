@@ -41,6 +41,9 @@ struct Hub {
     /// Bumped on every event; long polls sleep on it.
     tick: Mutex<u64>,
     changed: Condvar,
+    /// With `--admit`, a computer the phone approved stays shut out until
+    /// someone on this host runs `secret-agent-hub admit`.
+    admit: bool,
 }
 
 struct Caller {
@@ -48,11 +51,15 @@ struct Caller {
     vault: String,
     phone: bool,
     active: bool,
+    /// False while the phone has approved it but this host has not admitted it.
+    admitted: bool,
 }
 
 impl Hub {
-    fn open(path: &str) -> rusqlite::Result<Self> {
+    fn open(path: &str, admit: bool) -> rusqlite::Result<Self> {
         let db = Connection::open(path)?;
+        // The admin commands open the same file while the server runs.
+        db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, vault TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (kind, id));
@@ -60,7 +67,7 @@ impl Hub {
              CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, vault TEXT NOT NULL, body TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS events_by_vault ON events (vault, seq);",
         )?;
-        Ok(Self { db: Mutex::new(db), tick: Mutex::new(0), changed: Condvar::new() })
+        Ok(Self { db: Mutex::new(db), tick: Mutex::new(0), changed: Condvar::new(), admit })
     }
 
     // ---------------------------------------------------------------- storage
@@ -142,7 +149,7 @@ impl Hub {
             }
             let parsed: Value = serde_json::from_slice(body).map_err(|_| err(400, "bad json"))?;
             let key = parsed["sign_pub"].as_str().ok_or_else(|| err(400, "sign_pub is missing"))?.to_string();
-            (key, Caller { id: "self".into(), vault: String::new(), phone: false, active: false })
+            (key, Caller { id: "self".into(), vault: String::new(), phone: false, active: false, admitted: true })
         } else {
             let doc = self.get("device", device).ok_or_else(|| err(401, "unknown device"))?;
             (
@@ -151,7 +158,8 @@ impl Hub {
                     id: device.clone(),
                     vault: doc["vault"].as_str().unwrap_or_default().to_string(),
                     phone: doc["kind"] == "phone",
-                    active: doc["status"] == "active",
+                    active: doc["status"] == "active" && doc["admitted"] != false,
+                    admitted: doc["admitted"] != false,
                 },
             )
         };
@@ -182,6 +190,9 @@ impl Hub {
             _ => {}
         }
         if !caller.active {
+            if !caller.admitted {
+                return err(403, "this device is waiting to be admitted on the hub's host");
+            }
             return err(403, "this device is waiting for approval on the phone");
         }
         let phone_only = || if caller.phone { None } else { Some(err(403, "only the phone can do this")) };
@@ -404,12 +415,11 @@ impl Hub {
             return err(429, "too many computers are waiting for approval; decide them on the phone first");
         }
         let device = random_id();
-        self.put(
-            "device",
-            &device,
-            vault,
-            &json!({ "id": device, "vault": vault, "kind": "computer", "name": body["name"], "sign_pub": body["sign_pub"], "enc_pub": body["enc_pub"], "status": "pending", "created": now() }),
-        );
+        let mut doc = json!({ "id": device, "vault": vault, "kind": "computer", "name": body["name"], "sign_pub": body["sign_pub"], "enc_pub": body["enc_pub"], "status": "pending", "created": now() });
+        if self.admit {
+            doc["admitted"] = json!(false);
+        }
+        self.put("device", &device, vault, &doc);
         self.emit(vault, "device_pending", &device, json!({ "device": device, "name": body["name"] }));
         ok(json!({ "device_id": device }))
     }
@@ -484,23 +494,98 @@ fn serve_static(dir: Option<&str>, path: &str) -> tiny_http::Response<std::io::C
         .with_header(tiny_http::Header::from_bytes("Content-Security-Policy", "default-src 'self'; connect-src *; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'").unwrap())
 }
 
+const USAGE: &str = "usage: secret-agent-hub [--listen 127.0.0.1:8787] [--db secret-agent-hub.db] [--pwa DIR] [--admit]
+       secret-agent-hub devices [--db FILE]     computers and phones, with fingerprints
+       secret-agent-hub admit ID [--db FILE]    let a computer in (needed with --admit)
+       secret-agent-hub refuse ID [--db FILE]   remove a computer
+
+--admit: a computer the phone approved cannot use the vault until someone on
+this host admits it. Whoever can write the database file is the admin.";
+
+/// The admin commands. They work on the database file, so being able to run
+/// them is the same as being on the hub's host with access to that file.
+fn admin(command: &str, id: Option<&str>, db: &str) -> ! {
+    use secret_agent_core::keys::{fingerprint, EncPublicKey};
+    let fail = |code: i32, message: String| -> ! {
+        eprintln!("secret-agent-hub: {message}");
+        std::process::exit(code)
+    };
+    if !std::path::Path::new(db).exists() {
+        fail(66, format!("no database at {db}"));
+    }
+    let hub = Hub::open(db, false).unwrap_or_else(|e| fail(74, format!("cannot open {db}: {e}")));
+    let print = |d: &Value| fingerprint(&SignPublicKey(d["sign_pub"].as_str().unwrap_or_default().into()), &EncPublicKey(d["enc_pub"].as_str().unwrap_or_default().into()));
+    if command == "devices" {
+        let rows: Vec<Value> = {
+            let conn = hub.db.lock().unwrap();
+            let mut stmt = conn.prepare("SELECT body FROM docs WHERE kind = 'device' ORDER BY vault").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.filter_map(|r| r.ok()).filter_map(|s| serde_json::from_str(&s).ok()).collect()
+        };
+        for d in &rows {
+            let state = if d["admitted"] == false {
+                if d["status"] == "active" { "phone approved, NOT ADMITTED" } else { "waiting for the phone, NOT ADMITTED" }
+            } else if d["status"] == "active" {
+                "active"
+            } else {
+                "waiting for the phone"
+            };
+            println!("{}  {:<8}  {}  {:<24}  {}", d["id"].as_str().unwrap_or(""), d["kind"].as_str().unwrap_or(""), print(d), d["name"].as_str().unwrap_or(""), state);
+        }
+        if rows.is_empty() {
+            println!("no devices");
+        }
+        std::process::exit(0);
+    }
+    let Some(id) = id else { fail(64, format!("{command} needs a device id (see: secret-agent-hub devices)")) };
+    let Some(mut doc) = hub.get("device", id) else { fail(66, format!("no device {id}")) };
+    let vault = doc["vault"].as_str().unwrap_or_default().to_string();
+    if doc["kind"] == "phone" {
+        fail(65, "that is a vault's phone; this command is for computers".into());
+    }
+    if command == "admit" {
+        doc["admitted"] = json!(true);
+        hub.put("device", id, &vault, &doc);
+        hub.emit(&vault, "device_admitted", "hub", json!({ "device": id, "name": doc["name"] }));
+        println!("admitted {} ({})  {}", doc["name"].as_str().unwrap_or(""), id, print(&doc));
+        if doc["status"] != "active" {
+            println!("it still needs approval on the phone");
+        }
+    } else {
+        hub.delete("device", id);
+        hub.emit(&vault, "lease_revoked", "hub", json!({ "all": true }));
+        hub.emit(&vault, "device_removed", "hub", json!({ "device": id, "name": doc["name"] }));
+        println!("removed {} ({})", doc["name"].as_str().unwrap_or(""), id);
+    }
+    std::process::exit(0)
+}
+
 fn main() {
     let mut listen = "127.0.0.1:8787".to_string();
     let mut db = "secret-agent-hub.db".to_string();
     let mut pwa: Option<String> = None;
+    let mut admit = false;
+    let mut command: Option<String> = None;
+    let mut target: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => listen = args.next().unwrap_or(listen),
             "--db" => db = args.next().unwrap_or(db),
             "--pwa" => pwa = args.next(),
+            "--admit" => admit = true,
+            "devices" | "admit" | "refuse" if command.is_none() => command = Some(arg),
+            id if command.is_some() && target.is_none() && !id.starts_with('-') => target = Some(id.to_string()),
             _ => {
-                eprintln!("usage: secret-agent-hub [--listen 127.0.0.1:8787] [--db secret-agent-hub.db] [--pwa DIR]");
+                eprintln!("{USAGE}");
                 std::process::exit(64);
             }
         }
     }
-    let hub = Arc::new(Hub::open(&db).unwrap_or_else(|e| {
+    if let Some(command) = command {
+        admin(&command, target.as_deref(), &db);
+    }
+    let hub = Arc::new(Hub::open(&db, admit).unwrap_or_else(|e| {
         eprintln!("secret-agent-hub: cannot open {db}: {e}");
         std::process::exit(74);
     }));
@@ -510,6 +595,9 @@ fn main() {
     });
     eprintln!("secret-agent-hub: listening on http://{listen}, database {db}");
     eprintln!("secret-agent-hub: put this behind HTTPS before using it across a network");
+    if admit {
+        eprintln!("secret-agent-hub: new computers also need `secret-agent-hub admit ID --db {db}` on this host");
+    }
     if let Some(dir) = &pwa {
         eprintln!("secret-agent-hub: serving the phone app from {dir} at /app/");
         eprintln!("secret-agent-hub: a hub that serves the phone app can change its code. Host the app elsewhere for secrets that matter.");

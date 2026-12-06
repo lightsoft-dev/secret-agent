@@ -129,6 +129,7 @@ struct PopoverView: View {
             case .unknown: Text("Contacting the local daemon…").foregroundStyle(Color.muted)
             case .notEnrolled, .removed: JoinView(model: model, removed: model.enrollment == .removed)
             case .pending: pendingApproval
+            case .awaitingHost: awaitingHost
             case .active, .unreachable: station
             }
             footer
@@ -150,6 +151,7 @@ struct PopoverView: View {
             let (label, color): (String, Color) = switch model.enrollment {
             case .active: ("Paired", .muted)
             case .pending: ("Awaiting phone", .accent)
+            case .awaitingHost: ("Awaiting hub host", .accent)
             case .unreachable: ("Hub unreachable", .danger)
             case .removed: ("Removed from vault", .danger)
             default: ("Unpaired", .muted)
@@ -179,6 +181,18 @@ struct PopoverView: View {
             Text(model.fingerprint.isEmpty ? "—" : model.fingerprint).font(.system(size: 18, weight: .semibold, design: .monospaced)).textSelection(.enabled)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color.metal.opacity(0.5))
                 .overlay(alignment: .leading) { Rectangle().fill(Color.signal).frame(width: 3) }
+        }
+    }
+
+    private var awaitingHost: some View {
+        plate("Phone approved") {
+            Text("Waiting for the hub’s host").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
+            Text("This hub admits computers by hand. On the machine that runs the hub, check this fingerprint and run the command.")
+                .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+            Text(model.fingerprint.isEmpty ? "—" : model.fingerprint).font(.system(size: 18, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color.metal.opacity(0.5))
+                .overlay(alignment: .leading) { Rectangle().fill(Color.signal).frame(width: 3) }
+            Text("secret-agent-hub admit \(model.deviceId)").font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
         }
     }
 

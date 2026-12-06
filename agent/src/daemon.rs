@@ -291,7 +291,7 @@ impl Daemon {
             "device_id": self.config.device_id,
             "hub": self.config.hub,
             "fingerprint": secret_agent_core::keys::fingerprint(&self.hub.key().public(), &self.enc.public()),
-            "enrollment": match &me { Ok(doc) => doc["status"].clone(), Err(HubError::Unreachable(_)) => json!("hub unreachable"), Err(_) => json!("not enrolled") },
+            "enrollment": match &me { Ok(doc) if doc["status"] == "active" && doc["admitted"] == false => json!("waiting for the hub's host"), Ok(doc) => doc["status"].clone(), Err(HubError::Unreachable(_)) => json!("hub unreachable"), Err(_) => json!("not enrolled") },
             "leases": leases,
             "waiting": self.waiting.lock().unwrap().clone(),
         }))
