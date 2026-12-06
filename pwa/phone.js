@@ -197,10 +197,9 @@ export class Phone {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(name)) throw new Error("A name is 1 to 64 letters, digits, dots, dashes or underscores.");
     const hosts = (policy.hosts || []).map((h) => h.trim().toLowerCase()).filter(Boolean);
     let modes = (policy.modes || []).filter(Boolean);
-    // The default keeps the value away from the agent.
-    if (!modes.length) modes = [hosts.length ? "http" : "run"];
+    // The default keeps the value away from the agent: the daemon sends it, the agent never holds it.
+    if (!modes.length) modes = ["http"];
     for (const m of modes) if (!["http", "run", "ssh", "fill"].includes(m)) throw new Error(`Unknown mode ${m}.`);
-    if (modes.some((m) => m !== "run") && !hosts.length) throw new Error("HTTP use needs at least one host.");
     const header = policy.header || "Authorization: Bearer {}";
     if (!header.includes("{}") || !header.includes(":")) throw new Error("The header looks like “Authorization: Bearer {}”.");
     return c.canonicalJson({ name, modes, hosts, header, max_lease_secs: Math.max(1, Math.floor(policy.maxSecs || 3600)) });
@@ -248,7 +247,8 @@ export class Phone {
   static refusal(request, meta, pinned) {
     if (!meta) return "The secret no longer exists.";
     if (!meta.modes.includes(request.mode)) return `This secret's policy does not allow ${request.mode}.`;
-    if (request.mode !== "run" && !meta.hosts.includes(request.target)) return `This secret's policy does not allow ${request.target}.`;
+    // An empty host list is a key with no destination limit.
+    if (request.mode !== "run" && meta.hosts.length && !meta.hosts.includes(request.target)) return `This secret's policy does not allow ${request.target}.`;
     if (!pinned) return "This computer was not approved on this phone.";
     return null;
   }

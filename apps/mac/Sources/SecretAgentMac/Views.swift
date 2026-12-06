@@ -316,7 +316,7 @@ struct AddKeyView: View {
                 InputField(label: "Key identifier", prompt: "stripe.prod", text: $name, monospaced: true)
                 // A secure field: the value is not shown, and other apps cannot read the keystrokes.
                 InputField(label: "Secret value", prompt: "", text: $value, secure: true)
-                InputField(label: "Allowed hosts, separated by commas", prompt: "api.stripe.com", text: $hosts, monospaced: true)
+                InputField(label: "Limit to these hosts (optional, comma separated)", prompt: "Any host", text: $hosts, monospaced: true)
                 Button("Seal and send") {
                     model.addKey(name: name.trimmingCharacters(in: .whitespaces), value: value, hosts: hosts) {
                         name = ""; value = ""; hosts = ""; open = false

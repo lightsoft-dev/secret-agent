@@ -254,13 +254,13 @@ function queue() {
 }
 function policyDraft(suggested = {}) {
   const hosts = suggested.hosts || [];
-  const modes = suggested.modes?.length ? suggested.modes : [hosts.length ? "http" : "run"];
+  const modes = suggested.modes?.length ? suggested.modes : ["http"];
   return { name: "", value: "", hosts: hosts.join(", "), modes: new Set(modes),
     header: suggested.header || "Authorization: Bearer {}", maxSecs: String(suggested.max_lease_secs || 3600) };
 }
 const modeLabels = { http: "Send an HTTP header", ssh: "Connect over SSH", fill: "Fill a password", run: "Pass the value to a command" };
 function policyFields(d) {
-  return [field("policy-hosts", "Allowed hosts, separated by commas", d, "hosts", { class: "mono", placeholder: "api.example.com" }),
+  return [field("policy-hosts", "Limit to these hosts (optional, comma separated)", d, "hosts", { class: "mono", placeholder: "Any host" }),
     el("fieldset", {}, el("legend", {}, "Permitted uses"), Object.entries(modeLabels).map(([mode, label]) =>
       checkbox("mode-" + mode, label, d.modes.has(mode), checked => checked ? d.modes.add(mode) : d.modes.delete(mode)))),
     field("policy-header", "HTTP header template", d, "header", { class: "mono" }),
@@ -342,7 +342,9 @@ function requestPage(r) {
   return sheet(back(), legend("Access request"), title(r.secret_id, "mono"),
     receipt(match ? "Paired keys match" : "Computer unverified", el("strong", {}, S.phone.computerName(r.computer)),
       p(["Session", r.session || "unspecified"].join(" · "), "small mono literal")),
-    legend(modeLabels[r.mode] || r.mode), code(r.target), p("Requested duration · " + (r.once ? "one use" : duration(r.secs)), "small"),
+    legend(modeLabels[r.mode] || r.mode), code(r.target),
+    r.mode !== "run" && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
+    p("Requested duration · " + (r.once ? "one use" : duration(r.secs)), "small"),
     div("quote", legend("Agent’s words"), el("blockquote", { id: "agent-reason", class: "literal", dir: "auto" }, r.reason || "(No reason supplied)")),
     refusal ? p(refusal, "notice error") : [
       el("fieldset", {}, el("legend", {}, "Grant duration"), div("choices", options.map(secs =>
@@ -414,7 +416,7 @@ function keysPage() {
       const meta = readMeta(key);
       return el("article", { class: "group", "data-key": key.id },
         el("h3", { class: "mono" }, key.id),
-        p(meta ? [meta.modes?.join(" / "), meta.hosts?.join(", "), "Limit " + duration(meta.max_lease_secs)].filter(Boolean).join(" · ") : "Unreadable policy", "small mono"),
+        p(meta ? [meta.modes?.join(" / "), meta.hosts?.length ? meta.hosts.join(", ") : "any host", "Limit " + duration(meta.max_lease_secs)].filter(Boolean).join(" · ") : "Unreadable policy", "small mono"),
         button("delete-" + key.id, "Delete key", () => confirmAction("keys", "Delete this key?", key.id + " will be erased. Its open leases will be revoked.",
           "Permanently delete key", () => S.phone.deleteSecret(key.id), "Key erased."), "danger-link"));
     }) : p("The vault has no keys. Save one here or send one from a paired computer."),

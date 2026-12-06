@@ -150,7 +150,8 @@ impl Daemon {
             if !meta["modes"].as_array().is_some_and(|m| m.contains(&mode_name)) {
                 return fail(77, format!("{secret}'s policy does not allow {}", mode_name.as_str().unwrap_or("this use")));
             }
-            if mode != Mode::Run && !meta["hosts"].as_array().is_some_and(|h| h.iter().any(|h| h == target)) {
+            // An empty host list is a key with no destination limit.
+            if mode != Mode::Run && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
                 return fail(77, format!("{secret}'s policy does not allow {target}"));
             }
         } else {

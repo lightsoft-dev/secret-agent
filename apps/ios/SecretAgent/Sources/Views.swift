@@ -255,8 +255,8 @@ struct PolicyFields: View {
     @Binding var allowRun: Bool
     var body: some View {
         Group {
-            Field(label: "Allowed hosts, separated by commas") {
-                TextField("api.example.com", text: $hosts).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+            Field(label: "Limit to these hosts (optional, comma separated)") {
+                TextField("Any host", text: $hosts).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             }
             Field(label: "HTTP header template") {
                 TextField("Authorization: Bearer {}", text: $header).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -536,6 +536,9 @@ struct AccessReview: View {
             }
             Legend(modeLabels[mode] ?? mode)
             Text(oneLine(request.s("target"))).font(.system(.callout, design: .monospaced))
+            if mode != "run", (meta?["hosts"] as? [String])?.isEmpty == true {
+                Text("This key has no host limit. Check the destination yourself.").font(.footnote).foregroundStyle(Palette.danger)
+            }
             Note("Requested duration · \(once ? "one use" : duration(request.i("secs")))")
             // What the agent wrote is a claim, not a fact the phone checked.
             VStack(alignment: .leading, spacing: 4) {
@@ -656,7 +659,7 @@ struct KeyInventory: View {
             if secrets.isEmpty { Text("The vault has no keys. Save one here or send one from a paired computer.") }
             ForEach(secrets, id: \.rowId) { secret in
                 let meta = ((try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON) ?? [:]
-                let parts = [(meta["modes"] as? [String] ?? []).joined(separator: " / "), (meta["hosts"] as? [String] ?? []).joined(separator: ", "), "Limit " + duration(max(1, meta.i("max_lease_secs")))]
+                let parts = [(meta["modes"] as? [String] ?? []).joined(separator: " / "), (meta["hosts"] as? [String]).map { $0.isEmpty ? "any host" : $0.joined(separator: ", ") } ?? "", "Limit " + duration(max(1, meta.i("max_lease_secs")))]
                 Entry {
                     Text(secret.rowId).font(.system(.headline, design: .monospaced))
                     Text(parts.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)

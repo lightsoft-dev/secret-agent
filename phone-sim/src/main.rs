@@ -43,7 +43,7 @@ const USAGE: &str = "secret-agent-phone: the phone's role, in a terminal
   revoke --all | --secret NAME | LEASE_ID
   log [--follow]
 
-  policy: --modes http,run,ssh,fill  --hosts api.example.com,…  --header 'Authorization: Bearer {}'
+  policy: --modes http,run,ssh,fill  --hosts api.example.com,… (none: any host)  --header 'Authorization: Bearer {}'
           --max-secs 3600";
 
 fn die(code: i32, message: impl AsRef<str>) -> ! {
@@ -167,16 +167,13 @@ fn meta_from(name: &str, args: &mut Args, suggested: &Value) -> String {
         hosts = suggested_list("hosts");
     }
     if modes.is_empty() {
-        // The default keeps the value away from the agent.
-        modes = vec![if hosts.is_empty() { "run".to_string() } else { "http".to_string() }];
+        // The default keeps the value away from the agent: the daemon sends it, the agent never holds it.
+        modes = vec!["http".to_string()];
     }
     for m in &modes {
         if !["http", "run", "ssh", "fill"].contains(&m.as_str()) {
             die(64, format!("unknown mode {m}"));
         }
-    }
-    if modes.iter().any(|m| m != "run") && hosts.is_empty() {
-        die(64, "http, ssh and fill need --hosts");
     }
     let header = args.option("--header").or_else(|| suggested["header"].as_str().map(String::from)).unwrap_or_else(|| "Authorization: Bearer {}".to_string());
     if !header.contains("{}") || !header.contains(':') {
@@ -240,7 +237,8 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
         return Err(format!("this secret's policy does not allow {mode_name}"));
     }
     let target = request["target"].as_str().unwrap_or_default();
-    if mode != Mode::Run && !meta["hosts"].as_array().is_some_and(|h| h.iter().any(|h| h == target)) {
+    // An empty host list is a key with no destination limit.
+    if mode != Mode::Run && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
         return Err(format!("this secret's policy does not allow {target}"));
     }
     // The computer's key is the one pinned when it was approved here, not

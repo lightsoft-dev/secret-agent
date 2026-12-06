@@ -28,7 +28,7 @@ const USAGE: &str = "secret-agent: use secrets that you approve on your phone
   secret-agent http --secret NAME --reason \"why\" [-X POST] [-H 'K: V'] [--data STR | --json STR |
                     --data-file PATH|-] [--minutes N] [-i] [--fail] URL
       The daemon makes the request and adds the credential itself: the value never reaches
-      the caller. Only hosts in the secret's policy, only over https.
+      the caller. Only hosts in the secret's policy, if it names any; only over https.
 
   secret-agent run --need A[,B] --reason \"why\" [--minutes N] -- command [args...]
       Runs the command with each secret in its environment as $NAME (uppercased, punctuation

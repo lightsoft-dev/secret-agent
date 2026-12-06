@@ -68,7 +68,7 @@ Tests: `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and d
 
 - A lease is for one secret, one computer, one agent session, one mode and one target, and it ends: on time, after its uses, when the agent process exits, or when you revoke it from either side.
 - The hub cannot read a value, forge a lease, stretch one, or send one to another computer. The phone seals each value to the asking computer's key and signs the lease; the daemon checks both.
-- Stored policy (allowed hosts and modes, the credential header, the maximum lease) is bound into the secret's ciphertext.
+- Stored policy (allowed hosts and modes, the credential header, the maximum lease) is bound into the secret's ciphertext. The host list is optional: a key that names no hosts may be sent to any host, and the phone says so on every request for it.
 - Redirects are not followed, and a secret is sent only over https (plain http is allowed to localhost for testing).
 
 ## What does not hold yet

@@ -126,6 +126,16 @@ try {
   assert.equal(JSON.parse(result.stdout).auth, "token [redacted]");
   console.log("ok  key entered on the computer, confirmed on the phone");
 
+  // A key stored without hosts has no destination limit; one that names hosts is held to them.
+  await phone.addSecret("anywhere.key", { maxSecs: 600 }, c.utf8("sk_live_NO_HOST_LIMIT_55"));
+  assert.match((await agent(["ls"])).stdout, /anywhere\.key\s+modes=http\s/);
+  [result] = await ask(["http", "--secret", "anywhere.key", "--reason", "no limit", `http://${ECHO}/v1/any`], { once: true });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).path, "/v1/any");
+  result = await agent(["http", "--secret", "test.api", "--reason", "wrong host", "http://localhost:1/x"]);
+  assert.equal(result.code, 77, "a key that names hosts is refused elsewhere");
+  console.log("ok  a key without hosts goes anywhere, a key with hosts does not");
+
   // A phone without the gate's key cannot open the vault, even with the device keys.
   const noFace = new Phone(store, { kek: async () => c.randomBytes(32) }, phone.state, phone.signKey, phone.encKey);
   await assert.rejects(noFace.vaultKey(await phone.remote()), /passkey does not open/);
@@ -136,7 +146,7 @@ try {
   // A new phone takes over with the recovery code; computers must join again.
   const phone2 = await Phone.restore({ hub: HUB, name: "New phone", recovery, store: memory(), gate: { kek: async () => null } });
   const remote = await phone2.remote();
-  assert.deepEqual(remote.secrets.map((s) => s.id).sort(), ["github.token", "test.api"]);
+  assert.deepEqual(remote.secrets.map((s) => s.id).sort(), ["anywhere.key", "github.token", "test.api"]);
   assert.equal((await phone2.vaultKey(remote)).length, 32);
   assert.equal(remote.devices.length, 1);
   await assert.rejects(phone.remote(), /unknown device/);

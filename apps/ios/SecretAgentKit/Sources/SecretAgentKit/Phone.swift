@@ -207,8 +207,8 @@ public final class Phone {
             throw KitError.message("A name is 1 to 64 letters, digits, dots, dashes or underscores.")
         }
         let hosts = policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
-        // The default keeps the value away from the agent.
-        let modes = (hosts.isEmpty ? [] : ["http"]) + (policy.allowRun || hosts.isEmpty ? ["run"] : [])
+        // The default keeps the value away from the agent: the daemon sends it, the agent never holds it.
+        let modes = ["http"] + (policy.allowRun ? ["run"] : [])
         guard policy.header.contains("{}"), policy.header.contains(":") else { throw KitError.message("The header looks like “Authorization: Bearer {}”.") }
         return canonicalJson(["name": name, "modes": modes, "hosts": hosts, "header": policy.header, "max_lease_secs": max(1, policy.maxSecs)] as JSON)
     }
@@ -248,7 +248,9 @@ public final class Phone {
         guard let meta else { return "The secret no longer exists." }
         let mode = request["mode"] as? String ?? "", target = request["target"] as? String ?? ""
         if !(meta["modes"] as? [String] ?? []).contains(mode) { return "This secret's policy does not allow \(mode)." }
-        if mode != "run", !(meta["hosts"] as? [String] ?? []).contains(target) { return "This secret's policy does not allow \(target)." }
+        // An empty host list is a key with no destination limit.
+        let hosts = meta["hosts"] as? [String] ?? []
+        if mode != "run", !hosts.isEmpty, !hosts.contains(target) { return "This secret's policy does not allow \(target)." }
         if state.computers[request["computer"] as? String ?? ""] == nil { return "This computer was not approved on this phone." }
         return nil
     }
