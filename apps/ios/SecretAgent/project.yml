@@ -30,6 +30,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
+        NSCameraUsageDescription: The camera reads the pairing code a computer shows.
         NSFaceIDUsageDescription: Unlocking the vault key asks for this device's unlock.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

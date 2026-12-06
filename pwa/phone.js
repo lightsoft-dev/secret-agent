@@ -175,6 +175,33 @@ export class Phone {
     await this.store.set("state", this.state);
   }
 
+  /** Reads the code a computer shows (`secret-agent pair`, or the desktop app).
+   *  Returns what to show for confirmation, or throws with the reason. */
+  async readPairCode(text) {
+    let scan;
+    try { scan = JSON.parse(c.text(c.unb64u(String(text).trim().replace(/^sa2\./, "")))); } catch { scan = null; }
+    if (!String(text).trim().startsWith("sa2.") || !scan || [scan.hub, scan.name, scan.sign_pub, scan.enc_pub, scan.code].some((v) => typeof v !== "string" || !v)) {
+      throw new Error("That is not a computer's pairing code.");
+    }
+    const same = (u) => u.trim().replace(/\/+$/, "").toLowerCase();
+    if (same(scan.hub) !== same(this.state.hub)) throw new Error(`That computer points at another hub (${scan.hub}). Start it with this vault's hub: ${this.state.hub}`);
+    return { ...scan, name: scan.name.slice(0, 64), fingerprint: await c.fingerprint(scan.sign_pub, scan.enc_pub) };
+  }
+
+  /** Pairs the computer whose code was scanned. Its keys came from its own
+   *  screen, so they are pinned as scanned; the reply is sealed to them. */
+  async pairScanned(scan) {
+    const made = await this.call("POST", "/v1/devices", { name: scan.name, sign_pub: scan.sign_pub, enc_pub: scan.enc_pub });
+    this.state.computers[made.device_id] = { name: scan.name, enc_pub: scan.enc_pub, sign_pub: scan.sign_pub };
+    await this.store.set("state", this.state);
+    const reply = { code: scan.code, device_id: made.device_id, phone_name: this.state.name,
+      phone_sign_pub: await c.publicOf(this.signKey), phone_enc_pub: await c.publicOf(this.encKey) };
+    const sealed = await c.hpkeSeal(scan.enc_pub, "secret-agent/pair/v1", c.utf8(JSON.stringify(reply)));
+    const rid = c.b64u(await c.sha256(c.utf8("secret-agent/pair/v1\n" + scan.code)));
+    await this.call("POST", "/v1/pair/" + rid, { sealed });
+    return made.device_id;
+  }
+
   async removeDevice(id) {
     await this.call("POST", `/v1/devices/${id}/remove`, {});
     delete this.state.computers[id];

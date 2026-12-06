@@ -85,7 +85,7 @@ const app = document.getElementById("app");
 const defaultHub = location.pathname.startsWith("/app") ? location.origin : "https://secret-agent.dev";
 const setup = { name: "My phone", hub: defaultHub, email: "", emailCode: "", code: "", sent: false, advanced: false, restore: false };
 const S = { phone: null, gateInfo: null, push: "checking", remote: null, events: [], screen: "loading",
-  busy: false, message: "", error: false, syncError: "", recovery: "", review: null, add: null, invite: "", confirm: null };
+  busy: false, message: "", error: false, syncError: "", recovery: "", review: null, add: null, invite: "", confirm: null, scan: null };
 let infoHub = "", hubInfo = null;
 
 function el(tag, attrs, ...children) {
@@ -127,6 +127,8 @@ function checkbox(id, label, checked, change, disabled = false) {
     onchange: e => change(e.target.checked) }), label);
 }
 function goTo(page) {
+  stopCamera();
+  S.scan = null;
   S.screen = page;
   S.review = null;
   S.add = null;
@@ -453,9 +455,88 @@ function devicesPage() {
         dev.name + " must pair again. Removing it also revokes every open lease.", "Remove and revoke leases",
         () => S.phone.removeDevice(dev.id), "Computer removed."), "danger-link"),
       pending && button("inspect-" + dev.id, "Compare fingerprint", () => beginReview({ kind: "computer", row: dev }), "quiet wide"));
-  }), button("make-invite", "Prepare pairing invite", () => act(async () => {
-    const token = await S.phone.invite(); goTo("invite"); S.invite = "secret-agent join " + token;
-  }), "primary"));
+  }), button("scan-computer", "Scan a computer’s code", () => { goTo("scan"); S.scan = { pasted: "" }; S.message = ""; render(true); startCamera(); }, "primary"),
+    button("make-invite", "Use a typed invite instead", () => act(async () => {
+      const token = await S.phone.invite(); goTo("invite"); S.invite = "secret-agent join " + token;
+    }), "wide"));
+}
+// ---- pairing by scanning the code a computer shows
+let camera = null;
+function stopCamera() {
+  if (!camera) return;
+  clearInterval(camera.timer);
+  camera.stream?.getTracks().forEach(track => track.stop());
+  camera = null;
+}
+async function readCode(text) {
+  try {
+    const found = await S.phone.readPairCode(text);
+    stopCamera();
+    S.scan = { found, pasted: "" };
+    S.message = "";
+  } catch (err) {
+    S.message = errorText(err);
+    S.error = true;
+  }
+  render(true);
+}
+async function startCamera() {
+  const mine = camera = { video: el("video", { id: "viewfinder", class: "viewfinder", playsinline: true, muted: true, "aria-label": "Camera view" }), timer: 0, stream: null };
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera");
+    mine.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    if (camera !== mine) { mine.stream.getTracks().forEach(track => track.stop()); return; }
+    mine.video.srcObject = mine.stream;
+    await mine.video.play().catch(() => {});
+    let detect;
+    if ("BarcodeDetector" in window) {
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      detect = async () => (await detector.detect(mine.video))[0]?.rawValue;
+    } else {
+      // No built-in reader (Safari): use the bundled one.
+      if (!window.jsQR) await new Promise((resolve, reject) => document.head.append(el("script", { src: "jsqr.js", onload: resolve, onerror: reject })));
+      const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+      detect = async () => {
+        const w = mine.video.videoWidth, h = mine.video.videoHeight;
+        if (!w) return null;
+        const scale = Math.min(1, 720 / Math.max(w, h));
+        canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+        ctx.drawImage(mine.video, 0, 0, canvas.width, canvas.height);
+        const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        return window.jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" })?.data;
+      };
+    }
+    let busy = false;
+    mine.timer = setInterval(async () => {
+      if (busy || camera !== mine) return;
+      busy = true;
+      try {
+        const text = await detect();
+        if (text?.startsWith("sa2.") && camera === mine) await readCode(text);
+      } catch { /* a frame that would not decode */ } finally { busy = false; }
+    }, 250);
+    if (S.screen === "scan") render();
+  } catch (err) {
+    if (camera === mine) camera = null;
+    if (S.scan) S.scan.cameraError = err?.name === "NotAllowedError" ? "Camera access was refused. Allow it in the phone’s settings, or paste the code." :
+      "No camera is available here. Paste the code instead.";
+    if (S.screen === "scan") render();
+  }
+}
+function scanPage() {
+  const found = S.scan.found;
+  if (found) return sheet(back("devices", "Back to roster"), legend("Read from its screen"), title("Pair this computer?"),
+    receipt("Name supplied by computer", el("strong", { id: "scanned-name" }, found.name)),
+    p("The code carried this computer’s keys, so there is no fingerprint to compare. Pair it only if you just scanned the screen of a computer you control."),
+    receipt("Key fingerprint", el("strong", { id: "fingerprint", class: "mono" }, found.fingerprint)),
+    button("pair-scanned", "Pair this computer", () => act(async () => { await S.phone.pairScanned(found); goTo("devices"); }, "Computer paired."), "primary"),
+    button("scan-again", "Scan a different code", () => { S.scan = { pasted: "" }; S.message = ""; render(true); startCamera(); }, "wide"));
+  if (camera) queueMicrotask(() => camera?.video.play().catch(() => {}));
+  return sheet(back("devices", "Back to roster"), legend("Pair a computer"), title("Scan its code"),
+    p("On the computer, run “secret-agent pair” or open the desktop app. Point this phone at the code it shows."),
+    camera ? camera.video : p(S.scan.cameraError || "Starting the camera…", S.scan.cameraError ? "notice error" : "notice"),
+    field("pair-code", "No camera? Paste the code", S.scan, "pasted", { class: "mono", placeholder: "sa2.…" }, "textarea"),
+    button("read-code", "Read pasted code", () => readCode(S.scan.pasted), "wide"));
 }
 function invitePage() {
   return sheet(back("devices", "Back to roster"), legend("Pair a computer"), title("Run the invite"),
@@ -494,7 +575,7 @@ function logPage() {
   })) : p("The hub has recorded no events."));
 }
 const pages = { setup: setupPage, recovery: recoveryPage, home: homePage, review: reviewPage, keys: keysPage,
-  add: addPage, devices: devicesPage, invite: invitePage, settings: settingsPage, log: logPage, confirm: confirmationPage };
+  add: addPage, devices: devicesPage, scan: scanPage, invite: invitePage, settings: settingsPage, log: logPage, confirm: confirmationPage };
 let lastPage = "";
 function render(focusHeading = false) {
   const previous = document.activeElement;

@@ -1,6 +1,6 @@
 // Keeps the app's own files available offline. It never caches hub traffic.
-const CACHE = "secret-agent-v5";
-const SHELL = ["./", "index.html", "app.js", "phone.js", "crypto.js", "manifest.webmanifest", "icon-192.png"];
+const CACHE = "secret-agent-v6";
+const SHELL = ["./", "index.html", "app.js", "phone.js", "crypto.js", "jsqr.js", "manifest.webmanifest", "icon-192.png"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(

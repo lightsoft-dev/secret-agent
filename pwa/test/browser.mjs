@@ -138,6 +138,27 @@ try {
   await tap("back");
   await tap("open-keys"); await until(`!!document.querySelector('[data-key="stripe.prod"]')`, "the key inventory"); await shot("9-keys"); await tap("back");
 
+  // A second computer shows a code; the phone reads it (pasted here: headless Chrome has no camera) and pairs.
+  const env2 = { ...env, SECRET_AGENT_HOME: join(dir, "scanned") };
+  const shown = spawn(join(BIN, "secret-agent"), ["pair", "--hub", "http://localhost:18811", "--name", "Borealis Linux", "--code-only"], { env: env2, stdio: ["ignore", "pipe", "ignore"] });
+  let shownOut = "";
+  shown.stdout.on("data", (d) => (shownOut += d));
+  const paired = new Promise((resolve) => shown.on("exit", resolve));
+  for (let i = 0; i < 50 && !shownOut.includes("\n"); i++) await sleep(100);
+  await tap("open-devices"); await has("scan-computer"); await tap("scan-computer");
+  await screen("scan");
+  await until(sees("Paste the code"), "the scan screen to settle");
+  await shot("10-scan");
+  await js(`(() => { const t = document.getElementById("pair-code"); t.value = ${JSON.stringify(shownOut.split("\n")[0])}; t.dispatchEvent(new Event("input")); })()`);
+  await tap("read-code");
+  await until(`document.getElementById("scanned-name")?.textContent === "Borealis Linux"`, "the scanned computer's name");
+  await shot("11-scan-confirm");
+  await tap("pair-scanned");
+  await screen("devices");
+  assert.equal(await paired, 0);
+  assert.match(shownOut, /Borealis Linux is paired with/);
+  await tap("back");
+
   // Reload: the keys are still there, and the vault still opens with the passkey.
   await cdp("Page.reload");
   await screen("home");
@@ -147,7 +168,7 @@ try {
   assert.equal((await again).code, 0);
 
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);
-  console.log("ok  browser run: setup, pairing, key from the PC, approval, leases, revoke, reload");
+  console.log("ok  browser run: setup, pairing, key from the PC, approval, leases, revoke, pairing by code, reload");
 } catch (e) {
   failed = true;
   console.error("FAILED", e);

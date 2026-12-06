@@ -70,6 +70,24 @@ A computer pins the phone's keys from the invite, which reaches it from the phon
 
 A key sent from a computer for storage is HPKE-sealed to the phone's key with info `secret-agent/deposit/v1\n<name>`.
 
+## Pairing a computer by scan
+
+The computer makes its signing and encryption keys and a 16-byte random `code`, and shows
+
+    "sa2." + b64u(json {hub, name, sign_pub, enc_pub, code})
+
+as a QR code (and as text, for pasting). It then polls `GET /v1/pair/{rid}` on that hub, unsigned, where `rid = b64u(sha256("secret-agent/pair/v1\n" + code))`. The hub never sees `code`.
+
+The phone reads the code, refuses it if `hub` is not its own hub, and asks its user to confirm. Then it:
+
+1. registers the computer with `POST /v1/devices {name, sign_pub, enc_pub}` (phone only; the device is active at once),
+2. pins those keys, exactly as scanned,
+3. seals `json {code, device_id, phone_name, phone_sign_pub, phone_enc_pub}` to `enc_pub` with HPKE, info `secret-agent/pair/v1`, and posts it with `POST /v1/pair/{rid} {sealed}`.
+
+The hub hands the sealed reply out once and drops it after 10 minutes. The computer opens it, checks that `code` is the one it showed, and pins the phone's keys from it.
+
+What this relies on: the QR code travels from the computer's screen to the phone's camera, so the phone has the computer's real keys without a fingerprint comparison. The reply proves only that its sender saw the code. Someone else who photographs the screen could pair that computer to their own vault first; the computer prints which phone it paired with, and it would then hold none of the user's keys. The older invite flow (`sa1.`, `POST /v1/join`, fingerprint comparison, `POST /v1/devices/{id}/approve`) remains for phones without a camera.
+
 ## Not yet specified
 
  directory key for encrypted names, team membership chain, two-person approval, phone liveness, push relay, app attestation.

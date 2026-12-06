@@ -28,6 +28,13 @@ fn sha256(bytes: &[u8]) -> Vec<u8> {
     Sha256::digest(bytes).to_vec()
 }
 
+/// How long a scanned pairing waits for its computer to collect it.
+const PAIR_SECS: u64 = 600;
+
+fn valid_rendezvous(id: &str) -> bool {
+    (20..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 fn err(status: u16, message: &str) -> Reply {
     (status, json!({ "error": message }))
 }
@@ -170,6 +177,18 @@ impl Hub {
     // ----------------------------------------------------------------- routes
 
     fn handle(&self, method: &str, full_path: &str, headers: &HashMap<String, String>, raw: &[u8]) -> Reply {
+        // A computer showing a pairing code has no identity here yet. It asks
+        // by the hash of its code, and what it gets is sealed to its own key.
+        if let Some(rid) = full_path.split('?').next().and_then(|p| p.strip_prefix("/v1/pair/")).filter(|_| method == "GET") {
+            if !valid_rendezvous(rid) {
+                return err(400, "bad pairing id");
+            }
+            let found = self.get("pair", rid).filter(|d| d["created"].as_u64().is_some_and(|c| now() <= c + PAIR_SECS));
+            if found.is_some() {
+                self.delete("pair", rid);
+            }
+            return ok(json!({ "sealed": found.map(|d| d["sealed"].clone()) }));
+        }
         let caller = match self.authenticate(method, full_path, headers, raw) {
             Ok(c) => c,
             Err(reply) => return reply,
@@ -211,6 +230,28 @@ impl Hub {
                     }
                 }
             }
+            // The phone scanned a computer's pairing code: the keys came from
+            // that computer's screen, so it is approved in the same step.
+            ("POST", ["v1", "devices"]) => phone_only().unwrap_or_else(|| {
+                if !body["sign_pub"].is_string() || !body["enc_pub"].is_string() || !body["name"].is_string() {
+                    return err(400, "name, sign_pub and enc_pub are required");
+                }
+                let device = random_id();
+                let mut doc = json!({ "id": device, "vault": caller.vault, "kind": "computer", "name": body["name"], "sign_pub": body["sign_pub"], "enc_pub": body["enc_pub"], "status": "active", "created": now() });
+                if self.admit {
+                    doc["admitted"] = json!(false);
+                }
+                self.put("device", &device, &caller.vault, &doc);
+                self.emit(&caller.vault, "device_approved", &caller.id, json!({ "device": device, "name": body["name"], "scanned": true }));
+                ok(json!({ "device_id": device }))
+            }),
+            ("POST", ["v1", "pair", rid]) => phone_only().unwrap_or_else(|| {
+                if !valid_rendezvous(rid) || !body["sealed"].is_object() {
+                    return err(400, "a pairing id and a sealed reply are required");
+                }
+                self.put("pair", rid, &caller.vault, &json!({ "sealed": body["sealed"], "created": now() }));
+                ok(json!({}))
+            }),
             ("POST", ["v1", "devices", id, "approve"]) => phone_only().unwrap_or_else(|| {
                 let Some(mut doc) = self.get("device", id).filter(|d| d["vault"] == caller.vault.as_str()) else { return err(404, "no such device") };
                 doc["status"] = json!("active");

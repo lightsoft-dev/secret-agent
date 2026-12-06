@@ -29,6 +29,13 @@ enum Snapshot {
         model.refresh()
         // Give the status call time to come back before drawing.
         RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        // `--pair HUB` also starts a pairing, so the code screen can be checked: the code's text goes to PATH.code.
+        let pairHub = CommandLine.arguments.firstIndex(of: "--pair").flatMap { CommandLine.arguments.count > $0 + 1 ? CommandLine.arguments[$0 + 1] : nil }
+        if let pairHub {
+            model.showPairCode(hub: pairHub, name: "Snapshot Mac")
+            RunLoop.main.run(until: Date().addingTimeInterval(2))
+            try? model.pairCode.write(toFile: path + ".code", atomically: true, encoding: .utf8)
+        }
         model.now = Date()
         let dark = CommandLine.arguments.contains("--dark")
         let host = NSHostingView(rootView: PopoverView(model: model).environment(\.colorScheme, dark ? .dark : .light))
@@ -43,6 +50,24 @@ enum Snapshot {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        // Then wait for a phone to scan it and draw the result next to the first picture.
+        if pairHub != nil {
+            let until = Date().addingTimeInterval(60)
+            while !model.pairCode.isEmpty && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+            model.refresh()
+            RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+            model.now = Date()
+            host.layoutSubtreeIfNeeded()
+            let size = host.fittingSize
+            host.frame = NSRect(origin: .zero, size: size)
+            window.setContentSize(size)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            if let after = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: after)
+                try? after.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path + ".after.png"))
+            }
+        }
     }
 
     static func run(to path: String) -> Never {

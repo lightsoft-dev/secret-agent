@@ -34,8 +34,11 @@ $B/secret-agent-hub --listen 127.0.0.1:8787 --db hub.db &
 #    For a first look, let the hub serve it (add `--pwa pwa` above) and open http://localhost:8787/app/
 #    On a real phone the app needs HTTPS: see "The phone app" below.
 
-# 3. this computer: Devices → Show the invite on the phone, then
-$B/secret-agent join sa1.…           # compare the fingerprint and allow it on the phone
+# 3. this computer: it shows a code (in the terminal, or in the desktop app); in the phone app
+#    open Device roster → Scan a computer's code
+$B/secret-agent pair --hub http://localhost:8787
+#    (without a camera: Device roster → Use a typed invite, then `secret-agent join sa1.…`
+#     and compare the fingerprint on both)
 
 # 4. store a secret: type it on this computer (it is sealed here for the phone, and stored
 #    when you confirm it on the phone), or add it in the phone app

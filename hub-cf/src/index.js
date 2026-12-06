@@ -24,6 +24,9 @@ const LIMITS = {
   codeAttempts: 5,
 };
 
+const PAIR_ID = /^[A-Za-z0-9_-]{20,64}$/;
+const PAIR_SECS = 600;
+
 const now = () => Math.floor(Date.now() / 1000);
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...CORS } });
 const err = (status, message) => json(status, { error: message });
@@ -142,6 +145,14 @@ export default {
       }
     }
 
+    // A computer showing a pairing code has no identity here yet. It asks by
+    // the hash of its code, and what it gets is sealed to its own key.
+    if (request.method === "GET" && url.pathname.startsWith("/v1/pair/")) {
+      const rid = url.pathname.slice("/v1/pair/".length);
+      if (!PAIR_ID.test(rid)) return err(400, "bad pairing id");
+      return json(200, { sealed: await directory.takePair(rid) });
+    }
+
     // Which vault is this for? A device id starts with its vault's id.
     let vault;
     let fresh = false;
@@ -195,6 +206,23 @@ export class Directory extends DurableObject {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS account_vaults (email TEXT NOT NULL, vault TEXT NOT NULL PRIMARY KEY, created INTEGER NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS codes (email TEXT PRIMARY KEY, hash TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS code_sends (who TEXT NOT NULL, at INTEGER NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS pairs (rid TEXT PRIMARY KEY, sealed TEXT NOT NULL, at INTEGER NOT NULL)");
+  }
+
+  /** Holds what a phone sealed for the computer whose pairing code it scanned. */
+  putPair(rid, sealed) {
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM pairs WHERE at < ?", now() - PAIR_SECS);
+    sql.exec("INSERT OR REPLACE INTO pairs (rid, sealed, at) VALUES (?, ?, ?)", rid, JSON.stringify(sealed), now());
+  }
+
+  /** Hands it over once. */
+  takePair(rid) {
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec("SELECT sealed FROM pairs WHERE rid = ? AND at >= ?", rid, now() - PAIR_SECS).toArray()[0];
+    if (!row) return null;
+    sql.exec("DELETE FROM pairs WHERE rid = ?", rid);
+    return JSON.parse(row.sealed);
   }
 
   /** Makes a sign-up code for an email address. Only its hash is kept. */
@@ -378,6 +406,21 @@ export class Vault extends DurableObject {
           const events = this.eventsAfter(after);
           if (events.length || !(await this.waitForChange(until))) return ok({ events });
         }
+      }
+      // The phone scanned a computer's pairing code: the keys came from that
+      // computer's screen, so it is approved in the same step.
+      case "POST devices": {
+        const refused = phoneOnly(); if (refused) return refused;
+        if (typeof body.sign_pub !== "string" || typeof body.enc_pub !== "string" || typeof body.name !== "string") return fail(400, "name, sign_pub and enc_pub are required");
+        const device = this.newDevice("computer", "active", body);
+        this.emit("device_approved", caller.id, { device, name: body.name, scanned: true });
+        return ok({ device_id: device });
+      }
+      case "POST pair/*": {
+        const refused = phoneOnly(); if (refused) return refused;
+        if (!PAIR_ID.test(a) || !body.sealed || typeof body.sealed !== "object") return fail(400, "a pairing id and a sealed reply are required");
+        await this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName("global")).putPair(a, body.sealed);
+        return ok();
       }
       case "POST devices/*/approve": {
         const refused = phoneOnly(); if (refused) return refused;

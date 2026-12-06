@@ -60,6 +60,9 @@ final class Model: ObservableObject {
     @Published var enrollment: Enrollment = .unknown
     @Published var computer = ""
     @Published var deviceId = ""
+    /// The code on screen while this Mac waits to be scanned.
+    @Published var pairCode = ""
+    private var pairing: Process?
     @Published var hub = ""
     @Published var leases: [Lease] = []
     @Published var waiting: [Waiting] = []
@@ -136,6 +139,49 @@ final class Model: ObservableObject {
                 self.refresh()
             }
         }
+    }
+
+    /// Pairing by scan: the bundled binary makes this Mac's keys and prints a
+    /// code; the app draws it and waits for the phone that scans it.
+    func showPairCode(hub: String, name: String) {
+        guard pairing == nil, let binary = Agent.binary else { return }
+        let process = Process(), out = Pipe(), err = Pipe()
+        process.executableURL = binary
+        process.arguments = ["pair", "--code-only", "--hub", hub.trimmingCharacters(in: .whitespaces), "--name", name]
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        message = ""
+        do { try process.run() } catch { message = error.localizedDescription; messageIsError = true; return }
+        pairing = process
+        Task.detached {
+            // The first line is the code; the rest arrives when the phone has answered.
+            let first = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
+            await MainActor.run { if self.pairing === process { self.pairCode = first } }
+            process.waitUntilExit()
+            let rest = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let problem = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            await MainActor.run {
+                guard self.pairing === process else { return }
+                self.pairing = nil
+                self.pairCode = ""
+                if process.terminationStatus == 0 {
+                    self.message = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+                    self.messageIsError = false
+                } else {
+                    self.message = problem.replacingOccurrences(of: "secret-agent: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    self.messageIsError = true
+                }
+                self.refresh()
+            }
+        }
+    }
+
+    func cancelPairing() {
+        let process = pairing
+        pairing = nil
+        pairCode = ""
+        process?.terminate()
     }
 
     func join(invite: String, name: String) {

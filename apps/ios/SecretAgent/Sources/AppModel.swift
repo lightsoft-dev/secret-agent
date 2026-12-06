@@ -6,7 +6,7 @@ extension Phone: @unchecked Sendable {}
 
 /// One screen at a time: the post, one decision, or one of the post's controls.
 enum Route: Equatable {
-    case post, access(String), pairing(String), incoming(String), keys, newKey, roster, invite(String), journal, settings
+    case post, access(String), pairing(String), incoming(String), keys, newKey, roster, scan, scanned(PairCode), invite(String), journal, settings
 }
 
 /// A destructive change waits on its own screen until it is confirmed.
@@ -79,11 +79,17 @@ final class AppModel: ObservableObject {
             await refresh()
             print("DECIDED")
         }
+        if let i = args.firstIndex(of: "-paircode"), args.count > i + 1, let phone, let code = try? phone.readPairCode(args[i + 1]) {
+            route = .scanned(code)
+            if args.contains("-decide") { try? await phone.pairScanned(code); await refresh(); route = .roster; print("PAIRED") }
+            return
+        }
         if let i = args.firstIndex(of: "-open"), args.count > i + 1 {
             switch args[i + 1] {
             case "review": if let next = queue.first { route = next.route }
             case "keys": route = .keys
             case "roster": route = .roster
+            case "scan": route = .scan
             case "journal": route = .journal
             case "settings": route = .settings
             default: route = .post

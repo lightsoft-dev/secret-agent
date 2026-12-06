@@ -16,3 +16,4 @@ secret-agent-client = { path = "../client" }
 libc = "0.2"
 serde_json = "1"
 ureq = "2"
+qrcode = { version = "0.14", default-features = false }

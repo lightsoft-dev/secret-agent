@@ -287,26 +287,71 @@ struct LeaseRow: View {
     }
 }
 
+/// A QR code drawn by Core Image, always dark on white so any phone camera reads it.
+struct CodeImage: View {
+    let text: String
+    var body: some View {
+        if let image = Self.make(text) {
+            Image(nsImage: image).interpolation(.none).resizable().aspectRatio(1, contentMode: .fit)
+                .padding(10).background(Color.white).accessibilityLabel("Pairing code")
+        }
+    }
+    static func make(_ text: String) -> NSImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("L", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let rep = NSCIImageRep(ciImage: output)
+        let image = NSImage(size: rep.size)
+        image.addRepresentation(rep)
+        return image
+    }
+}
+
 struct JoinView: View {
     @ObservedObject var model: Model
     let removed: Bool
     @State private var invite = ""
     @State private var name = Host.current().localizedName ?? "Mac"
+    @State private var hub = "https://secret-agent.dev"
+    @State private var selfHosted = false
+    @State private var typed = false
+
+    private var nameOK: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Legend(removed ? "Pairing withdrawn" : "Pair this computer")
-            Text(removed ? "The phone removed this Mac" : "Bring an invite from your phone").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
-            Text(removed
-                 ? "It can no longer ask for keys. To pair again, delete ~/.secret-agent/device.json, then use a fresh invite."
-                 : "On the phone, open Device roster and prepare a pairing invite. Paste the invite here.")
-                .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-            if !removed {
-                InputField(label: "Invite from the phone", prompt: "sa1.…", text: $invite, monospaced: true)
+            if removed {
+                Legend("Pairing withdrawn")
+                Text("The phone removed this Mac").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
+                Text("It can no longer ask for keys. To pair again, delete ~/.secret-agent/device.json, then reopen this window.")
+                    .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            } else if !model.pairCode.isEmpty {
+                Legend("Waiting to be scanned", color: .accent)
+                Text("Scan this with your phone").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
+                CodeImage(text: model.pairCode).frame(maxWidth: .infinity)
+                Text("In the phone app, open Device roster and choose Scan a computer’s code. The code works for 10 minutes and for one phone.")
+                    .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+                Button("Stop showing the code") { model.cancelPairing() }.buttonStyle(LinkButton(color: .danger))
+            } else {
+                Legend("Pair this computer")
+                Text("Show a code to your phone").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
+                Text("This Mac makes its own keys and shows them as a code. Your phone scans it, and that is the whole pairing.")
+                    .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
                 InputField(label: "Name shown on the phone", prompt: "My Mac", text: $name)
-                Button("Request pairing") { model.join(invite: invite, name: name) }
-                    .buttonStyle(SolidButton()).keyboardShortcut(.defaultAction)
-                    .disabled(model.busy || !invite.contains("sa1.") || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                if selfHosted { InputField(label: "Hub URL", prompt: "https://secret-agent.dev", text: $hub, monospaced: true) }
+                Button("Show pairing code") { model.showPairCode(hub: hub, name: name) }
+                    .buttonStyle(SolidButton()).keyboardShortcut(.defaultAction).disabled(model.busy || !nameOK || !hub.hasPrefix("http"))
+                HStack {
+                    Button(selfHosted ? "Use the default hub" : "Self-hosted hub") { selfHosted.toggle(); if !selfHosted { hub = "https://secret-agent.dev" } }.buttonStyle(LinkButton())
+                    Spacer()
+                    Button(typed ? "Hide typed invite" : "Use a typed invite") { typed.toggle() }.buttonStyle(LinkButton())
+                }
+                if typed {
+                    InputField(label: "Invite from the phone", prompt: "sa1.…", text: $invite, monospaced: true)
+                    Button("Request pairing") { model.join(invite: invite, name: name) }
+                        .buttonStyle(LinkButton()).disabled(model.busy || !invite.contains("sa1.") || !nameOK)
+                }
             }
         }
     }

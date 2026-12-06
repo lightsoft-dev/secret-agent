@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 const USAGE: &str = "secret-agent: use secrets that you approve on your phone
 
   secret-agent join INVITE [--name NAME]   enroll this computer (the invite comes from the phone)
+  secret-agent pair [--hub URL] [--name N]  show a code for the phone app to scan (the easy way to enroll)
   secret-agent status                      enrollment and live leases
   secret-agent ls                          names, modes and hosts (never values)
 
@@ -85,7 +86,7 @@ pub struct Config {
 }
 
 fn load_config() -> Config {
-    let text = fs::read_to_string(home().join("device.json")).unwrap_or_else(|_| die(78, "this computer is not enrolled: run `secret-agent join INVITE`"));
+    let text = fs::read_to_string(home().join("device.json")).unwrap_or_else(|_| die(78, "this computer is not enrolled: run `secret-agent pair`"));
     let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| die(78, "device.json is damaged"));
     let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     Config { hub: s("hub"), device_id: s("device_id"), name: s("name"), sign_priv: s("sign_priv"), enc_priv: s("enc_priv"), phone_sign_pub: s("phone_sign_pub"), phone_enc_pub: s("phone_enc_pub") }
@@ -278,6 +279,73 @@ fn join(mut args: Args) {
     println!("{name} asked to join the vault.\n\n  fingerprint  {}\n\nApprove it on the phone after checking that the phone shows the same fingerprint.", fingerprint(&sign.public(), &enc.public()));
 }
 
+/// Pairing by scan: this computer shows a code, the phone app scans it. The
+/// code carries this computer's public keys, so the phone needs no
+/// fingerprint comparison; what the phone sends back is sealed to those keys.
+fn pair(mut args: Args) {
+    use secret_agent_core::{encoding::pair_rendezvous, seal::{hpke_open, Sealed}};
+    let name = args.option("--name").unwrap_or_else(|| {
+        let out = Command::new("hostname").arg("-s").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        out.filter(|s| !s.is_empty()).unwrap_or_else(|| "computer".into())
+    });
+    let hub_url = args.option("--hub").unwrap_or_else(|| "https://secret-agent.dev".into()).trim_end_matches('/').to_string();
+    let code_only = args.flag("--code-only");
+    let path = home().join("device.json");
+    if path.exists() {
+        die(73, format!("this computer is already enrolled ({}). Remove that file to enroll again.", path.display()));
+    }
+    let (sign, enc) = (SignKeyPair::generate(), EncKeyPair::generate());
+    let secret = {
+        let mut f = fs::File::open("/dev/urandom").unwrap_or_else(|e| die(74, e.to_string()));
+        let mut b = [0u8; 16];
+        f.read_exact(&mut b).unwrap_or_else(|e| die(74, e.to_string()));
+        b64u(&b)
+    };
+    let code = format!("sa2.{}", b64u(json!({ "hub": hub_url, "name": name, "sign_pub": sign.public(), "enc_pub": enc.public(), "code": secret }).to_string().as_bytes()));
+    if code_only {
+        // For the desktop app, which draws the code itself.
+        println!("{code}");
+    } else {
+        let qr = qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::L).unwrap_or_else(|e| die(70, e.to_string()));
+        println!("{}", qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build());
+        println!("Scan this with the phone app: Device roster, then Scan a computer.");
+        println!("No camera? Paste this there instead:\n\n{code}\n");
+        println!("Waiting for the phone (10 minutes)…");
+    }
+    use std::io::Write as _;
+    std::io::stdout().flush().ok();
+
+    let url = format!("{hub_url}/v1/pair/{}", pair_rendezvous(&secret));
+    let started = std::time::Instant::now();
+    let reply = loop {
+        if started.elapsed().as_secs() > 600 {
+            die(75, "no phone scanned the code in 10 minutes");
+        }
+        match ureq::get(&url).timeout(std::time::Duration::from_secs(15)).call().ok().and_then(|r| r.into_string().ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            Some(v) if v["sealed"].is_object() => break v["sealed"].clone(),
+            _ => std::thread::sleep(std::time::Duration::from_millis(1500)),
+        }
+    };
+    let sealed: Sealed = serde_json::from_value(reply).unwrap_or_else(|_| die(65, "the hub sent something that is not a pairing reply"));
+    let opened = hpke_open(&enc, b"secret-agent/pair/v1", b"", &sealed).unwrap_or_else(|_| die(65, "the pairing reply was not sealed for this computer"));
+    let inner: Value = serde_json::from_slice(&opened).unwrap_or_else(|_| die(65, "the pairing reply is damaged"));
+    // Only someone who saw this screen knows the code.
+    if inner["code"] != secret.as_str() || !inner["device_id"].is_string() || !inner["phone_sign_pub"].is_string() || !inner["phone_enc_pub"].is_string() {
+        die(65, "the pairing reply does not match the code shown here");
+    }
+    fs::create_dir_all(home()).ok();
+    fs::set_permissions(home(), fs::Permissions::from_mode(0o700)).ok();
+    let state = json!({
+        "hub": hub_url, "device_id": inner["device_id"], "name": name,
+        "sign_priv": b64u(&sign.to_private_bytes()), "enc_priv": b64u(&enc.to_private_bytes()),
+        // Pinned from the reply, which only the phone that scanned this screen could seal.
+        "phone_sign_pub": inner["phone_sign_pub"], "phone_enc_pub": inner["phone_enc_pub"],
+    });
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap_or_else(|e| die(74, e.to_string()));
+    f.write_all(serde_json::to_string_pretty(&state).unwrap().as_bytes()).unwrap();
+    println!("{name} is paired with {}.", inner["phone_name"].as_str().unwrap_or("the phone"));
+}
+
 fn http(mut args: Args) {
     let secret = args.option("--secret").unwrap_or_else(|| die(64, "http needs --secret NAME"));
     let reason = args.option("--reason").unwrap_or_else(|| die(64, "http needs --reason \"why\": the phone shows it"));
@@ -334,6 +402,7 @@ fn main() {
 
     match command.as_str() {
         "join" => join(args),
+        "pair" => pair(args),
         "daemon" => daemon::run(load_config()),
         "mcp" => mcp::serve(),
         // One JSON request on stdin, the daemon's JSON answer on stdout: for the desktop app.

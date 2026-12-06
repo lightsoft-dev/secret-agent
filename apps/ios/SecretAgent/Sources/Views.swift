@@ -325,6 +325,8 @@ struct RootView: View {
                 case .keys: KeyInventory()
                 case .newKey: NewKey()
                 case .roster: Roster()
+                case .scan: ScanView()
+                case .scanned(let code): ScannedReview(code: code)
                 case .invite(let command): InviteView(command: command)
                 case .journal: Journal()
                 case .settings: SettingsView()
@@ -727,9 +729,68 @@ struct Roster: View {
                     }
                 }
             }
-            Button("Prepare pairing invite") {
+            Button("Scan a computer’s code") { model.message = ""; model.route = .scan }.buttonStyle(SolidButton()).accessibilityIdentifier("scan-computer")
+            Button("Use a typed invite instead") {
                 if let invite = model.phone?.invite() { model.message = ""; model.route = .invite("secret-agent join " + invite) }
-            }.buttonStyle(SolidButton())
+            }.buttonStyle(OutlineButton())
+        }
+    }
+}
+
+// MARK: - pairing by scanning the code a computer shows
+
+struct ScanView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var pasted = ""
+    @State private var cameraProblem: String?
+
+    private func read(_ text: String) {
+        do {
+            guard let code = try model.phone?.readPairCode(text) else { return }
+            model.message = ""
+            model.route = .scanned(code)
+        } catch {
+            model.message = error.localizedDescription
+            model.messageOK = false
+        }
+    }
+
+    var body: some View {
+        Sheet(back: ("Back to roster", .roster)) {
+            Legend("Pair a computer")
+            Heading("Scan its code")
+            Text("On the computer, run “secret-agent pair” or open the desktop app. Point this phone at the code it shows.")
+            if let cameraProblem {
+                Marked { Text(cameraProblem).foregroundStyle(Palette.danger) }
+            } else {
+                CodeCamera(found: { text in if text.hasPrefix("sa2.") { read(text) } }, problem: { cameraProblem = $0 })
+                    .aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity).background(Palette.panel)
+                    .overlay(alignment: .leading) { Rectangle().fill(Palette.accent).frame(width: 3) }
+                    .accessibilityLabel("Camera view")
+            }
+            Field(label: "No camera? Paste the code") {
+                TextField("sa2.…", text: $pasted).font(.system(.body, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            Button("Read pasted code") { read(pasted) }.buttonStyle(OutlineButton()).disabled(pasted.isEmpty)
+        }
+    }
+}
+
+struct ScannedReview: View {
+    @EnvironmentObject var model: AppModel
+    let code: PairCode
+    var body: some View {
+        Sheet(back: ("Back to roster", .roster)) {
+            Legend("Read from its screen")
+            Heading("Pair this computer?")
+            Receipt(label: "Name supplied by computer") { Text(code.name).fontWeight(.semibold).accessibilityIdentifier("scanned-name") }
+            Text("The code carried this computer’s keys, so there is no fingerprint to compare. Pair it only if you just scanned the screen of a computer you control.")
+            Receipt(label: "Key fingerprint") { Text(code.fingerprint).font(.system(.body, design: .monospaced).weight(.semibold)) }
+            Button("Pair this computer") {
+                let code = code
+                model.act(done: "Computer paired.", then: .roster) { try await $0?.pairScanned(code) }
+            }.buttonStyle(SolidButton()).disabled(model.busy).accessibilityIdentifier("pair-scanned")
+            Button("Scan a different code") { model.message = ""; model.route = .scan }.buttonStyle(OutlineButton())
         }
     }
 }

@@ -130,6 +130,22 @@ final class InteropTests: XCTestCase {
 
         // A new phone takes over with the recovery code.
         // This hub asks for no account.
+        // A second computer shows a code; the phone reads it and pairs, with no fingerprint to compare.
+        let shown = Process(), shownOut = Pipe()
+        shown.executableURL = Self.bin.appendingPathComponent("secret-agent")
+        shown.arguments = ["pair", "--hub", hubURL, "--name", "borealis", "--code-only"]
+        shown.environment = ProcessInfo.processInfo.environment.merging(["SECRET_AGENT_HOME": dir + "/s"]) { $1 }
+        shown.standardOutput = shownOut; shown.standardError = FileHandle.nullDevice
+        try shown.run()
+        let codeLine = String(decoding: shownOut.fileHandleForReading.availableData, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
+        let scan = try phone.readPairCode(codeLine)
+        XCTAssertEqual(scan.name, "borealis")
+        XCTAssertThrowsError(try phone.readPairCode("sa1.nope"))
+        try await phone.pairScanned(scan)
+        shown.waitUntilExit()
+        XCTAssertEqual(shown.terminationStatus, 0)
+        XCTAssertTrue(String(decoding: shownOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).contains("borealis is paired with Test iPhone"))
+
         let required = await Phone.accountRequired(hub: hubURL)
         XCTAssertFalse(required)
 

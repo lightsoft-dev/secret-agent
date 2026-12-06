@@ -136,6 +136,29 @@ try {
   assert.equal(result.code, 77, "a key that names hosts is refused elsewhere");
   console.log("ok  a key without hosts goes anywhere, a key with hosts does not");
 
+  // A second computer pairs by showing a code that the phone scans: no invite, no fingerprint to compare.
+  {
+    assert.equal(c.b64u(await c.sha256(c.utf8("secret-agent/pair/v1\nAAAAAAAAAAAAAAAAAAAAAA"))), "XVaQ_DJ9Eeg7hQyVyWByDBP1_FurMJ7IfImo7uADVMA");
+    const env2 = { ...env, SECRET_AGENT_HOME: join(dir, "scanned") };
+    const shown = spawn(join(BIN, "secret-agent"), ["pair", "--hub", HUB, "--name", "borealis", "--code-only"], { env: env2, stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    shown.stdout.on("data", (d) => (out += d));
+    const done = new Promise((resolve) => shown.on("exit", resolve));
+    for (let i = 0; i < 50 && !out.includes("\n"); i++) await sleep(100);
+    const scan = await phone.readPairCode(out.split("\n")[0]);
+    assert.equal(scan.name, "borealis");
+    await assert.rejects(phone.readPairCode("sa1.nope"), /not a computer/);
+    await phone.pairScanned(scan);
+    assert.equal(await done, 0);
+    assert.match(out, /borealis is paired with Test phone/);
+    const agent2 = (args) => new Promise((resolve) => execFile(join(BIN, "secret-agent"), args, { env: env2 }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr })).stdin.end());
+    assert.match((await agent2(["status"])).stdout, /borealis \(active\)/);
+    const call = agent2(["http", "--secret", "test.api", "--reason", "from the scanned computer", `http://${ECHO}/v1/scan`]);
+    await answer({ once: true });
+    assert.equal(JSON.parse((await call).stdout).path, "/v1/scan");
+    console.log("ok  a computer paired by scanning its code, then used a key");
+  }
+
   // A phone without the gate's key cannot open the vault, even with the device keys.
   const noFace = new Phone(store, { kek: async () => c.randomBytes(32) }, phone.state, phone.signKey, phone.encKey);
   await assert.rejects(noFace.vaultKey(await phone.remote()), /passkey does not open/);

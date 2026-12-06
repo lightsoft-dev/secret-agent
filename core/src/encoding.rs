@@ -49,3 +49,19 @@ mod tests {
         assert!(unb64u("not base64!").is_err());
     }
 }
+
+/// Where a computer waits for the phone that scanned its pairing code. The
+/// hub sees only this hash, never the code itself.
+pub fn pair_rendezvous(code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    b64u(&Sha256::digest(format!("secret-agent/pair/v1\n{code}").as_bytes()))
+}
+
+#[cfg(test)]
+mod pair_tests {
+    #[test]
+    fn rendezvous_vector() {
+        // The phone apps compute the same value: see pwa/phone.js and Phone.swift.
+        assert_eq!(super::pair_rendezvous("AAAAAAAAAAAAAAAAAAAAAA"), "XVaQ_DJ9Eeg7hQyVyWByDBP1_FurMJ7IfImo7uADVMA");
+    }
+}

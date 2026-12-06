@@ -26,6 +26,12 @@ public struct PhoneState: Codable, Equatable {
     }
 }
 
+/// What a computer's pairing code carries.
+public struct PairCode: Equatable, Sendable {
+    public let name: String, signPub: String, encPub: String, code: String
+    public var fingerprint: String { SecretAgentKit.fingerprint(signPub: signPub, encPub: encPub) }
+}
+
 public struct Policy {
     public var hosts: [String]
     public var allowRun: Bool
@@ -183,6 +189,40 @@ public final class Phone {
         _ = try await call("POST", "/v1/devices/\(id)/approve", [:])
         state.computers[id] = .init(name: device["name"] as? String ?? "", encPub: device["enc_pub"] as? String ?? "", signPub: device["sign_pub"] as? String ?? "")
         save(state)
+    }
+
+    /// Reads the code a computer shows (`secret-agent pair`, or the desktop app).
+    public func readPairCode(_ text: String) throws -> PairCode {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("sa2."), let data = unb64u(String(text.dropFirst(4))),
+              let scan = (try? JSONSerialization.jsonObject(with: data)) as? JSON,
+              let hub = scan["hub"] as? String, let name = scan["name"] as? String, let signPub = scan["sign_pub"] as? String,
+              let encPub = scan["enc_pub"] as? String, let code = scan["code"] as? String,
+              ![hub, name, signPub, encPub, code].contains(where: \.isEmpty) else {
+            throw KitError.message("That is not a computer's pairing code.")
+        }
+        func same(_ u: String) -> String {
+            var u = u.trimmingCharacters(in: .whitespaces).lowercased()
+            while u.hasSuffix("/") { u.removeLast() }
+            return u
+        }
+        guard same(hub) == same(state.hub) else {
+            throw KitError.message("That computer points at another hub (\(hub)). Start it with this vault's hub: \(state.hub)")
+        }
+        return PairCode(name: String(name.prefix(64)), signPub: signPub, encPub: encPub, code: code)
+    }
+
+    /// Pairs the computer whose code was scanned. Its keys came from its own
+    /// screen, so they are pinned as scanned; the reply is sealed to them.
+    public func pairScanned(_ scan: PairCode) async throws {
+        let made = try await call("POST", "/v1/devices", ["name": scan.name, "sign_pub": scan.signPub, "enc_pub": scan.encPub])
+        guard let id = made["device_id"] as? String else { throw KitError.message("The hub did not register the computer.") }
+        state.computers[id] = .init(name: scan.name, encPub: scan.encPub, signPub: scan.signPub)
+        save(state)
+        let reply: JSON = ["code": scan.code, "device_id": id, "phone_name": state.name, "phone_sign_pub": signPub, "phone_enc_pub": encPub]
+        let sealed = try hpkeSeal(to: scan.encPub, info: "secret-agent/pair/v1", Data(canonicalJson(reply).utf8))
+        let rid = b64u(sha256(Data("secret-agent/pair/v1\n\(scan.code)".utf8)))
+        _ = try await call("POST", "/v1/pair/\(rid)", ["sealed": sealed])
     }
 
     public func removeDevice(_ id: String) async throws {
