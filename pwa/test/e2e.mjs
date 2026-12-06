@@ -12,7 +12,8 @@ import * as c from "../crypto.js";
 
 const BIN = join(process.cwd(), "target/debug");
 const dir = mkdtempSync(join(tmpdir(), "sa-"));
-const HUB = "http://127.0.0.1:18801", ECHO = "127.0.0.1:18802";
+// HUB_URL=… runs the same scenario against a hub that is already up (for example `wrangler dev`).
+const HUB = process.env.HUB_URL || "http://127.0.0.1:18801", ECHO = "127.0.0.1:18802";
 const env = { ...process.env, SECRET_AGENT_HOME: join(dir, "computer"), SECRET_AGENT_SESSION: `test:${process.pid}` };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const memory = () => { const m = new Map(); return { get: async (k) => m.get(k), set: async (k, v) => void m.set(k, v) }; };
@@ -23,7 +24,7 @@ const agent = (args, input) => new Promise((resolve) => {
 });
 
 const echo = http.createServer((req, res) => res.end(JSON.stringify({ path: req.url, auth: req.headers.authorization || null }))).listen(18802, "127.0.0.1");
-const hub = spawn(join(BIN, "secret-agent-hub"), ["--listen", "127.0.0.1:18801", "--db", join(dir, "hub.db")], { stdio: ["ignore", "ignore", "inherit"] });
+const hub = process.env.HUB_URL ? { kill() {}, on() {} } : spawn(join(BIN, "secret-agent-hub"), ["--listen", "127.0.0.1:18801", "--db", join(dir, "hub.db")], { stdio: ["ignore", "ignore", "inherit"] });
 hub.on("exit", (code) => code && console.error("hub exited with", code));
 let failed = false;
 try {
@@ -66,8 +67,23 @@ try {
     }
     throw new Error("no request arrived");
   };
+  const ask = async (args, choice) => {
+    const call = agent(args);
+    const lease = await answer(choice).catch(async (e) => {
+      throw new Error(`${e.message}; the agent said: ${JSON.stringify(await Promise.race([call, sleep(1500).then(() => "still waiting")]))}`);
+    });
+    return [await call, lease];
+  };
+  // A revocation reaches the daemon through the hub's event stream, a moment later.
+  const revoked = async () => {
+    for (let i = 0; i < 100; i++) {
+      if (/leases\s+none/.test((await agent(["status"])).stdout)) return;
+      await sleep(100);
+    }
+    throw new Error("the daemon still holds a lease after revocation");
+  };
   const before = gateUses;
-  let [result, lease] = await Promise.all([agent(["http", "--secret", "test.api", "--reason", "check", "--minutes", "5", `http://${ECHO}/v1/a`]), answer({ secs: 300 })]);
+  let [result, lease] = await ask(["http", "--secret", "test.api", "--reason", "check", "--minutes", "5", `http://${ECHO}/v1/a`], { secs: 300 });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { path: "/v1/a", auth: "Bearer [redacted]" });
   assert.equal(lease.expires_at - lease.issued_at, 300);
@@ -82,20 +98,20 @@ try {
   assert.equal(live.length, 1);
   assert.equal(live[0].uses, 2);
   await phone.revoke({ lease_id: live[0].lease_id });
-  await sleep(1000);
-  assert.match((await agent(["status"])).stdout, /leases\s+none/);
+  await revoked();
   assert.equal(liveLeases(await phone.events(0)).length, 0);
   console.log("ok  revoked from the phone");
 
   // The lease cannot exceed the secret's maximum, whatever is asked or chosen.
-  [result, lease] = await Promise.all([agent(["http", "--secret", "test.api", "--reason", "long", "--minutes", "600", `http://${ECHO}/v1/c`]), answer({ secs: 36000 })]);
+  [result, lease] = await ask(["http", "--secret", "test.api", "--reason", "long", "--minutes", "600", `http://${ECHO}/v1/c`], { secs: 36000 });
   assert.equal(lease.expires_at - lease.issued_at, 600);
   await phone.revoke({ all: true });
+  await revoked();
 
   // Deny, and run with masking.
-  [result] = await Promise.all([agent(["http", "--secret", "test.api", "--reason", "no", `http://${ECHO}/v1/d`]), answer(null)]);
+  [result] = await ask(["http", "--secret", "test.api", "--reason", "no", `http://${ECHO}/v1/d`], null);
   assert.equal(result.code, 77);
-  [result] = await Promise.all([agent(["run", "--need", "test.api", "--reason", "print", "--", "sh", "-c", "echo v=$TEST_API"]), answer({ once: true })]);
+  [result] = await ask(["run", "--need", "test.api", "--reason", "print", "--", "sh", "-c", "echo v=$TEST_API"], { once: true });
   assert.equal(result.stdout.trim(), "v=[redacted]");
   console.log("ok  deny, single use, run with masking");
 
@@ -106,7 +122,7 @@ try {
   assert.equal(valueHint(await phone.openDeposit(deposit)), "22 characters, ends in wxyz");
   assert.deepEqual(deposit.suggested.hosts, [ECHO]);
   await phone.storeDeposit(deposit, { hosts: deposit.suggested.hosts, header: deposit.suggested.header, maxSecs: 900 });
-  [result] = await Promise.all([agent(["http", "--secret", "github.token", "--reason", "gh", `http://${ECHO}/gh`]), answer({ once: true })]);
+  [result] = await ask(["http", "--secret", "github.token", "--reason", "gh", `http://${ECHO}/gh`], { once: true });
   assert.equal(JSON.parse(result.stdout).auth, "token [redacted]");
   console.log("ok  key entered on the computer, confirmed on the phone");
 

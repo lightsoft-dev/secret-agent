@@ -1,0 +1,344 @@
+// The phone's side of the protocol: the same steps as pwa/phone.js.
+
+import Foundation
+
+public typealias JSON = [String: Any]
+
+private let umkLabel = "secret-agent/umk/v1"
+private let ckLabel = "secret-agent/ck/v1\n"
+private let secretLabel = "secret-agent/secret/v1\n"
+private let deliveryLabel = "secret-agent/delivery/v1\n"
+private let depositLabel = "secret-agent/deposit/v1\n"
+
+/// What the phone remembers between launches. No key material is in here.
+public struct PhoneState: Codable, Equatable {
+    public var hub: String
+    public var name: String
+    public var vaultLabel: String
+    public var hubVaultId: String
+    public var deviceId: String
+    public var computers: [String: Computer] = [:]
+
+    public struct Computer: Codable, Equatable {
+        public var name: String
+        public var encPub: String
+        public var signPub: String
+    }
+}
+
+public struct Policy {
+    public var hosts: [String]
+    public var allowRun: Bool
+    public var header: String
+    public var maxSecs: Int
+    public init(hosts: [String] = [], allowRun: Bool = false, header: String = "Authorization: Bearer {}", maxSecs: Int = 3600) {
+        self.hosts = hosts; self.allowRun = allowRun; self.header = header; self.maxSecs = maxSecs
+    }
+}
+
+public enum Choice {
+    case deny
+    case once
+    case seconds(Int)
+}
+
+func hubCall(_ base: String, _ signKey: SignKey, _ deviceId: String, _ method: String, _ path: String, _ body: JSON? = nil, timeout: TimeInterval = 40) async throws -> JSON {
+    let text = body.map { String(decoding: try! JSONSerialization.data(withJSONObject: $0), as: UTF8.self) } ?? ""
+    let time = Int(Date().timeIntervalSince1970)
+    let message = "secret-agent/request/v1\n\(method)\n\(path)\n\(time)\n\(b64u(sha256(Data(text.utf8))))"
+    guard let url = URL(string: base + path) else { throw KitError.message("The hub address is not a URL.") }
+    var request = URLRequest(url: url, timeoutInterval: timeout)
+    request.httpMethod = method
+    request.setValue(deviceId, forHTTPHeaderField: "x-sa-device")
+    request.setValue(String(time), forHTTPHeaderField: "x-sa-time")
+    request.setValue(b64u(try signKey.sign(Data(message.utf8))), forHTTPHeaderField: "x-sa-sig")
+    request.setValue("application/json", forHTTPHeaderField: "content-type")
+    if method != "GET" { request.httpBody = Data(text.utf8) }
+    let data: Data, response: URLResponse
+    do {
+        (data, response) = try await URLSession.shared.data(for: request)
+    } catch {
+        throw KitError.hub(0, "Cannot reach the hub (\(error.localizedDescription)).")
+    }
+    let json = (try? JSONSerialization.jsonObject(with: data)) as? JSON ?? [:]
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    guard (200..<300).contains(status) else { throw KitError.hub(status, json["error"] as? String ?? "The hub answered \(status).") }
+    return json
+}
+
+/// The user master key, sealed to this device's key. Opening it is what asks for the device unlock.
+private func wrapUmk(_ umk: Data, _ encKey: EncKey) throws -> Sealed {
+    let inner = canonicalJson(["v": 1, "gate": "none", "umk": b64u(umk)] as JSON)
+    return try hpkeSeal(to: b64u(encKey.publicRaw), info: umkLabel, Data(inner.utf8))
+}
+
+public final class Phone {
+    public private(set) var state: PhoneState
+    public let signKey: SignKey
+    public let encKey: EncKey
+    private let save: (PhoneState) -> Void
+
+    public init(state: PhoneState, signKey: SignKey, encKey: EncKey, save: @escaping (PhoneState) -> Void) {
+        self.state = state; self.signKey = signKey; self.encKey = encKey; self.save = save
+    }
+
+    public var signPub: String { b64u(signKey.publicRaw) }
+    public var encPub: String { b64u(encKey.publicRaw) }
+
+    private static func plain(_ hub: String, _ method: String, _ path: String, _ body: JSON? = nil) async throws -> (Int, JSON) {
+        guard let url = URL(string: hub.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) + path) else { throw KitError.message("The hub address is not a URL.") }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = method
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "content-type")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: data)) as? JSON ?? [:])
+    }
+
+    /// Whether a hub asks for an account (an email address and a code) before it makes a vault.
+    public static func accountRequired(hub: String) async -> Bool {
+        guard let (status, info) = try? await plain(hub, "GET", "/v1/info"), status == 200 else { return false }
+        return info["account_required"] as? Bool ?? false
+    }
+
+    /// Asks the hub to email a sign-up code. A development hub hands the code back instead.
+    public static func sendCode(hub: String, email: String) async throws -> String? {
+        let status: Int, reply: JSON
+        do { (status, reply) = try await plain(hub, "POST", "/v1/account/start", ["email": email]) } catch { throw KitError.hub(0, "Cannot reach the hub (\(error.localizedDescription)).") }
+        guard (200..<300).contains(status) else { throw KitError.hub(status, reply["error"] as? String ?? "The hub answered \(status).") }
+        return reply["dev_code"] as? String
+    }
+
+    /// Creates a vault. Returns the phone and the recovery code, to show once.
+    /// `account` is the email and its code, on a hub that asks for one.
+    public static func create(hub: String, name: String, account: (email: String, code: String)? = nil, signKey: SignKey, encKey: EncKey, save: @escaping (PhoneState) -> Void) async throws -> (Phone, String) {
+        let hub = hub.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let umk = randomBytes(32), ck = randomBytes(32), code = randomBytes(32), label = randomId()
+        var request: JSON = [:]
+        if let account { request["email"] = account.email; request["code"] = account.code }
+        let made = try await hubCall(hub, signKey, "self", "POST", "/v1/vaults", request.merging([
+            "name": name, "sign_pub": b64u(signKey.publicRaw), "enc_pub": b64u(encKey.publicRaw), "label": label,
+            "umk_wrap": try wrapUmk(umk, encKey),
+            "ck_wrap": try aeadSeal(umk, aad: ckLabel + label, ck),
+            "recovery_wrap": try aeadSeal(recoveryKek(code), aad: umkLabel, umk),
+            "recovery_verifier": b64u(sha256(recoveryToken(code))),
+        ]) { $1 })
+        let state = PhoneState(hub: hub, name: name, vaultLabel: label, hubVaultId: made["vault_id"] as? String ?? "", deviceId: made["device_id"] as? String ?? "")
+        save(state)
+        return (Phone(state: state, signKey: signKey, encKey: encKey, save: save), recoveryText(code))
+    }
+
+    /// Takes over a vault on a new phone with the recovery code. Computers join again afterwards.
+    public static func restore(hub: String, name: String, recovery: String, signKey: SignKey, encKey: EncKey, save: @escaping (PhoneState) -> Void) async throws -> Phone {
+        let hub = hub.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let code = try recoveryParse(recovery)
+        let got = try await hubCall(hub, signKey, "self", "POST", "/v1/recover", [
+            "token": b64u(recoveryToken(code)), "name": name, "sign_pub": b64u(signKey.publicRaw), "enc_pub": b64u(encKey.publicRaw),
+        ])
+        guard let wrap = got["recovery_wrap"] as? Boxed, let umk = try? aeadOpen(recoveryKek(code), aad: umkLabel, wrap) else {
+            throw KitError.message("The recovery code matched, but it does not open this vault's key.")
+        }
+        let deviceId = got["device_id"] as? String ?? ""
+        _ = try await hubCall(hub, signKey, deviceId, "POST", "/v1/wrap", ["umk_wrap": try wrapUmk(umk, encKey)])
+        let state = PhoneState(hub: hub, name: name, vaultLabel: got["label"] as? String ?? "", hubVaultId: got["vault_id"] as? String ?? "", deviceId: deviceId)
+        save(state)
+        return Phone(state: state, signKey: signKey, encKey: encKey, save: save)
+    }
+
+    public func call(_ method: String, _ path: String, _ body: JSON? = nil) async throws -> JSON {
+        try await hubCall(state.hub, signKey, state.deviceId, method, path, body)
+    }
+
+    public func remote() async throws -> JSON { try await call("GET", "/v1/state") }
+    public func events(after: Int, wait: Int = 0) async throws -> [JSON] { try await call("GET", "/v1/events?after=\(after)&wait=\(wait)")["events"] as? [JSON] ?? [] }
+    public func revoke(_ what: JSON) async throws { _ = try await call("POST", "/v1/revoke", what) }
+
+    /// Opens the key hierarchy. With a Secure Enclave key this asks for the device unlock.
+    func vaultKey(_ remote: JSON) throws -> Data {
+        let vault = remote["vault"] as? JSON ?? [:]
+        guard let wrap = (vault["umk_wraps"] as? JSON)?[state.deviceId] as? Sealed else { throw KitError.message("The hub has no key for this phone.") }
+        guard let innerData = try? hpkeOpen(encKey, info: umkLabel, wrap),
+              let inner = try? JSONSerialization.jsonObject(with: innerData) as? JSON,
+              let umk = unb64u(inner["umk"] as? String ?? "") else {
+            throw KitError.message("This phone's key does not open the vault. Restore with the recovery code.")
+        }
+        guard let ckWrap = vault["ck_wrap"] as? Boxed, let ck = try? aeadOpen(umk, aad: ckLabel + state.vaultLabel, ckWrap) else {
+            throw KitError.message("The vault key does not open.")
+        }
+        return ck
+    }
+
+    // MARK: computers
+
+    public func invite() -> String {
+        let invite: JSON = ["hub": state.hub, "vault_id": state.hubVaultId, "phone_sign_pub": signPub, "phone_enc_pub": encPub]
+        return "sa1." + b64u(Data(canonicalJson(invite).utf8))
+    }
+
+    /// Call after the user compared fingerprints. The keys are pinned here; later the hub's copy is not trusted.
+    public func approveDevice(_ device: JSON) async throws {
+        guard let id = device["id"] as? String else { return }
+        _ = try await call("POST", "/v1/devices/\(id)/approve", [:])
+        state.computers[id] = .init(name: device["name"] as? String ?? "", encPub: device["enc_pub"] as? String ?? "", signPub: device["sign_pub"] as? String ?? "")
+        save(state)
+    }
+
+    public func removeDevice(_ id: String) async throws {
+        _ = try await call("POST", "/v1/devices/\(id)/remove", [:])
+        state.computers[id] = nil
+        save(state)
+        try? await revoke(["all": true])
+    }
+
+    public func computerName(_ id: String) -> String { state.computers[id]?.name ?? "an unknown computer" }
+
+    public func keyChanged(_ device: JSON) -> Bool {
+        guard device["kind"] as? String == "computer", device["status"] as? String == "active", let id = device["id"] as? String else { return false }
+        guard let pinned = state.computers[id] else { return true }
+        return pinned.encPub != device["enc_pub"] as? String || pinned.signPub != device["sign_pub"] as? String
+    }
+
+    // MARK: secrets
+
+    public static func meta(name: String, policy: Policy) throws -> String {
+        guard name.range(of: "^[A-Za-z0-9._-]{1,64}$", options: .regularExpression) != nil else {
+            throw KitError.message("A name is 1 to 64 letters, digits, dots, dashes or underscores.")
+        }
+        let hosts = policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        // The default keeps the value away from the agent.
+        let modes = (hosts.isEmpty ? [] : ["http"]) + (policy.allowRun || hosts.isEmpty ? ["run"] : [])
+        guard policy.header.contains("{}"), policy.header.contains(":") else { throw KitError.message("The header looks like “Authorization: Bearer {}”.") }
+        return canonicalJson(["name": name, "modes": modes, "hosts": hosts, "header": policy.header, "max_lease_secs": max(1, policy.maxSecs)] as JSON)
+    }
+
+    public func addSecret(name: String, policy: Policy, value: Data) async throws {
+        let meta = try Phone.meta(name: name, policy: policy)
+        let ck = try vaultKey(try await remote())
+        _ = try await call("POST", "/v1/secrets", ["id": name, "meta": meta, "box": try aeadSeal(ck, aad: secretLabel + meta, value)])
+    }
+
+    public func deleteSecret(_ name: String) async throws {
+        _ = try await call("POST", "/v1/secrets/\(name)/delete", [:])
+        try? await revoke(["secret_id": name])
+    }
+
+    /// A key a computer sealed for this phone.
+    public func openDeposit(_ deposit: JSON) throws -> Data {
+        guard let sealed = deposit["sealed"] as? Sealed, let value = try? hpkeOpen(encKey, info: depositLabel + (deposit["name"] as? String ?? ""), sealed) else {
+            throw KitError.message("This was not sealed for this phone.")
+        }
+        return value
+    }
+
+    public func storeDeposit(_ deposit: JSON, policy: Policy) async throws {
+        try await addSecret(name: deposit["name"] as? String ?? "", policy: policy, value: try openDeposit(deposit))
+        _ = try await call("POST", "/v1/deposits/\(deposit["id"] as? String ?? "")/done", [:])
+    }
+
+    public func rejectDeposit(_ deposit: JSON) async throws {
+        _ = try await call("POST", "/v1/deposits/\(deposit["id"] as? String ?? "")/done", [:])
+    }
+
+    // MARK: requests
+
+    /// Why policy forbids a request, or nil.
+    public func refusal(_ request: JSON, meta: JSON?) -> String? {
+        guard let meta else { return "The secret no longer exists." }
+        let mode = request["mode"] as? String ?? "", target = request["target"] as? String ?? ""
+        if !(meta["modes"] as? [String] ?? []).contains(mode) { return "This secret's policy does not allow \(mode)." }
+        if mode != "run", !(meta["hosts"] as? [String] ?? []).contains(target) { return "This secret's policy does not allow \(target)." }
+        if state.computers[request["computer"] as? String ?? ""] == nil { return "This computer was not approved on this phone." }
+        return nil
+    }
+
+    /// Returns the lease's expiry, or nil when denied.
+    @discardableResult
+    public func decide(_ request: JSON, _ choice: Choice) async throws -> Int? {
+        let path = "/v1/requests/\(request["id"] as? String ?? "")/decide"
+        if case .deny = choice {
+            _ = try await call("POST", path, ["approve": false])
+            return nil
+        }
+        let remote = try await remote()
+        let secretId = request["secret_id"] as? String ?? ""
+        let secret = (remote["secrets"] as? [JSON] ?? []).first { $0["id"] as? String == secretId }
+        let metaText = secret?["meta"] as? String ?? ""
+        let meta = (try? JSONSerialization.jsonObject(with: Data(metaText.utf8))) as? JSON
+        if let why = refusal(request, meta: secret == nil ? nil : meta) {
+            // Answer the computer now instead of leaving it waiting.
+            _ = try? await call("POST", path, ["approve": false, "note": why])
+            throw KitError.message(why)
+        }
+        let computer = request["computer"] as? String ?? "", mode = request["mode"] as? String ?? ""
+        let pinned = state.computers[computer]!
+        let maxSecs = (meta?["max_lease_secs"] as? NSNumber)?.intValue ?? 900
+        var once = false, wanted = 300
+        if case .once = choice { once = true }
+        if case .seconds(let s) = choice { wanted = s }
+        let issued = Int(Date().timeIntervalSince1970), secs = max(1, min(wanted, maxSecs))
+        let lease: JSON = [
+            "lease_id": randomId(), "vault_id": state.vaultLabel, "secret_id": secretId, "computer_id": computer,
+            "session_id": request["session"] as? String ?? "", "mode": mode, "target": request["target"] as? String ?? "",
+            "issued_at": issued, "expires_at": issued + secs, "max_uses": once ? 1 : NSNull(),
+            "header": mode == "http" ? (meta?["header"] as? String ?? "Authorization: Bearer {}") : NSNull(),
+        ]
+        let ck = try vaultKey(remote)
+        guard let box = secret?["box"] as? Boxed, let value = try? aeadOpen(ck, aad: secretLabel + metaText, box) else {
+            throw KitError.message("The stored secret does not open: its policy was changed outside this phone.")
+        }
+        // Sealed to the key pinned when the computer was approved, with the lease bound in, then signed.
+        let info = deliveryLabel + canonicalJson(lease)
+        let sealed = try hpkeSeal(to: pinned.encPub, info: info, value)
+        let digest = sha256(Data("\(sealed["enc"]!).\(sealed["ct"]!)".utf8))
+        let signature = b64u(try signKey.sign(Data(info.utf8) + Data("\n".utf8) + digest))
+        _ = try await call("POST", path, ["approve": true, "delivery": ["lease": lease, "sealed": sealed, "signature": signature] as JSON])
+        return issued + secs
+    }
+}
+
+/// A short description of a value for the user to compare: never the value.
+public func valueHint(_ bytes: Data) -> String {
+    let s = Array(String(decoding: bytes, as: UTF8.self))
+    return "\(s.count) characters" + (s.count > 8 ? ", ends in \(String(s.suffix(4)))" : "")
+}
+
+public struct LiveLease: Identifiable {
+    public let id: String
+    public var secret: String, computer: String, mode: String, target: String, session: String
+    public var issuedAt: Int, expiresAt: Int
+    public var maxUses: Int?
+    public var uses = 0
+    public var last = ""
+}
+
+/// The leases that are live now, worked out from the vault's event log.
+public func liveLeases(_ events: [JSON], now: Int = Int(Date().timeIntervalSince1970)) -> [LiveLease] {
+    var live: [String: LiveLease] = [:], order: [String] = []
+    let str = { (e: JSON, k: String) in e[k] as? String ?? "" }
+    let int = { (e: JSON, k: String) in (e[k] as? NSNumber)?.intValue }
+    for e in events {
+        let id = str(e, "lease_id")
+        switch str(e, "type") {
+        case "request_approved" where !id.isEmpty:
+            live[id] = LiveLease(id: id, secret: str(e, "secret_id"), computer: str(e, "computer"), mode: str(e, "mode"), target: str(e, "target"), session: str(e, "session"),
+                                 issuedAt: int(e, "at") ?? 0, expiresAt: int(e, "expires_at") ?? 0, maxUses: int(e, "max_uses"))
+            order.append(id)
+        case "lease_used":
+            if var l = live[id] {
+                l.uses += 1; l.last = str(e, "detail")
+                live[id] = (l.maxUses.map { l.uses >= $0 } ?? false) ? nil : l
+            }
+        case "lease_ended": live[id] = nil
+        case "lease_revoked":
+            for (k, l) in live where e["all"] as? Bool == true || str(e, "secret_id") == l.secret || (!id.isEmpty && k.hasPrefix(id)) { live[k] = nil }
+        case "secret_deleted":
+            for (k, l) in live where l.secret == str(e, "secret_id") { live[k] = nil }
+        case "device_removed":
+            for (k, l) in live where l.computer == str(e, "device") { live[k] = nil }
+        default: break
+        }
+    }
+    return order.compactMap { live[$0] }.filter { $0.expiresAt > now }
+}

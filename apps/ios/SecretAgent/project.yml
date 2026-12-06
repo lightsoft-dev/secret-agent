@@ -1,0 +1,36 @@
+name: SecretAgent
+options:
+  bundleIdPrefix: dev.lightsoft
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  SecretAgentKit:
+    path: ../SecretAgentKit
+targets:
+  SecretAgent:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: SecretAgentKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lightsoft.secretagent
+        PRODUCT_NAME: Secret Agent
+        MARKETING_VERSION: "0.0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "$(SA_TEAM)"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Secret Agent
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        NSFaceIDUsageDescription: Unlocking the vault key asks for this device's unlock.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

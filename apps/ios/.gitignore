@@ -1,0 +1,5 @@
+build/
+*.xcodeproj/
+SecretAgent/Info.plist
+.build/
+.swiftpm/

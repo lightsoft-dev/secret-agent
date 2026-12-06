@@ -13,10 +13,13 @@ Status: early. The hub, the computer side and the phone app (a PWA) work end to 
 | `hub/` | `secret-agent-hub`: self-hosted hub (SQLite). Stores ciphertext, relays requests | works |
 | `agent/` | `secret-agent`: daemon, CLI and MCP server for macOS and Linux | works on macOS; Linux not yet tested |
 | `pwa/` | The phone app, as a PWA for iPhone and Android | works; tested in Chrome with a virtual authenticator, not yet on a real phone |
+| `hub-cf/` | The hub on Cloudflare Workers and Durable Objects, with accounts (email code) and Web Push. Runs `secret-agent.dev` | works, deployed; mail sending not set up yet |
+| `apps/ios/` | Native iPhone app (Swift): keys in the Secure Enclave | builds, protocol tested; little run on a real phone yet |
+| `apps/mac/` | Menu bar app for macOS around the daemon | works; ad-hoc signed builds only |
 | `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |
 | `design/` | UI mockups (open `design/index.html`) | mockups |
 
-Not built yet: push notifications (the phone app must be open to see a request), native phone apps, the Cloudflare hub, SSH and browser-fill modes, shared vaults and two-person approval, encrypted secret names.
+Not built yet: push for the native iPhone app and the self-hosted hub, an Android app, SSH and browser-fill modes, shared vaults and two-person approval, encrypted secret names.
 
 ## Try it
 
@@ -71,7 +74,6 @@ Tests: `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and d
 ## What does not hold yet
 
 - The phone app's device key is protected by the browser, not by the phone's secure chip, and the app is as trustworthy as whoever serves it. Native apps would close both gaps.
-- There is no push yet: you open the app to see a request.
 - The daemon runs as your user, so an agent running as you can read its key file. A separate service account is planned.
 - The hub sees secret names and policy in plaintext, and speaks plain HTTP: put it behind HTTPS.
 

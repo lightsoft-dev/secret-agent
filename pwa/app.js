@@ -55,6 +55,31 @@ const gate = {
   },
 };
 
+// ------------------------------------------------------------ notifications
+
+/** "on", "off", "blocked", or "unsupported" (on an iPhone: until the app is on the home screen). */
+async function pushState() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
+  if (Notification.permission === "denied") return "blocked";
+  const registration = await navigator.serviceWorker.ready;
+  return (await registration.pushManager.getSubscription()) ? "on" : "off";
+}
+
+async function enablePush(phone) {
+  const info = await Phone.hubInfo(phone.state.hub);
+  if (!info.push_key) throw new Error("This hub does not send notifications.");
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked for this app in the phone's settings.");
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: c.unb64u(info.push_key) });
+  await phone.call("POST", "/v1/push/subscribe", { subscription: subscription.toJSON() });
+}
+
+async function disablePush(phone) {
+  const registration = await navigator.serviceWorker.ready;
+  await (await registration.pushManager.getSubscription())?.unsubscribe();
+  await phone.call("POST", "/v1/push/unsubscribe", {});
+}
+
 // --------------------------------------------------------------------- view
 
 const app = document.getElementById("app");
@@ -72,7 +97,7 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-const S = { phone: null, remote: null, events: [], tab: "requests", picks: {}, draft: {}, msg: "", ok: false, busy: false, gateInfo: undefined };
+const S = { push: "unsupported", phone: null, remote: null, events: [], tab: "requests", picks: {}, draft: {}, msg: "", ok: false, busy: false, gateInfo: undefined };
 const errorText = (e) => (e && e.name === "NotAllowedError" ? "The device unlock was cancelled or timed out." : (e && e.message) || String(e));
 const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -112,8 +137,18 @@ const message = () => (S.msg ? h("p", { class: "msg" + (S.ok ? " ok" : ""), role
 
 // -------------------------------------------------------------------- setup
 
+const DEFAULT_HUB = "https://secret-agent.dev";
+
 function setup() {
-  const d = (S.draft.setup ||= { hub: location.pathname.startsWith("/app") ? location.origin : "", name: "My phone", restore: false, code: "" });
+  // Served by a hub (at /app/), the app uses that hub. Otherwise it uses the project's hosted one.
+  const own = location.pathname.startsWith("/app") ? location.origin : DEFAULT_HUB;
+  const d = (S.draft.setup ||= { hub: own, name: "My phone", restore: false, code: "", advanced: false, email: "", emailCode: "", sent: false, info: null, infoFor: null });
+  // Ask the hub once whether a new vault needs an account.
+  if (d.infoFor !== d.hub && /^https?:\/\//.test(d.hub)) {
+    d.infoFor = d.hub;
+    Phone.hubInfo(d.hub).then((info) => { if (d.infoFor === d.hub) { d.info = info; render(); } });
+  }
+  const needsAccount = !d.restore && d.info?.account_required;
   const field = (label, key, attrs = {}) => [h("label", { for: key }, label), h("input", { id: key, type: "text", value: d[key], oninput: (e) => (d[key] = e.target.value), autocapitalize: "off", autocorrect: "off", spellcheck: "false", ...attrs })];
   return [
     brand(),
@@ -121,23 +156,39 @@ function setup() {
     h("p", { class: "muted" }, d.restore
       ? "Enter the recovery code. This phone takes over the vault, and each computer joins again."
       : "This phone creates the vault's key and keeps it. Computers ask; you decide here."),
-    field("Hub address", "hub", { type: "url", placeholder: "https://hub.example.com", inputmode: "url" }),
     field("This phone's name", "name"),
+    needsAccount ? [
+      field("Your email", "email", { type: "email", inputmode: "email", autocomplete: "email", placeholder: "you@example.com" }),
+      d.sent
+        ? [field("Code from the email", "emailCode", { inputmode: "numeric", autocomplete: "one-time-code", class: "mono", placeholder: "000000" }),
+          h("p", { class: "small muted" }, "The account is only for this hub: it counts your vaults. Your keys stay on this phone.")]
+        : h("p", { class: "small muted" }, "This hub keeps vaults under an account. It sends a code to check the address; there is no password."),
+    ] : null,
     d.restore ? [h("label", { for: "code" }, "Recovery code"), h("textarea", { id: "code", class: "mono", autocapitalize: "characters", spellcheck: "false", placeholder: "XXXX-XXXX-XXXX-…", oninput: (e) => (d.code = e.target.value) }, d.code)] : null,
     message(),
+    needsAccount && !d.sent ? h("button", { class: "primary wide", id: "send-code", disabled: S.busy, onclick: () => act(async () => {
+      const sent = await Phone.sendCode(d.hub, d.email.trim());
+      d.sent = true;
+      if (sent.dev_code) d.emailCode = sent.dev_code;  // a development hub has no mail to send
+    }, "Check your email for the code.") }, "Send code") :
     h("button", { class: "primary wide", disabled: S.busy, onclick: () => act(async () => {
       if (!/^https?:\/\//.test(d.hub)) throw new Error("The hub address starts with https://");
       if (d.restore) {
         S.phone = await Phone.restore({ hub: d.hub, name: d.name, recovery: d.code, store, gate });
       } else {
-        const made = await Phone.create({ hub: d.hub, name: d.name, store, gate });
+        const made = await Phone.create({ hub: d.hub, name: d.name, store, gate, account: needsAccount ? { email: d.email.trim(), code: d.emailCode.trim() } : undefined });
         S.phone = made.phone;
         S.recovery = made.recovery;
       }
       S.gateInfo = await store.get("gate");
       delete S.draft.setup;
     }) }, d.restore ? "Restore vault" : "Create vault"),
+    needsAccount && d.sent ? h("button", { class: "wide", disabled: S.busy, onclick: () => { d.sent = false; d.emailCode = ""; S.msg = ""; render(); } }, "Send a new code") : null,
     h("button", { class: "wide", onclick: () => { d.restore = !d.restore; S.msg = ""; render(); } }, d.restore ? "Create a new vault instead" : "I have a recovery code"),
+    // Only someone running their own hub needs this.
+    d.advanced
+      ? [h("h2", {}, "Self-hosted hub"), h("p", { class: "small muted" }, "Leave this as it is unless you run your own hub."), field("Hub address", "hub", { type: "url", placeholder: DEFAULT_HUB, inputmode: "url" })]
+      : h("button", { class: "wide small", style: "border:0;color:var(--muted)", id: "advanced", onclick: () => { d.advanced = true; render(); } }, "Use a self-hosted hub"),
   ];
 }
 
@@ -243,6 +294,13 @@ function requestsTab() {
     S.gateInfo?.prf ? null : h("p", { class: "small tag warn", style: "display:block;padding:8px 10px" },
       S.gateInfo ? "This device's passkey does not support PRF, so the device unlock is asked but the vault key is held by this device alone." : "This device has no unlock step for the vault: its key is held by this browser alone."),
     w.requests.map(requestCard), w.devices.map(deviceRequest), w.deposits.map(depositCard),
+    S.push === "off" ? h("div", { class: "card", id: "push-offer" },
+      h("div", { class: "name", style: "font-size:15px" }, "Hear about requests right away"),
+      h("p", { class: "small muted", style: "margin:4px 0 0" }, "Without notifications you only see a request while this app is open."),
+      h("button", { class: "wide", disabled: S.busy, onclick: () => act(async () => { await enablePush(S.phone); S.push = await pushState(); }, "Notifications are on.") }, "Turn on notifications")) : null,
+    S.push === "blocked" ? h("p", { class: "small muted" }, "Notifications are blocked for this app in the phone's settings.") : null,
+    S.push === "unsupported" && /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone
+      ? h("p", { class: "small muted" }, "For notifications on an iPhone, add this app to the Home Screen (Share, then Add to Home Screen) and open it from there.") : null,
     any ? null : h("div", { class: "empty" }, "Requests from your computers appear here."),
   ];
 }
@@ -330,6 +388,7 @@ function devicesTab() {
         h("div", { class: "small muted" }, dev.kind === "phone" ? "This phone · holds the key" : dev.status === "pending" ? "Waiting for your approval" : "Computer"),
         S.phone.keyChanged(dev) ? h("div", { class: "tag warn" }, "Its key is not the one you approved") : null),
       dev.kind === "phone" ? null : h("button", { class: "small danger", disabled: S.busy, onclick: () => confirm(`Remove ${dev.name}? Its leases end now.`) && act(() => S.phone.removeDevice(dev.id), `${dev.name} removed.`) }, "Remove")))),
+    S.push === "on" ? h("button", { class: "wide", disabled: S.busy, onclick: () => act(async () => { await disablePush(S.phone); S.push = await pushState(); }, "Notifications are off.") }, "Turn off notifications") : null,
     h("h2", {}, "Add a computer"),
     invite.text
       ? h("div", { class: "card" },
@@ -406,6 +465,7 @@ async function start() {
     // Wait for setup to finish.
     await new Promise((resolve) => { const t = setInterval(() => S.phone && (clearInterval(t), resolve()), 200); });
   }
+  S.push = await pushState().catch(() => "unsupported");
   await refresh();
   setInterval(tick, 1000);
   document.addEventListener("visibilitychange", () => !document.hidden && refresh());

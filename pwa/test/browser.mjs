@@ -68,6 +68,9 @@ try {
 
   // First run: create the vault with the passkey, see the recovery code once.
   await until(sees("Create your vault"), "the setup screen");
+  // The hub address is tucked away: only a self-hosted setup needs it. Served by a hub, the app uses that hub.
+  assert.equal(await js(`!!document.getElementById("hub")`), false);
+  await click("Use a self-hosted hub");
   assert.equal(await js(`document.getElementById("hub").value`), "http://localhost:18811");
   await shot("1-setup");
   await click("Create vault");

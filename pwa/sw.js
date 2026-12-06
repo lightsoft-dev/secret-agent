@@ -1,5 +1,5 @@
 // Keeps the app's own files available offline. It never caches hub traffic.
-const CACHE = "secret-agent-v1";
+const CACHE = "secret-agent-v2";
 const SHELL = ["./", "index.html", "app.js", "phone.js", "crypto.js", "manifest.webmanifest", "icon-192.png"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -15,4 +15,22 @@ self.addEventListener("fetch", (e) => {
     caches.open(CACHE).then((c) => c.put(e.request, copy));
     return res;
   }).catch(() => caches.match(e.request)));
+});
+
+// A notification from the hub: something is waiting for a decision. The
+// hub's message was encrypted for this browser; the push service could not read it.
+self.addEventListener("push", (e) => {
+  let message = {};
+  try { message = e.data.json(); } catch { /* an empty push still means "open the app" */ }
+  e.waitUntil(self.registration.showNotification(message.title || "secret-agent", {
+    body: message.body || "Something is waiting for you.",
+    tag: message.type || "secret-agent",
+    icon: "icon-192.png",
+    badge: "icon-192.png",
+  }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((open) => (open.length ? open[0].focus() : self.clients.openWindow("./"))));
 });

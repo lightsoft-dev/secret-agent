@@ -1,0 +1,14 @@
+{
+  "name": "secret-agent-hub-cf",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "rm -rf public && mkdir -p public/app && cp ../pwa/*.html ../pwa/*.js ../pwa/*.png ../pwa/*.webmanifest public/app/",
+    "dev": "pnpm build && wrangler dev",
+    "deploy": "pnpm build && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.78.0"
+  }
+}

@@ -44,6 +44,15 @@ fn hub_failure(e: HubError) -> Failure {
     }
 }
 
+/// Takes a request off the waiting list however the wait ends.
+struct Waiting<'a>(&'a Daemon, String);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.waiting.lock().unwrap().retain(|w| w["id"] != self.1.as_str());
+    }
+}
+
 struct Held {
     active: ActiveLease,
     /// The agent process the lease is bound to, when the session names one.
@@ -57,6 +66,8 @@ struct Daemon {
     phone_sign: SignPublicKey,
     phone_enc: EncPublicKey,
     leases: Mutex<Vec<Held>>,
+    /// Requests waiting for an answer on the phone, for `status` to show.
+    waiting: Mutex<Vec<Value>>,
 }
 
 fn session_pid(session: &str) -> Option<i32> {
@@ -152,6 +163,8 @@ impl Daemon {
             .map_err(hub_failure)?;
         let id = made["id"].as_str().unwrap_or_default().to_string();
         let deadline = now() + APPROVAL_WAIT_SECS;
+        self.waiting.lock().unwrap().push(json!({ "id": id, "secret": secret, "mode": mode, "target": target, "session": session, "since": now(), "once": secs.is_none(), "secs": secs }));
+        let _clear = Waiting(self, id.clone());
         let decided = loop {
             let doc = self.hub.get(&format!("/v1/requests/{id}?wait=25")).map_err(hub_failure)?;
             if doc["status"] != "pending" {
@@ -276,8 +289,10 @@ impl Daemon {
             "computer": self.config.name,
             "device_id": self.config.device_id,
             "hub": self.config.hub,
+            "fingerprint": secret_agent_core::keys::fingerprint(&self.hub.key().public(), &self.enc.public()),
             "enrollment": match &me { Ok(doc) => doc["status"].clone(), Err(HubError::Unreachable(_)) => json!("hub unreachable"), Err(_) => json!("not enrolled") },
             "leases": leases,
+            "waiting": self.waiting.lock().unwrap().clone(),
         }))
     }
 
@@ -366,7 +381,7 @@ impl Daemon {
 fn lease_summary(lease: &Lease, live: Option<(u32, u64)>) -> Value {
     let mut v = json!({
         "lease_id": lease.lease_id, "secret": lease.secret_id, "mode": lease.mode, "target": lease.target,
-        "session": lease.session_id, "expires_at": lease.expires_at, "max_uses": lease.max_uses,
+        "session": lease.session_id, "issued_at": lease.issued_at, "expires_at": lease.expires_at, "max_uses": lease.max_uses,
     });
     if let Some((uses, t)) = live {
         v["uses"] = json!(uses);
@@ -412,6 +427,7 @@ pub fn run(config: Config) -> ! {
         phone_sign: SignPublicKey(config.phone_sign_pub.clone()),
         phone_enc: EncPublicKey(config.phone_enc_pub.clone()),
         leases: Mutex::new(Vec::new()),
+        waiting: Mutex::new(Vec::new()),
         config,
     });
     eprintln!("secret-agent: daemon for {} is running", daemon.config.name);

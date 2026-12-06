@@ -336,6 +336,20 @@ fn main() {
         "join" => join(args),
         "daemon" => daemon::run(load_config()),
         "mcp" => mcp::serve(),
+        // One JSON request on stdin, the daemon's JSON answer on stdout: for the desktop app.
+        "rpc" => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text).ok();
+            let reply = if !home().join("device.json").exists() {
+                json!({ "ok": false, "code": 78, "error": "not enrolled" })
+            } else {
+                match serde_json::from_str::<Value>(&text) {
+                    Ok(request) => call_daemon(&request).unwrap_or_else(|(code, error)| json!({ "ok": false, "code": code, "error": error })),
+                    Err(_) => json!({ "ok": false, "code": 64, "error": "bad request" }),
+                }
+            };
+            println!("{reply}");
+        }
         "http" => http(args),
         "run" => {
             let names: Vec<String> = args.option("--need").unwrap_or_else(|| die(64, "run needs --need NAME[,NAME]")).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();

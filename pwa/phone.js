@@ -54,8 +54,32 @@ export class Phone {
     return new Phone(store, gate, state, await store.get("signKey"), await store.get("encKey"));
   }
 
-  /** Creates a vault on this phone. Returns the phone and the recovery code, shown once. */
-  static async create({ hub, name, store, gate }) {
+  /** What a hub asks of a new vault: `account_required` means an email address and a code. */
+  static async hubInfo(hub) {
+    try {
+      const res = await fetch(hub.replace(/\/+$/, "") + "/v1/info");
+      return res.ok ? await res.json() : { account_required: false };
+    } catch {
+      return { account_required: false };
+    }
+  }
+
+  /** Asks the hub to email a sign-up code. */
+  static async sendCode(hub, email) {
+    let res;
+    try {
+      res = await fetch(hub.replace(/\/+$/, "") + "/v1/account/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) });
+    } catch (e) {
+      throw new HubError(0, `Cannot reach the hub (${e.message}).`);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new HubError(res.status, data.error || `The hub answered ${res.status}.`);
+    return data;
+  }
+
+  /** Creates a vault on this phone. Returns the phone and the recovery code, shown once.
+   *  `account` is {email, code} on a hub that asks for one. */
+  static async create({ hub, name, store, gate, account }) {
     hub = hub.replace(/\/+$/, "");
     const [signKey, encKey] = [await c.newSignKey(), await c.newEncKey()];
     const umk = c.randomBytes(32), ck = c.randomBytes(32), code = c.randomBytes(32);
@@ -67,6 +91,7 @@ export class Phone {
       ck_wrap: await c.aeadSeal(umk, CK_LABEL + label, ck),
       recovery_wrap: await c.aeadSeal(await c.recoveryKek(code), UMK_LABEL, umk),
       recovery_verifier: c.b64u(await c.sha256(await c.recoveryToken(code))),
+      ...(account ? { email: account.email, code: account.code } : {}),
     });
     const state = { hub, name, vaultLabel: label, hubVaultId: made.vault_id, deviceId: made.device_id, computers: {} };
     await store.set("signKey", signKey);

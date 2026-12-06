@@ -1,0 +1,141 @@
+// Runs the kit against the real hub and daemon (build them first: `cargo build`).
+import XCTest
+@testable import SecretAgentKit
+
+final class InteropTests: XCTestCase {
+    static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    static let bin = root.appendingPathComponent("target/debug")
+    let dir = "/tmp/sak\(getpid())"
+    let hubURL = "http://127.0.0.1:18851", echo = "127.0.0.1:18852"
+    var procs: [Process] = []
+
+    func spawn(_ path: String, _ args: [String], env: [String: String] = [:]) -> Process {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.environment = ProcessInfo.processInfo.environment.merging(env) { $1 }
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try! p.run()
+        procs.append(p)
+        return p
+    }
+
+    func agent(_ args: [String], input: String = "") async -> (Int32, String) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                let p = Process(), out = Pipe(), inp = Pipe()
+                p.executableURL = Self.bin.appendingPathComponent("secret-agent")
+                p.arguments = args
+                p.environment = ProcessInfo.processInfo.environment.merging(["SECRET_AGENT_HOME": self.dir + "/c", "SECRET_AGENT_SESSION": "test:\(getpid())"]) { $1 }
+                p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = inp
+                try! p.run()
+                inp.fileHandleForWriting.write(Data(input.utf8)); try? inp.fileHandleForWriting.close()
+                let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                p.waitUntilExit()
+                done.resume(returning: (p.terminationStatus, text))
+            }
+        }
+    }
+
+    override func setUp() async throws {
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        _ = spawn(Self.bin.appendingPathComponent("secret-agent-hub").path, ["--listen", "127.0.0.1:18851", "--db", dir + "/hub.db"])
+        _ = spawn("/usr/bin/python3", ["-c", """
+        import http.server, json
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"path": self.path, "auth": self.headers.get("Authorization")}).encode())
+            def log_message(self, *a): pass
+        http.server.HTTPServer(("127.0.0.1", 18852), H).serve_forever()
+        """])
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+    }
+
+    override func tearDown() async throws {
+        _ = await agent(["revoke"])
+        // Stop only this test's daemon: it is the one whose socket lives under our directory.
+        let find = Process(), out = Pipe()
+        find.executableURL = URL(fileURLWithPath: "/bin/sh")
+        find.arguments = ["-c", "for p in $(pgrep -f 'target/debug/secret-agent daemon'); do ps eww -p $p | grep -q 'SECRET_AGENT_HOME=\(dir)/c' && kill $p; done"]
+        find.standardOutput = out; try? find.run(); find.waitUntilExit()
+        procs.forEach { $0.terminate() }
+        try? FileManager.default.removeItem(atPath: dir)
+    }
+
+    func answer(_ phone: Phone, _ choice: Choice) async throws -> Int? {
+        for _ in 0..<60 {
+            if let request = (try await phone.remote()["requests"] as? [JSON])?.first { return try await phone.decide(request, choice) }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTFail("no request arrived"); return nil
+    }
+
+    func testAgainstTheRealHubAndDaemon() async throws {
+        XCTAssertEqual(recoveryText(Data(count: 32)), Array(repeating: "AAAA", count: 13).joined(separator: "-"))
+
+        let (phone, recovery) = try await Phone.create(hub: hubURL, name: "Test iPhone", signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { _ in })
+        XCTAssertNotNil(recovery.range(of: "^([A-Z2-7]{4}-){12}[A-Z2-7]{4}$", options: .regularExpression))
+
+        // A computer joins; fingerprints match; approve.
+        let (code, out) = await agent(["join", phone.invite(), "--name", "atlas"])
+        XCTAssertEqual(code, 0)
+        let devices = try await phone.remote()["devices"] as? [JSON] ?? []
+        let pending = try XCTUnwrap(devices.first { $0["status"] as? String == "pending" })
+        XCTAssertTrue(out.contains(fingerprint(signPub: pending["sign_pub"] as! String, encPub: pending["enc_pub"] as! String)))
+        try await phone.approveDevice(pending)
+
+        // A secret stored on the phone; a 5-minute lease the Rust daemon opens and uses.
+        try await phone.addSecret(name: "test.api", policy: Policy(hosts: [echo], allowRun: true, maxSecs: 600), value: Data("sk_live_FROM_IPHONE_1234".utf8))
+        async let call = agent(["http", "--secret", "test.api", "--reason", "check", "--minutes", "5", "http://\(echo)/v1/a"])
+        let expires = try await answer(phone, .seconds(300))
+        let (c1, body) = await call
+        XCTAssertEqual(c1, 0)
+        XCTAssertTrue(body.contains("\"auth\": \"Bearer [redacted]\""), body)
+        XCTAssertNotNil(expires)
+        let (_, again) = await agent(["http", "--secret", "test.api", "--reason", "again", "http://\(echo)/v1/b"])
+        XCTAssertTrue(again.contains("/v1/b"))
+
+        // The phone sees the lease and its uses; revoking ends it on the computer.
+        try await Task.sleep(nanoseconds: 400_000_000)
+        let live = liveLeases(try await phone.events(after: 0))
+        XCTAssertEqual(live.count, 1)
+        XCTAssertEqual(live.first?.uses, 2)
+        try await phone.revoke(["all": true])
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        let (_, status) = await agent(["status"])
+        XCTAssertTrue(status.contains("none"), status)
+
+        // Deny; then a command with the value masked.
+        async let denied = agent(["http", "--secret", "test.api", "--reason", "no", "http://\(echo)/v1/d"])
+        _ = try await answer(phone, .deny)
+        let (c2, _) = await denied
+        XCTAssertEqual(c2, 77)
+        async let ran = agent(["run", "--need", "test.api", "--reason", "print", "--", "sh", "-c", "echo v=$TEST_API"])
+        _ = try await answer(phone, .once)
+        let (_, printed) = await ran
+        XCTAssertEqual(printed.trimmingCharacters(in: .whitespacesAndNewlines), "v=[redacted]")
+
+        // A key typed on the computer, confirmed here.
+        let (c3, _) = await agent(["add", "github.token", "--hosts", echo, "--header", "Authorization: token {}"], input: "ghp_FROM_COMPUTER_wxyz")
+        XCTAssertEqual(c3, 0)
+        let deposits = try await phone.remote()["deposits"] as? [JSON] ?? []
+        let deposit = try XCTUnwrap(deposits.first)
+        XCTAssertEqual(valueHint(try phone.openDeposit(deposit)), "22 characters, ends in wxyz")
+        try await phone.storeDeposit(deposit, policy: Policy(hosts: [echo], header: "Authorization: token {}", maxSecs: 900))
+        async let gh = agent(["http", "--secret", "github.token", "--reason", "gh", "http://\(echo)/gh"])
+        _ = try await answer(phone, .once)
+        let (_, ghBody) = await gh
+        XCTAssertTrue(ghBody.contains("token [redacted]"), ghBody)
+
+        // A new phone takes over with the recovery code.
+        // This hub asks for no account.
+        let required = await Phone.accountRequired(hub: hubURL)
+        XCTAssertFalse(required)
+
+        let phone2 = try await Phone.restore(hub: hubURL, name: "New iPhone", recovery: recovery, signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { _ in })
+        let remote = try await phone2.remote()
+        XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["github.token", "test.api"])
+        XCTAssertEqual(try phone2.vaultKey(remote).count, 32)
+    }
+}

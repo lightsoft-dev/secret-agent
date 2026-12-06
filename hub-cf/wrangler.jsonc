@@ -1,0 +1,16 @@
+{
+  "name": "secret-agent-hub",
+  "main": "src/index.js",
+  "compatibility_date": "2026-06-01",
+  // The project's hosted hub. Remove this line to deploy your own copy to workers.dev.
+  "routes": [{ "pattern": "secret-agent.dev", "custom_domain": true }],
+  // The phone app is served from /app/; everything under /v1/ is the hub.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/v1/*"] },
+  "durable_objects": {
+    "bindings": [
+      { "name": "VAULT", "class_name": "Vault" },
+      { "name": "DIRECTORY", "class_name": "Directory" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault", "Directory"] }]
+}
