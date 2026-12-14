@@ -41,14 +41,16 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
   pack "$target" "$root/target/$target/release/secret-agent"
 done
 
+# The Linux build cache is a Docker volume (secret-agent-build-<arch>), not a folder on the
+# Mac: parallel rustc jobs can miss each other's output on a bind mount.
 for platform in arm64:aarch64 amd64:x86_64; do
-  cache="$root/target/linux-cache/${platform%%:*}"
-  mkdir -p "$cache"
-  docker run --rm --platform "linux/${platform%%:*}" \
-    -v "$root":/src:ro -v "$cache":/cache -w /src \
+  arch=${platform%%:*}
+  mkdir -p "$stage/linux-$arch"
+  docker run --rm --platform "linux/$arch" \
+    -v "$root":/src:ro -v "secret-agent-build-$arch":/cache -v "$stage/linux-$arch":/out -w /src \
     -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e CARGO_PROFILE_RELEASE_STRIP=symbols \
-    "$rust_image" cargo build --release --locked -p secret-agent
-  pack "${platform#*:}-unknown-linux-musl" "$cache/target/release/secret-agent"
+    "$rust_image" sh -c 'cargo build --release --locked -p secret-agent && cp /cache/target/release/secret-agent /out/'
+  pack "${platform#*:}-unknown-linux-musl" "$stage/linux-$arch/secret-agent"
 done
 
 (cd "$out" && shasum -a 256 secret-agent-*.tar.gz > SHA256SUMS)
