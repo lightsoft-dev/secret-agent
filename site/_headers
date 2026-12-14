@@ -1,0 +1,6 @@
+# Response headers for the website on Cloudflare (Workers static assets).
+# Only the page at / : the phone app under /app/ keeps its own headers.
+/
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

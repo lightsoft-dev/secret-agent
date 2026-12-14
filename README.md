@@ -14,6 +14,7 @@ Status: early. The hub, the computer side and the phone app (a PWA) work end to 
 | `agent/` | `secret-agent`: daemon, CLI and MCP server for macOS and Linux | works on macOS; Linux not yet tested |
 | `pwa/` | The phone app, as a PWA for iPhone and Android | works; tested in Chrome with a virtual authenticator, not yet on a real phone |
 | `hub-cf/` | The hub on Cloudflare Workers and Durable Objects, with accounts (email code) and Web Push. Runs `secret-agent.dev` | works, deployed; mail sending not set up yet |
+| `site/` | The website at `secret-agent.dev`: one static page, served by `hub-cf/` | deployed |
 | `apps/ios/` | Native iPhone app (Swift): keys in the Secure Enclave | builds, protocol tested; little run on a real phone yet |
 | `apps/mac/` | Menu bar app for macOS around the daemon | works; ad-hoc signed builds only |
 | `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |

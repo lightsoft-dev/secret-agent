@@ -1,0 +1,442 @@
+<!doctype html>
+<!--
+  The website at https://secret-agent.dev/ (hub-cf serves it at /, the phone app at /app/).
+  One static file: no scripts, no external fonts or assets. Colours and type follow the
+  phone app (design/NOTES-v2.md).
+
+  "Secret Agent" is a working name. It appears in <title>, the description and og: tags,
+  the wordmark and the footer. Command and package names (secret-agent, secret-agent-hub)
+  are separate and stay as they are.
+
+  Keep every claim here in line with README.md: what holds, what does not hold yet, and
+  what is not built. Do not link a download or an install script before it exists.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Secret Agent · secrets for AI coding agents, approved on your phone</title>
+<meta name="description" content="An open-source secret manager for AI coding agents. The key lives on your phone; an agent gets a time-boxed lease you approve there, and where it can, the daemon makes the call so the value never reaches the agent.">
+<meta property="og:title" content="Secret Agent: access with a time limit">
+<meta property="og:description" content="Secrets for AI coding agents, approved on your phone, for one session and a set time.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://secret-agent.dev/">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2ed">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181b1c">
+<link rel="icon" href="/app/icon-192.png">
+<link rel="apple-touch-icon" href="/app/icon-180.png">
+<style>
+:root {
+  color-scheme: light dark;
+  --ground:#f3f2ed; --ink:#222627; --muted:#555e60; --line:#c2c6c2; --field:#fdfcf8;
+  --panel:#252b2c; --panel-ink:#faf9f2; --panel-dim:#aab3b2; --etch:#82908e; --metal:#424b4b;
+  --signal:#ffb057; --accent:#894800; --action:#203dce; --action-ink:#fff; --danger:#ac3027;
+  --sans:"Helvetica Neue",Helvetica,Arial,sans-serif; --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ground:#181b1c; --ink:#f2f2ed; --muted:#b0b6b6; --line:#464d4e; --field:#222728;
+    --panel:#292f30; --accent:#ffb057; --action:#adbaff; --action-ink:#122167; --danger:#ff968c; }
+}
+* { box-sizing:border-box }
+html { -webkit-text-size-adjust:100% }
+body { margin:0; background:var(--ground); color:var(--ink); font:16px/1.55 var(--sans); overflow-wrap:break-word; }
+h1,h2,h3,p,ol,ul,figure,pre,dl,dd { margin:0 }
+h1,h2,h3 { letter-spacing:-.04em; line-height:1.08; font-weight:600 }
+h1 { font-size:clamp(2.6rem,7vw,5.2rem); letter-spacing:-.06em; line-height:.98 }
+h2 { font-size:clamp(1.8rem,3.6vw,2.7rem); }
+h3 { font-size:1.15rem; letter-spacing:-.02em; line-height:1.25 }
+a { color:inherit }
+:focus-visible { outline:3px solid var(--action); outline-offset:3px }
+code,pre,.mono,.legend,.serial,.timer,.step-no { font-family:var(--mono); font-variant-numeric:tabular-nums }
+code { font-size:.88em }
+.legend,.serial { font-size:.72rem; font-weight:600; letter-spacing:.085em; text-transform:uppercase; color:var(--muted) }
+.muted { color:var(--muted) }
+.wrap { width:min(1120px, calc(100% - 40px)); margin:auto }
+.skip { position:absolute; left:12px; top:-80px; background:var(--field); padding:10px 14px; z-index:2 }
+.skip:focus { top:12px }
+
+/* masthead */
+.mast { border-bottom:1px solid var(--ink) }
+.mast .wrap { display:flex; align-items:center; justify-content:space-between; gap:20px; min-height:68px; padding:10px 0 }
+.wordmark { display:flex; align-items:center; gap:11px; font-size:1.12rem; font-weight:700; letter-spacing:-.04em; text-decoration:none; flex-shrink:0 }
+.mark { width:28px; height:25px; border:solid var(--ink); border-width:3px 3px 0; display:flex; justify-content:space-evenly; padding-bottom:6px }
+.mark i { width:3px; background:var(--ink) }
+.mast nav { display:flex; align-items:center; gap:4px; flex-wrap:wrap; justify-content:flex-end }
+.mast nav a { font-size:.9rem; padding:8px 10px; color:var(--muted); text-decoration:none; border-radius:3px }
+.mast nav a:hover { color:var(--ink) }
+
+/* buttons */
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:46px; padding:10px 18px; border:1px solid var(--line);
+  border-radius:3px; font-weight:600; text-decoration:none; color:var(--ink) }
+.btn:hover { border-color:currentColor }
+.btn.primary { background:var(--action); border-color:var(--action); color:var(--action-ink) }
+.btn.small { min-height:40px; padding:7px 14px; font-size:.9rem }
+.mast nav a.btn { color:var(--action-ink); margin-left:6px }
+.actions { display:flex; flex-wrap:wrap; gap:10px }
+
+/* hero */
+.hero { display:grid; gap:40px; padding:clamp(40px,7vw,84px) 0 clamp(44px,7vw,80px); align-items:center }
+.kicker { display:flex; align-items:center; gap:10px; margin-bottom:18px }
+.kicker::before { content:""; width:20px; height:2px; background:var(--accent); flex:none }
+.lede { font-size:clamp(1.05rem,1.6vw,1.25rem); color:var(--muted); max-width:46ch; margin:22px 0 28px }
+.lede strong { color:var(--ink); font-weight:600 }
+.status { margin-top:22px; font-size:.9rem; color:var(--muted); max-width:52ch }
+.status a { color:var(--action) }
+
+/* the lease plate: an illustration, styled like the phone app's gate panel */
+.plate { background:var(--panel); color:var(--panel-ink); padding:clamp(20px,3.4vw,30px); border-radius:3px; margin:0 }
+.plate .legend { color:var(--signal); display:flex; align-items:center; justify-content:space-between; gap:10px }
+.plate .legend span { display:flex; align-items:center; gap:8px }
+.plate .legend span::before { content:""; width:8px; height:8px; background:var(--signal) }
+.plate .legend em { font-style:normal; color:var(--panel-dim) }
+.timer { display:flex; align-items:baseline; gap:12px; margin:20px 0 10px }
+.timer strong { font-size:clamp(3.2rem,8vw,4.6rem); font-weight:500; letter-spacing:-.08em; line-height:1; color:var(--signal) }
+.timer span { color:var(--panel-dim); font-size:.9rem }
+.gauge { height:6px; background:var(--metal) }
+.gauge i { display:block; height:100%; width:85.3%; background:var(--signal) }
+.ticks { display:flex; justify-content:space-between; height:10px; margin-bottom:18px }
+.ticks i { width:1px; background:var(--etch); height:5px }
+.ticks i:first-child,.ticks i:last-child,.ticks i:nth-child(6),.ticks i:nth-child(11) { height:10px }
+.plate dl { display:grid; grid-template-columns:auto 1fr; border-top:1px solid var(--metal) }
+.plate dt,.plate dd { padding:9px 0; border-bottom:1px solid var(--metal); font-size:.92rem }
+.plate dt { color:var(--panel-dim); font:600 .7rem/1.9 var(--mono); letter-spacing:.08em; text-transform:uppercase; padding-right:18px }
+.plate dd code { font-size:.9rem }
+.plate .ok { color:var(--signal); font:.72rem var(--mono); text-transform:uppercase; letter-spacing:.06em; margin-left:6px }
+.plate blockquote { margin:16px 0 0; border-left:3px solid var(--signal); padding:2px 0 2px 14px }
+.plate blockquote p { font-size:.95rem }
+.plate blockquote .legend { color:var(--panel-dim); display:block; margin-bottom:3px }
+.plate figcaption { display:flex; justify-content:space-between; gap:12px; margin-top:18px; padding-top:10px; border-top:2px solid var(--etch);
+  font:.72rem var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--panel-dim) }
+.plate figcaption b { color:var(--panel-ink); font-weight:600 }
+
+/* sections */
+section.part { border-top:1px solid var(--ink); padding:clamp(36px,6vw,64px) 0; scroll-margin-top:12px }
+.part-head { display:grid; gap:12px; margin-bottom:clamp(24px,4vw,40px) }
+.part-head p { color:var(--muted); max-width:60ch }
+.grid3,.grid2 { display:grid; gap:28px }
+.step { border-top:1px solid var(--line); padding-top:14px }
+.step-no { display:block; color:var(--accent); font-size:.85rem; font-weight:600; margin-bottom:12px }
+.step h3 { margin-bottom:8px }
+.step p,.mode p,.card p,.holds li { color:var(--muted); font-size:.98rem }
+.mode { border:1px solid var(--line); background:var(--field); border-radius:3px; padding:22px }
+.mode .serial { display:block; margin-bottom:12px }
+.mode h3 { margin-bottom:8px }
+.mode .note { margin-top:12px; padding-left:12px; border-left:3px solid var(--accent); color:var(--ink); font-size:.92rem }
+.later { margin-top:22px; color:var(--muted); font-size:.95rem }
+.later b { color:var(--ink); font-weight:600 }
+
+/* security */
+.holds { list-style:none; padding:0 }
+.holds li { border-top:1px solid var(--line); padding:13px 0 13px 28px; position:relative }
+.holds li::before { position:absolute; left:0; top:13px; font:600 .9rem var(--mono) }
+.yes li::before { content:"✓"; color:var(--action) }
+.no li::before { content:"!"; color:var(--danger) }
+.holds li b { color:var(--ink); font-weight:600 }
+.col h3 { display:flex; align-items:center; gap:10px; padding-bottom:12px }
+.col h3 .serial { color:inherit }
+.col.open h3 { color:var(--danger) }
+
+/* getting started */
+.card { border:1px solid var(--line); border-radius:3px; padding:clamp(20px,3vw,30px); background:var(--field); display:flex; flex-direction:column }
+.card.hosted { border-top:4px solid var(--action) }
+.card.self { border-top:4px solid var(--metal) }
+.card > .serial { margin-bottom:10px }
+.card > h3 { font-size:1.45rem; margin-bottom:8px }
+.card ol { list-style:none; padding:0; margin-top:18px; counter-reset:n }
+.card ol > li { counter-increment:n; position:relative; padding:14px 0 14px 34px; border-top:1px solid var(--line) }
+.card ol > li::before { content:counter(n, decimal-leading-zero); position:absolute; left:0; top:15px; font:600 .8rem var(--mono); color:var(--accent) }
+.card ol p { color:var(--ink); font-size:.97rem }
+.card ol p + p { color:var(--muted); font-size:.9rem; margin-top:6px }
+.card > p.muted { margin-top:12px; font-size:.92rem }
+.card .foot { margin-top:auto; padding-top:16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center }
+.card .foot a:not(.btn) { color:var(--action) }
+pre { margin-top:8px; padding:11px 13px; background:var(--ground); border-left:3px solid var(--accent); font-size:.82rem; line-height:1.6;
+  white-space:pre-wrap; overflow-wrap:anywhere; user-select:all }
+pre .c { color:var(--muted); user-select:none }
+.pending { display:inline-block; font:600 .68rem var(--mono); letter-spacing:.08em; text-transform:uppercase; padding:2px 6px; border:1px solid currentColor;
+  color:var(--accent); border-radius:2px; vertical-align:2px; margin-left:4px; white-space:nowrap }
+.platforms { margin-top:28px; display:grid; gap:0; border-top:1px solid var(--line) }
+.platforms div { display:grid; grid-template-columns:minmax(120px,180px) 1fr; gap:16px; padding:11px 0; border-bottom:1px solid var(--line); font-size:.95rem }
+.platforms dt { margin:0 }
+.platforms dd { color:var(--muted) }
+
+/* agent */
+.tools { margin-top:16px; color:var(--muted); font-size:.95rem }
+.tools code { color:var(--ink) }
+
+/* footer */
+footer { border-top:1px solid var(--ink); margin-top:20px; padding:22px 0 calc(34px + env(safe-area-inset-bottom)); font-size:.88rem; color:var(--muted) }
+footer .wrap { display:flex; flex-wrap:wrap; justify-content:space-between; gap:14px 28px }
+footer nav { display:flex; flex-wrap:wrap; gap:6px 18px }
+footer a { color:var(--ink) }
+
+@media (min-width:760px) {
+  .hero { grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:clamp(36px,6vw,80px) }
+  .grid3 { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .part-head.split { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:end; gap:40px }
+}
+@media (max-width:620px) {
+  .mast .wrap { flex-direction:column; align-items:flex-start; gap:6px }
+  .mast nav { justify-content:flex-start; margin-left:-10px }
+  .platforms div { grid-template-columns:1fr; gap:2px }
+}
+@media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto !important } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="mast">
+  <div class="wrap">
+    <a class="wordmark" href="/" aria-label="Secret Agent, home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Secret Agent</a>
+    <nav aria-label="Site">
+      <a href="#how">How it works</a>
+      <a href="#security">Security</a>
+      <a href="#start">Get started</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a class="btn small primary" href="/app/">Open the app</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap hero">
+    <div>
+      <p class="legend kicker">Open-source secret manager for AI coding agents</p>
+      <h1>Access with a time limit.</h1>
+      <p class="lede">The key lives on your phone. An agent gets a secret only for a lease you approve there: <strong>one secret, one session, for as long as you said.</strong> Where it can, the daemon makes the call itself, so the value never reaches the agent.</p>
+      <div class="actions">
+        <a class="btn primary" href="/app/">Open the app</a>
+        <a class="btn" href="#start">Get started</a>
+        <a class="btn" href="https://github.com/lightsoft-dev/secret-agent">Source on GitHub</a>
+      </div>
+      <p class="status">Early release. It works end to end on macOS with the phone app today. Read <a href="#security">what does not hold yet</a> before you trust it with production keys.</p>
+    </div>
+
+    <figure class="plate" aria-label="Example: an open lease on the key stripe.prod, 12 minutes 48 seconds left of 15 minutes">
+      <p class="legend"><span>Lease open</span><em>Example</em></p>
+      <div class="timer"><strong>12:48</strong><span>left of 15:00</span></div>
+      <div class="gauge" aria-hidden="true"><i></i></div>
+      <div class="ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <dl>
+        <dt>Key</dt><dd><code>stripe.prod</code></dd>
+        <dt>Computer</dt><dd>Atlas MacBook <span class="ok">keys match</span></dd>
+        <dt>Session</dt><dd>Claude Code <code>c7a2</code></dd>
+        <dt>Operation</dt><dd><code>http POST api.stripe.com</code></dd>
+      </dl>
+      <blockquote>
+        <span class="legend">Agent’s words</span>
+        <p>Refund order 4512, which was charged twice.</p>
+      </blockquote>
+      <figcaption><span>Value sent to the agent</span><b>None</b></figcaption>
+    </figure>
+  </div>
+
+  <section class="part" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="part-head">
+        <p class="legend">How it works</p>
+        <h2 id="how-title">The agent asks. Your phone decides. The lease runs out.</h2>
+      </div>
+      <div class="grid3">
+        <div class="step">
+          <span class="step-no">01</span>
+          <h3>The agent asks</h3>
+          <p>Through MCP or the command line, the agent names a key, what it wants to do with it, and why. The request reaches your phone through the hub, which relays it but cannot open a secret.</p>
+        </div>
+        <div class="step">
+          <span class="step-no">02</span>
+          <h3>Your phone decides</h3>
+          <p>It shows which computer is asking, checked against the keys you paired, the agent session, the operation and the destination. The agent’s reason is marked as the agent’s words. Allow one use, 15 minutes, an hour or the key’s maximum, or refuse.</p>
+        </div>
+        <div class="step">
+          <span class="step-no">03</span>
+          <h3>The lease runs out</h3>
+          <p>A lease covers one secret, one computer, one agent session, one mode and one target. It ends on time, after its uses, when the agent process exits, or when you revoke it from the phone or the computer. Then the agent has to ask again.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="modes" aria-labelledby="modes-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">Using a secret</p>
+          <h2 id="modes-title">Two ways an agent uses a key.</h2>
+        </div>
+        <p>A key’s policy (allowed hosts and modes, the credential header, the longest lease) is sealed into its ciphertext with the value, so the hub cannot change it.</p>
+      </div>
+      <div class="grid2">
+        <article class="mode">
+          <span class="serial"><code>secret-agent http</code> · MCP <code>http_request</code></span>
+          <h3>The daemon makes the call</h3>
+          <p>The daemon on your computer adds the credential and sends the HTTPS request itself. The agent gets the response with the value redacted, and never sees the key. It goes only to the hosts the key allows, only over HTTPS, and redirects are not followed.</p>
+        </article>
+        <article class="mode">
+          <span class="serial"><code>secret-agent run</code> · MCP <code>run_command</code></span>
+          <h3>A command gets the value</h3>
+          <p>For a tool that needs the value itself, the daemon puts it in that command’s environment and masks it in the output.</p>
+          <p class="note">The command does see the value. Use the HTTP mode when you can.</p>
+        </article>
+      </div>
+      <p class="later"><b>Not built yet:</b> SSH signing, filling a password in the browser, shared vaults with two-person approval, and encrypted secret names.</p>
+    </div>
+  </section>
+
+  <section class="part" id="security" aria-labelledby="security-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">Security model</p>
+          <h2 id="security-title">What holds today, and what does not yet.</h2>
+        </div>
+        <p>Your phone holds the vault key and signs every lease. The hub relays ciphertext between your phone and your computers. Both lists come from the project’s README and change with it.</p>
+      </div>
+      <div class="grid2">
+        <div class="col">
+          <h3><span class="serial">Holds</span></h3>
+          <ul class="holds yes">
+            <li><b>The hub cannot read a value, forge a lease, stretch one, or send one to another computer.</b> The phone seals each value to the asking computer’s key and signs the lease. The daemon checks both.</li>
+            <li><b>Policy cannot be changed on the way.</b> It is bound into the secret’s ciphertext. A key that names no hosts may go to any host, and the phone says so on every request for it.</li>
+            <li><b>A synced passkey is not enough to open the vault.</b> The vault key is sealed to a key this browser cannot export, and under a key the passkey releases only after the phone’s unlock.</li>
+            <li><b>A self-hosted hub can add a second check.</b> Started with <code>--admit</code>, it keeps a new computer out, even after the phone approves it, until the hub’s admin admits it.</li>
+            <li><b>Redirects are not followed,</b> and a secret is sent only over HTTPS.</li>
+          </ul>
+        </div>
+        <div class="col open">
+          <h3><span class="serial">Does not hold yet</span></h3>
+          <ul class="holds no">
+            <li><b>The browser, not the phone’s secure chip, protects the phone app’s device key.</b> And the app is only as trustworthy as whoever serves it: on secret-agent.dev, that is the hub. Native apps will close both gaps.</li>
+            <li><b>The daemon runs as your user,</b> so an agent running as you can read its key file. A separate service account is planned.</li>
+            <li><b>The hub sees secret names and policy in plaintext.</b> Values stay encrypted. The self-hosted hub speaks plain HTTP: put it behind HTTPS.</li>
+            <li><b>Testing is still thin.</b> The phone app has been tested in Chrome, not yet on a real phone. The computer side has not been tested on Linux yet.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="start" aria-labelledby="start-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">Get started</p>
+          <h2 id="start-title">Use our hub, or run your own.</h2>
+        </div>
+        <p>Both use the same phone app and the same computer side. Prebuilt downloads, an install script and a Docker image are in preparation. For now, the computer side and the hub build from source with Rust (<code>cargo</code>).</p>
+      </div>
+      <div class="grid2">
+        <article class="card hosted" aria-labelledby="hosted-title">
+          <span class="serial">Hosted · secret-agent.dev</span>
+          <h3 id="hosted-title">Use secret-agent.dev</h3>
+          <p>The hub runs on Cloudflare. You run only the computer side.</p>
+          <ol>
+            <li>
+              <p>On your phone, open <a href="/app/">secret-agent.dev/app</a> and add it to the home screen. Create a vault and write down the recovery code.</p>
+            </li>
+            <li>
+              <p>On your computer, install the command line tool.</p>
+<pre>cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent</pre>
+            </li>
+            <li>
+              <p>Pair the computer. It shows a code; on the phone, open the device roster and scan it.</p>
+<pre>secret-agent pair</pre>
+            </li>
+            <li>
+              <p>Add a key. It is sealed on this computer and stored once you confirm it on the phone.</p>
+<pre>printf %s "$GITHUB_TOKEN" | secret-agent add github --hosts api.github.com</pre>
+            </li>
+            <li>
+              <p>Use it. Your phone asks; the daemon makes the call.</p>
+<pre>secret-agent http --secret github --reason "List my repos" https://api.github.com/user/repos</pre>
+            </li>
+          </ol>
+          <div class="foot"><a class="btn primary" href="/app/">Open the app</a></div>
+        </article>
+
+        <article class="card self" aria-labelledby="self-title">
+          <span class="serial">Self-hosted · AGPL-3.0</span>
+          <h3 id="self-title">Run your own hub</h3>
+          <p>The same protocol as a single Rust binary with SQLite, on a machine you manage.</p>
+          <ol>
+            <li>
+              <p>Install the hub and the command line tool.</p>
+<pre>cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent-hub
+cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent</pre>
+            </li>
+            <li>
+              <p>Start the hub. <code>--admit</code> keeps new computers out until you admit them.</p>
+<pre>secret-agent-hub --listen 127.0.0.1:8787 --db hub.db --admit</pre>
+            </li>
+            <li>
+              <p>Put it behind HTTPS: a reverse proxy, a tunnel, or Tailscale’s HTTPS.</p>
+              <p>The hub speaks plain HTTP, and the phone app needs HTTPS.</p>
+            </li>
+            <li>
+              <p>On the phone, configure the hub address when you create the vault. Then pair the computer and admit it on the hub’s host.</p>
+<pre>secret-agent pair --hub https://hub.example.com
+secret-agent-hub devices --db hub.db
+secret-agent-hub admit ID --db hub.db</pre>
+              <p>The phone app is only as trustworthy as whoever serves it. For real secrets, serve <code>pwa/</code> yourself, somewhere other than the hub.</p>
+            </li>
+          </ol>
+          <p class="muted">A self-hosted hub sends no push notifications yet: requests appear while the phone app is open.</p>
+          <p class="muted">Release binaries, a Docker image, and push for self-hosted hubs <span class="pending">In preparation</span></p>
+          <div class="foot"><a class="btn" href="https://github.com/lightsoft-dev/secret-agent#try-it">Self-hosting in the README</a></div>
+        </article>
+      </div>
+
+      <dl class="platforms" aria-label="Platforms">
+        <div><dt>Computer</dt><dd>macOS. Linux builds but has not been tested yet.</dd></div>
+        <div><dt>Phone</dt><dd>The web app on iPhone or Android, added to the home screen.</dd></div>
+        <div><dt>Native apps</dt><dd>An iPhone app with keys in the Secure Enclave, and a signed Mac menu bar app. <span class="pending">In preparation</span></dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="part" id="agent" aria-labelledby="agent-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">For coding agents</p>
+          <h2 id="agent-title">Connect your agent over MCP.</h2>
+        </div>
+        <p>The command line tool is also an MCP server. Add it to your agent once it is paired. If your agent does not find the command, give it the full path (<code>cargo</code> installs to <code>~/.cargo/bin</code>).</p>
+      </div>
+      <div class="grid2">
+        <div>
+          <h3>Claude Code</h3>
+<pre>claude mcp add secret-agent -- secret-agent mcp</pre>
+        </div>
+        <div>
+          <h3>Other MCP clients</h3>
+<pre>{
+  "mcpServers": {
+    "secret-agent": {
+      "command": "secret-agent",
+      "args": ["mcp"]
+    }
+  }
+}</pre>
+        </div>
+      </div>
+      <p class="tools">Tools it offers: <code>list_secrets</code> (names, modes and hosts, never values), <code>http_request</code>, <code>run_command</code> and <code>lease_status</code>.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Secret Agent is a working name. © 2026 the secret-agent contributors.</span>
+    <nav aria-label="Project">
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/LICENSE">Apache-2.0</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/hub/LICENSE">AGPL-3.0 (hub)</a>
+      <a href="/app/">Open the app</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
