@@ -530,11 +530,11 @@ footer a { color:var(--ink) }
             </li>
             <li>
               <p>Add a key. It is sealed on this computer and stored once you confirm it on the phone.</p>
-<pre>printf %s "$GITHUB_TOKEN" | secret-agent add github --hosts api.github.com</pre>
+<pre>printf %s "$STRIPE_SECRET_KEY" | secret-agent add stripe.prod --hosts api.stripe.com</pre>
             </li>
             <li>
               <p>Use it. Your phone asks; the daemon makes the call.</p>
-<pre>secret-agent http --secret github --reason "List my repos" https://api.github.com/user/repos</pre>
+<pre>secret-agent http --secret stripe.prod --reason "Check the balance" https://api.stripe.com/v1/balance</pre>
             </li>
           </ol>
           <div class="foot"><a class="btn primary" href="/app/">Open the app</a></div>
