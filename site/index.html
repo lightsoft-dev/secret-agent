@@ -15,10 +15,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Secret Agent · secrets for AI coding agents, approved on your phone</title>
-<meta name="description" content="An open-source secret manager for AI coding agents. The key lives on your phone; an agent gets a time-boxed lease you approve there, and where it can, the daemon makes the call so the value never reaches the agent.">
-<meta property="og:title" content="Secret Agent: access with a time limit">
-<meta property="og:description" content="Secrets for AI coding agents, approved on your phone, for one session and a set time.">
+<title>Secret Agent · let AI agents use your passwords and API keys, safely</title>
+<meta name="description" content="An open-source secret manager for AI coding agents. Agents use your passwords, API keys and tokens only under a lease you approve on your phone, and for API calls the daemon adds the key itself, so the value never reaches the agent.">
+<meta property="og:title" content="Secret Agent: let AI agents use your passwords and API keys, safely">
+<meta property="og:description" content="Approve each use on your phone, for one session and a set time. For API calls the agent gets the result, never the secret.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://secret-agent.dev/">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2ed">
@@ -75,16 +75,18 @@ code { font-size:.88em }
 .actions { display:flex; flex-wrap:wrap; gap:10px }
 
 /* hero */
-.hero { display:flex; flex-direction:column; padding:clamp(32px,5vw,64px) 0 clamp(44px,7vw,80px) }
-.hero h1 { font-size:clamp(2.6rem,5.4vw,4.1rem) }
-/* One column: the stage comes right after the opening lines, then the buttons. */
+.hero { display:flex; flex-direction:column; align-items:center; text-align:center; padding:clamp(24px,3vw,32px) 0 clamp(44px,7vw,80px) }
+.hero h1 { font-size:clamp(2.3rem,4.3vw,3.25rem); max-width:22ch }
+.hero h1 em { font-style:normal; color:var(--accent) }
+/* Centred. On a phone the stage follows the opening lines; on wider screens the buttons come first. */
 .hero-copy { display:contents }
-.hero .stage-wrap { order:1; margin-bottom:30px; max-width:760px }
-.hero .actions { order:2 }
-.hero .status { order:3 }
-.kicker { display:flex; align-items:center; gap:10px; margin-bottom:18px }
+.hero .stage-wrap { order:1; width:100%; max-width:880px; margin:0 0 30px; text-align:left }
+.hero .actions { order:2; justify-content:center }
+.hero .points { order:3 }
+.hero .status { order:4; margin-inline:auto }
+.kicker { display:flex; align-items:center; justify-content:center; gap:10px; margin-bottom:14px }
 .kicker::before { content:""; width:20px; height:2px; background:var(--accent); flex:none }
-.lede { font-size:clamp(1.05rem,1.6vw,1.25rem); color:var(--muted); max-width:46ch; margin:22px 0 28px }
+.lede { font-size:clamp(1.05rem,1.5vw,1.15rem); color:var(--muted); max-width:66ch; margin:16px auto 22px }
 .lede strong { color:var(--ink); font-weight:600 }
 .status { margin-top:22px; font-size:.9rem; color:var(--muted); max-width:52ch }
 .status a { color:var(--action) }
@@ -92,13 +94,13 @@ code { font-size:.88em }
 /* The stage: a computer asks, the phone decides, a lease comes back. CSS only, no script.
    One 12 s loop; every part keys off the same clock. Without motion it shows the end state. */
 .stage-wrap { container-type:inline-size; min-width:0 }
-.stage { margin:0; display:grid; grid-template-columns:minmax(0,1fr) 112px 196px; align-items:center }
+.stage { margin:0; display:grid; grid-template-columns:minmax(0,1fr) 128px 196px; align-items:center }
 .computer { background:var(--panel); color:var(--panel-ink); border-radius:8px; overflow:hidden; box-shadow:0 0 0 1px var(--metal) }
 .computer .bar { display:flex; align-items:center; gap:6px; padding:8px 11px; border-bottom:1px solid var(--metal);
   font:600 .6rem var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--panel-dim) }
 .computer .bar i { width:8px; height:8px; border-radius:50%; background:var(--metal); flex:none }
 .computer .bar span { margin-left:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.term { padding:12px 13px 10px; font:.7rem/1.75 var(--mono); min-height:226px }
+.term { padding:12px 13px 10px; font:.7rem/1.75 var(--mono); min-height:206px }
 .term div { white-space:pre-wrap; padding-left:8ch; text-indent:-8ch }
 .term .who { display:inline-block; width:8ch; text-indent:0; color:var(--panel-dim) }
 .term div.cont { text-indent:0 }
@@ -108,7 +110,9 @@ code { font-size:.88em }
 .term .said { color:var(--signal) }
 .computer .tally { display:flex; justify-content:space-between; gap:10px; border-top:1px solid var(--metal); padding:8px 13px;
   font:600 .6rem var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--panel-dim) }
-.computer .tally b { color:var(--signal) }
+.computer .tally { font-size:.66rem; padding:9px 13px }
+.computer .tally b { background:var(--signal); color:var(--panel); padding:1px 8px; border-radius:2px }
+@container (min-width: 760px) { .term { font-size:.76rem } }
 
 .wire { position:relative; height:150px }
 .lane { position:absolute; left:8px; right:8px; border-top:2px solid currentColor; color:var(--muted) }
@@ -129,7 +133,7 @@ code { font-size:.88em }
 .back .packet { background:var(--action) }
 
 .phone { justify-self:end; width:196px; background:#0e1112; border-radius:30px; padding:7px; box-shadow:0 0 0 1px var(--metal) }
-.screen { position:relative; height:392px; border-radius:24px; overflow:hidden; background:var(--ground); color:var(--ink) }
+.screen { position:relative; height:356px; border-radius:24px; overflow:hidden; background:var(--ground); color:var(--ink) }
 .screen::before { content:""; position:absolute; top:7px; left:50%; width:56px; height:15px; margin-left:-28px; border-radius:9px; background:#0e1112; z-index:1 }
 .scr { position:absolute; inset:0; padding:32px 13px 14px; display:flex; flex-direction:column; gap:8px; font-size:.7rem; line-height:1.35 }
 .p-legend { display:flex; align-items:center; gap:6px; font:600 .55rem var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--accent) }
@@ -227,6 +231,11 @@ code { font-size:.88em }
   .beats li { font-size:.74rem }
 }
 
+.points { list-style:none; padding:0; margin:30px 0 0; width:100%; max-width:880px; display:grid; gap:18px; text-align:left }
+.points li { border-top:2px solid var(--ink); padding-top:12px; color:var(--muted); font-size:.95rem }
+.points b { display:block; color:var(--ink); font-size:1.02rem; letter-spacing:-.01em; margin-bottom:4px }
+@media (min-width:700px) { .points { grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px } }
+
 /* sections */
 section.part { border-top:1px solid var(--ink); padding:clamp(36px,6vw,64px) 0; scroll-margin-top:12px }
 .part-head { display:grid; gap:12px; margin-bottom:clamp(24px,4vw,40px) }
@@ -293,15 +302,15 @@ footer a { color:var(--ink) }
   .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .part-head.split { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:end; gap:40px }
 }
-@media (min-width:1020px) {
-  .hero { display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); gap:clamp(36px,5vw,64px); align-items:center }
-  .hero-copy { display:block }
-  .hero .stage-wrap { margin-bottom:0; max-width:none }
+@media (min-width:700px) {
+  .hero .actions { order:1 }
+  .hero .stage-wrap { order:2; margin:26px 0 0 }
 }
 @media (max-width:620px) {
   .mast .wrap { flex-direction:column; align-items:flex-start; gap:6px }
   .mast nav { justify-content:flex-start; margin-left:-10px }
   .platforms div { grid-template-columns:1fr; gap:2px }
+  .kicker::before { display:none }
 }
 @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto !important } }
 </style>
@@ -326,8 +335,8 @@ footer a { color:var(--ink) }
   <div class="wrap hero">
     <div class="hero-copy">
       <p class="legend kicker">Open-source secret manager for AI coding agents</p>
-      <h1>Access with a time limit.</h1>
-      <p class="lede">The key lives on your phone. An agent gets a secret only for a lease you approve there: <strong>one secret, one session, for as long as you said.</strong> Where it can, the daemon makes the call itself, so the value never reaches the agent.</p>
+      <h1>Let AI agents use your passwords and API keys, <em>safely.</em></h1>
+      <p class="lede">Your phone approves each use, for one session and a set time. For API calls the daemon adds the key and sends the request itself, so <strong>the agent gets the result, never the secret.</strong></p>
       <div class="actions">
         <a class="btn primary" href="/app/">Open the app</a>
         <a class="btn" href="#start">Get started</a>
@@ -398,10 +407,16 @@ footer a { color:var(--ink) }
         <ol class="beats" aria-hidden="true">
           <li class="b1"><b>01</b>The agent asks</li>
           <li class="b2"><b>02</b>Your phone decides</li>
-          <li class="b3"><b>03</b>The daemon makes the call</li>
+          <li class="b3"><b>03</b>The agent gets the result, not the key</li>
         </ol>
       </figure>
     </div>
+
+    <ul class="points" aria-label="Why it is safe">
+      <li><b>The keys stay on your phone.</b>The phone holds the vault key and seals each value to the computer that asked. The hub keeps values only as ciphertext and cannot open one.</li>
+      <li><b>Every use is approved, and runs out.</b>You see which computer and session is asking, for what and why. Allow one use or a lease that ends on time, after its uses, or with the session.</li>
+      <li><b>For API calls, the secret never reaches the agent.</b>The daemon adds the key and makes the request itself, only to the hosts the key allows, and redacts the value from the response the agent gets.</li>
+    </ul>
   </div>
 
   <section class="part" id="how" aria-labelledby="how-title">
