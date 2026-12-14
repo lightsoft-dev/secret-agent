@@ -1,6 +1,8 @@
 # Response headers for the website on Cloudflare (Workers static assets).
 # Only the page at / : the phone app under /app/ keeps its own headers.
+# The page has no scripts of its own. The one script allowed is Cloudflare Web
+# Analytics, which the secret-agent.dev zone injects; drop it here if that is turned off.
 /
-  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
