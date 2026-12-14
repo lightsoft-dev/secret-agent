@@ -1,13 +1,16 @@
 # secret-agent hub on Cloudflare
 
-The same hub as `hub/` (same protocol, same clients), as a Worker with one Durable Object per vault (SQLite storage). It also serves the phone app at `/app/` and the website (`site/`) at `/`.
+The same hub as `hub/` (same protocol, same clients), as a Worker with one Durable Object per vault (SQLite storage). It also serves the phone app at `/app/`, the website (`site/`) at `/`, and the command line installer at `/install.sh` with the builds it downloads at `/dl/`.
 
 ```
 pnpm install            # or use a global wrangler
+pnpm run downloads      # build the CLI for /dl/ (on a Mac, with rustup and Docker; clean tree)
 pnpm dev                # local, at http://127.0.0.1:8787
 wrangler login
 pnpm run deploy         # https://secret-agent-hub.<your-subdomain>.workers.dev (plain `pnpm deploy` is a pnpm command)
 ```
+
+`pnpm run deploy` stops if `downloads/` is missing, so that `install.sh` never points at builds that are not there. To deploy a copy without them, run `pnpm build && pnpm exec wrangler deploy`.
 
 Check a hub with the project's end-to-end test (from the repository root, after `cargo build`):
 

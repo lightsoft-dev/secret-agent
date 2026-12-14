@@ -9,7 +9,9 @@
   are separate and stay as they are.
 
   Keep every claim here in line with README.md: what holds, what does not hold yet, and
-  what is not built. Do not link a download or an install script before it exists.
+  what is not built. The install script (site/install.sh) and the builds it downloads
+  (/dl/, from hub-cf/build-downloads.sh) are served by this site; do not link any other
+  download before it exists.
 -->
 <html lang="en">
 <head>
@@ -75,7 +77,7 @@ code { font-size:.88em }
 .actions { display:flex; flex-wrap:wrap; gap:10px }
 
 /* hero */
-.hero { display:flex; flex-direction:column; align-items:center; text-align:center; padding:clamp(24px,3vw,32px) 0 clamp(44px,7vw,80px) }
+.hero { display:flex; flex-direction:column; align-items:center; text-align:center; padding:clamp(32px,4vw,48px) 0 clamp(44px,7vw,80px) }
 .hero h1 { font-size:clamp(2.3rem,4.3vw,3.25rem); max-width:22ch }
 .hero h1 em { font-style:normal; color:var(--accent) }
 /* Centred. On a phone the stage follows the opening lines; on wider screens the buttons come first. */
@@ -84,8 +86,6 @@ code { font-size:.88em }
 .hero .actions { order:2; justify-content:center }
 .hero .points { order:3 }
 .hero .status { order:4; margin-inline:auto }
-.kicker { display:flex; align-items:center; justify-content:center; gap:10px; margin-bottom:14px }
-.kicker::before { content:""; width:20px; height:2px; background:var(--accent); flex:none }
 .lede { font-size:clamp(1.05rem,1.5vw,1.15rem); color:var(--muted); max-width:66ch; margin:16px auto 22px }
 .lede strong { color:var(--ink); font-weight:600 }
 .status { margin-top:22px; font-size:.9rem; color:var(--muted); max-width:52ch }
@@ -310,7 +310,6 @@ footer a { color:var(--ink) }
   .mast .wrap { flex-direction:column; align-items:flex-start; gap:6px }
   .mast nav { justify-content:flex-start; margin-left:-10px }
   .platforms div { grid-template-columns:1fr; gap:2px }
-  .kicker::before { display:none }
 }
 @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto !important } }
 </style>
@@ -334,7 +333,6 @@ footer a { color:var(--ink) }
 <main id="main">
   <div class="wrap hero">
     <div class="hero-copy">
-      <p class="legend kicker">Open-source secret manager for AI coding agents</p>
       <h1>Let AI agents use your passwords and API keys, <em>safely.</em></h1>
       <p class="lede">Your phone approves each use, for one session and a set time. For API calls the daemon adds the key and sends the request itself, so <strong>the agent gets the result, never the secret.</strong></p>
       <div class="actions">
@@ -509,22 +507,22 @@ footer a { color:var(--ink) }
       <div class="part-head split">
         <div>
           <p class="legend">Get started</p>
-          <h2 id="start-title">Use our hub, or run your own.</h2>
+          <h2 id="start-title">Use the cloud, or run your own hub.</h2>
         </div>
-        <p>Both use the same phone app and the same computer side. Prebuilt downloads, an install script and a Docker image are in preparation. For now, the computer side and the hub build from source with Rust (<code>cargo</code>).</p>
+        <p>Both use the same phone app and the same command line tool. With the cloud, the hub runs on secret-agent.dev and one command installs the computer side: nothing to build, nothing to set up on GitHub.</p>
       </div>
       <div class="grid2">
         <article class="card hosted" aria-labelledby="hosted-title">
-          <span class="serial">Hosted · secret-agent.dev</span>
-          <h3 id="hosted-title">Use secret-agent.dev</h3>
-          <p>The hub runs on Cloudflare. You run only the computer side.</p>
+          <span class="serial">Cloud · secret-agent.dev</span>
+          <h3 id="hosted-title">Use the cloud service</h3>
+          <p>We run the hub on Cloudflare. You add the app to your phone and install one command on your computer.</p>
           <ol>
             <li>
               <p>On your phone, open <a href="/app/">secret-agent.dev/app</a> and add it to the home screen. Create a vault and write down the recovery code.</p>
             </li>
             <li>
-              <p>On your computer, install the command line tool.</p>
-<pre>cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent</pre>
+              <p>On your computer, install the command line tool. The script downloads the build for your computer, checks it, and puts it in <code>~/.local/bin</code>. <a href="/install.sh">Read it first</a>.</p>
+<pre>curl -fsSL https://secret-agent.dev/install.sh | sh</pre>
             </li>
             <li>
               <p>Pair the computer. It shows a code; on the phone, open the device roster and scan it.</p>
@@ -548,9 +546,9 @@ footer a { color:var(--ink) }
           <p>The same protocol as a single Rust binary with SQLite, on a machine you manage.</p>
           <ol>
             <li>
-              <p>Install the hub and the command line tool.</p>
-<pre>cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent-hub
-cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent</pre>
+              <p>Install the command line tool, and build the hub from source with Rust.</p>
+<pre>curl -fsSL https://secret-agent.dev/install.sh | sh
+cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent-hub</pre>
             </li>
             <li>
               <p>Start the hub. <code>--admit</code> keeps new computers out until you admit them.</p>
@@ -569,13 +567,13 @@ secret-agent-hub admit ID --db hub.db</pre>
             </li>
           </ol>
           <p class="muted">A self-hosted hub sends no push notifications yet: requests appear while the phone app is open.</p>
-          <p class="muted">Release binaries, a Docker image, and push for self-hosted hubs <span class="pending">In preparation</span></p>
+          <p class="muted">A prebuilt hub, a Docker image, and push for self-hosted hubs <span class="pending">In preparation</span></p>
           <div class="foot"><a class="btn" href="https://github.com/lightsoft-dev/secret-agent#try-it">Self-hosting in the README</a></div>
         </article>
       </div>
 
       <dl class="platforms" aria-label="Platforms">
-        <div><dt>Computer</dt><dd>macOS. Linux builds but has not been tested yet.</dd></div>
+        <div><dt>Computer</dt><dd>macOS on Apple silicon and Intel. Linux (x86_64 and arm64) installs too but has not been tested yet.</dd></div>
         <div><dt>Phone</dt><dd>The web app on iPhone or Android, added to the home screen.</dd></div>
         <div><dt>Native apps</dt><dd>An iPhone app with keys in the Secure Enclave, and a signed Mac menu bar app. <span class="pending">In preparation</span></dd></div>
       </dl>
@@ -589,7 +587,7 @@ secret-agent-hub admit ID --db hub.db</pre>
           <p class="legend">For coding agents</p>
           <h2 id="agent-title">Connect your agent over MCP.</h2>
         </div>
-        <p>The command line tool is also an MCP server. Add it to your agent once it is paired. If your agent does not find the command, give it the full path (<code>cargo</code> installs to <code>~/.cargo/bin</code>).</p>
+        <p>The command line tool is also an MCP server. Add it to your agent once it is paired. If your agent does not find the command, give it the full path: the installer puts it in <code>~/.local/bin</code> (in a JSON file, write out your home folder instead of <code>~</code>).</p>
       </div>
       <div class="grid2">
         <div>
