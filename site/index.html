@@ -75,7 +75,13 @@ code { font-size:.88em }
 .actions { display:flex; flex-wrap:wrap; gap:10px }
 
 /* hero */
-.hero { display:grid; gap:40px; padding:clamp(40px,7vw,84px) 0 clamp(44px,7vw,80px); align-items:center }
+.hero { display:flex; flex-direction:column; padding:clamp(32px,5vw,64px) 0 clamp(44px,7vw,80px) }
+.hero h1 { font-size:clamp(2.6rem,5.4vw,4.1rem) }
+/* One column: the stage comes right after the opening lines, then the buttons. */
+.hero-copy { display:contents }
+.hero .stage-wrap { order:1; margin-bottom:30px; max-width:760px }
+.hero .actions { order:2 }
+.hero .status { order:3 }
 .kicker { display:flex; align-items:center; gap:10px; margin-bottom:18px }
 .kicker::before { content:""; width:20px; height:2px; background:var(--accent); flex:none }
 .lede { font-size:clamp(1.05rem,1.6vw,1.25rem); color:var(--muted); max-width:46ch; margin:22px 0 28px }
@@ -83,31 +89,143 @@ code { font-size:.88em }
 .status { margin-top:22px; font-size:.9rem; color:var(--muted); max-width:52ch }
 .status a { color:var(--action) }
 
-/* the lease plate: an illustration, styled like the phone app's gate panel */
-.plate { background:var(--panel); color:var(--panel-ink); padding:clamp(20px,3.4vw,30px); border-radius:3px; margin:0 }
-.plate .legend { color:var(--signal); display:flex; align-items:center; justify-content:space-between; gap:10px }
-.plate .legend span { display:flex; align-items:center; gap:8px }
-.plate .legend span::before { content:""; width:8px; height:8px; background:var(--signal) }
-.plate .legend em { font-style:normal; color:var(--panel-dim) }
-.timer { display:flex; align-items:baseline; gap:12px; margin:20px 0 10px }
-.timer strong { font-size:clamp(3.2rem,8vw,4.6rem); font-weight:500; letter-spacing:-.08em; line-height:1; color:var(--signal) }
-.timer span { color:var(--panel-dim); font-size:.9rem }
-.gauge { height:6px; background:var(--metal) }
-.gauge i { display:block; height:100%; width:85.3%; background:var(--signal) }
-.ticks { display:flex; justify-content:space-between; height:10px; margin-bottom:18px }
-.ticks i { width:1px; background:var(--etch); height:5px }
-.ticks i:first-child,.ticks i:last-child,.ticks i:nth-child(6),.ticks i:nth-child(11) { height:10px }
-.plate dl { display:grid; grid-template-columns:auto 1fr; border-top:1px solid var(--metal) }
-.plate dt,.plate dd { padding:9px 0; border-bottom:1px solid var(--metal); font-size:.92rem }
-.plate dt { color:var(--panel-dim); font:600 .7rem/1.9 var(--mono); letter-spacing:.08em; text-transform:uppercase; padding-right:18px }
-.plate dd code { font-size:.9rem }
-.plate .ok { color:var(--signal); font:.72rem var(--mono); text-transform:uppercase; letter-spacing:.06em; margin-left:6px }
-.plate blockquote { margin:16px 0 0; border-left:3px solid var(--signal); padding:2px 0 2px 14px }
-.plate blockquote p { font-size:.95rem }
-.plate blockquote .legend { color:var(--panel-dim); display:block; margin-bottom:3px }
-.plate figcaption { display:flex; justify-content:space-between; gap:12px; margin-top:18px; padding-top:10px; border-top:2px solid var(--etch);
-  font:.72rem var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--panel-dim) }
-.plate figcaption b { color:var(--panel-ink); font-weight:600 }
+/* The stage: a computer asks, the phone decides, a lease comes back. CSS only, no script.
+   One 12 s loop; every part keys off the same clock. Without motion it shows the end state. */
+.stage-wrap { container-type:inline-size; min-width:0 }
+.stage { margin:0; display:grid; grid-template-columns:minmax(0,1fr) 112px 196px; align-items:center }
+.computer { background:var(--panel); color:var(--panel-ink); border-radius:8px; overflow:hidden; box-shadow:0 0 0 1px var(--metal) }
+.computer .bar { display:flex; align-items:center; gap:6px; padding:8px 11px; border-bottom:1px solid var(--metal);
+  font:600 .6rem var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--panel-dim) }
+.computer .bar i { width:8px; height:8px; border-radius:50%; background:var(--metal); flex:none }
+.computer .bar span { margin-left:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.term { padding:12px 13px 10px; font:.7rem/1.75 var(--mono); min-height:226px }
+.term div { white-space:pre-wrap; padding-left:8ch; text-indent:-8ch }
+.term .who { display:inline-block; width:8ch; text-indent:0; color:var(--panel-dim) }
+.term div.cont { text-indent:0 }
+.term .who.agent { color:var(--signal) }
+.term .who.daemon { color:#adbaff }
+.term .ok { color:#adbaff }
+.term .said { color:var(--signal) }
+.computer .tally { display:flex; justify-content:space-between; gap:10px; border-top:1px solid var(--metal); padding:8px 13px;
+  font:600 .6rem var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--panel-dim) }
+.computer .tally b { color:var(--signal) }
+
+.wire { position:relative; height:150px }
+.lane { position:absolute; left:8px; right:8px; border-top:2px solid currentColor; color:var(--muted) }
+.lane.req { top:40px }
+.lane.back { bottom:40px }
+.lane::after { content:""; position:absolute; top:-6px; border-block:5px solid transparent }
+.lane.req::after { right:-2px; border-left:8px solid currentColor }
+.lane.back::after { left:-2px; border-right:8px solid currentColor }
+.lane span { position:absolute; left:-8px; right:-8px; text-align:center; font:600 .6rem var(--mono); letter-spacing:.05em;
+  text-transform:uppercase; color:var(--muted); white-space:nowrap }
+.lane.req span { bottom:6px }
+.lane.back span { top:6px }
+.hub { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); border:1px solid var(--ink); background:var(--ground);
+  padding:2px 7px; font:600 .58rem/1.5 var(--mono); letter-spacing:.08em; text-transform:uppercase; text-align:center }
+.hub small { display:block; font-size:.5rem; letter-spacing:.04em; color:var(--muted); text-transform:none }
+.packet { position:absolute; width:12px; height:12px; top:-7px; left:0; opacity:0 }
+.req .packet { background:var(--accent) }
+.back .packet { background:var(--action) }
+
+.phone { justify-self:end; width:196px; background:#0e1112; border-radius:30px; padding:7px; box-shadow:0 0 0 1px var(--metal) }
+.screen { position:relative; height:392px; border-radius:24px; overflow:hidden; background:var(--ground); color:var(--ink) }
+.screen::before { content:""; position:absolute; top:7px; left:50%; width:56px; height:15px; margin-left:-28px; border-radius:9px; background:#0e1112; z-index:1 }
+.scr { position:absolute; inset:0; padding:32px 13px 14px; display:flex; flex-direction:column; gap:8px; font-size:.7rem; line-height:1.35 }
+.p-legend { display:flex; align-items:center; gap:6px; font:600 .55rem var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--accent) }
+.p-legend::before { content:""; width:6px; height:6px; background:currentColor }
+.p-title { font-size:.95rem; font-weight:600; letter-spacing:-.02em; line-height:1.15 }
+.p-title code { font-size:.86rem }
+.p-rows { display:grid; grid-template-columns:auto 1fr; border-top:1px solid var(--line) }
+.p-rows dt,.p-rows dd { padding:3px 0; border-bottom:1px solid var(--line) }
+.p-rows dt { font:600 .5rem/1.9 var(--mono); letter-spacing:.07em; text-transform:uppercase; color:var(--muted); padding-right:8px }
+.p-rows dd { font:.6rem/1.65 var(--mono) }
+.p-quote { border-left:2px solid var(--accent); padding-left:8px; font-size:.66rem }
+.p-quote span { display:block; font:600 .5rem/1.7 var(--mono); letter-spacing:.07em; text-transform:uppercase; color:var(--muted) }
+.p-chips { display:flex; gap:4px }
+.p-chips span { flex:1; text-align:center; border:1px solid var(--line); border-radius:2px; padding:4px 0; font-size:.6rem; font-weight:600 }
+.p-chips .on { border:2px solid var(--action); color:var(--action); padding:3px 0 }
+.p-grant,.p-end { display:block; text-align:center; border-radius:2px; padding:8px 0; font-size:.68rem; font-weight:600 }
+.p-grant { background:var(--action); color:var(--action-ink); margin-top:auto }
+.p-refuse { text-align:center; color:var(--danger); font-size:.62rem; font-weight:600 }
+.p-count { font:500 3rem/1 var(--mono); letter-spacing:-.08em; margin-top:6px }
+.p-key { font:600 1.05rem var(--mono); letter-spacing:-.03em; margin-top:4px }
+.p-sub { color:var(--muted); font-size:.64rem }
+.p-gauge { height:5px; background:var(--line); margin-top:4px }
+.p-gauge i { display:block; height:100%; width:88%; background:var(--accent) }
+.p-scale { display:flex; justify-content:space-between; font:.52rem var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+.p-end { border:1px solid var(--danger); color:var(--danger); margin-top:auto }
+.idle,.ask { opacity:0 }
+
+.beats { grid-column:1 / -1; list-style:none; padding:0; margin:18px 0 0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.beats li { border-top:2px solid var(--accent); padding-top:7px; font-size:.82rem; font-weight:600; line-height:1.3 }
+.beats b { display:block; font:600 .7rem var(--mono); color:var(--accent) }
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage * { animation:12s linear infinite both }
+  .term .a02 { animation-name:at02 }
+  .term .a08 { animation-name:at08 }
+  .term .a63 { animation-name:at63 }
+  .term .a70 { animation-name:at70 }
+  .term .a76,.computer .tally { animation-name:at76 }
+  .req .packet { animation-name:go-right }
+  .lane.req { animation-name:lane-req }
+  .lane.back { animation-name:lane-back }
+  .phone { animation-name:ring-phone }
+  .computer { animation-name:ring-computer }
+  .back .packet { animation-name:go-left }
+  .idle { animation-name:idle }
+  .ask { animation-name:ask }
+  .open { animation-name:open }
+  .p-grant { animation-name:press }
+  .p-gauge i { animation-name:drain }
+  .beats .b1 { animation-name:beat1 }
+  .beats .b2 { animation-name:beat2 }
+  .beats .b3 { animation-name:beat3 }
+}
+@keyframes at02 { 0%,1% { opacity:0 } 3%,100% { opacity:1 } }
+@keyframes at08 { 0%,7% { opacity:0 } 9%,100% { opacity:1 } }
+@keyframes at63 { 0%,62% { opacity:0 } 64%,100% { opacity:1 } }
+@keyframes at70 { 0%,69% { opacity:0 } 71%,100% { opacity:1 } }
+@keyframes at76 { 0%,75% { opacity:0 } 77%,100% { opacity:1 } }
+@keyframes go-right { 0%,10% { left:0; opacity:0 } 11% { left:0; opacity:1 } 24% { left:calc(100% - 12px); opacity:1 } 25%,100% { left:calc(100% - 12px); opacity:0 } }
+@keyframes go-left { 0%,50% { left:calc(100% - 12px); opacity:0 } 51% { left:calc(100% - 12px); opacity:1 } 62% { left:0; opacity:1 } 63%,100% { left:0; opacity:0 } }
+@keyframes go-down { 0%,10% { top:0; opacity:0 } 11% { top:0; opacity:1 } 24% { top:calc(100% - 12px); opacity:1 } 25%,100% { top:calc(100% - 12px); opacity:0 } }
+@keyframes go-up { 0%,50% { top:calc(100% - 12px); opacity:0 } 51% { top:calc(100% - 12px); opacity:1 } 62% { top:0; opacity:1 } 63%,100% { top:0; opacity:0 } }
+@keyframes lane-req { 0%,9% { color:var(--muted) } 11%,24% { color:var(--accent) } 26%,100% { color:var(--muted) } }
+@keyframes lane-back { 0%,49% { color:var(--muted) } 51%,62% { color:var(--action) } 64%,100% { color:var(--muted) } }
+@keyframes ring-phone { 0%,24% { box-shadow:0 0 0 1px var(--metal) } 26%,49% { box-shadow:0 0 0 4px var(--accent) } 51%,100% { box-shadow:0 0 0 1px var(--metal) } }
+@keyframes ring-computer { 0%,1% { box-shadow:0 0 0 1px var(--metal) } 3%,9% { box-shadow:0 0 0 4px var(--accent) } 11%,62% { box-shadow:0 0 0 1px var(--metal) } 64%,76% { box-shadow:0 0 0 4px var(--action) } 78%,100% { box-shadow:0 0 0 1px var(--metal) } }
+@keyframes idle { 0%,24% { opacity:1 } 26%,100% { opacity:0 } }
+@keyframes ask { 0%,24% { opacity:0 } 26%,49% { opacity:1 } 51%,100% { opacity:0 } }
+@keyframes open { 0%,49% { opacity:0 } 51%,100% { opacity:1 } }
+@keyframes press { 0%,42% { transform:none; filter:none } 44%,48% { transform:scale(.95); filter:brightness(.8) } 50%,100% { transform:none; filter:none } }
+@keyframes drain { 0%,50% { width:100% } 100% { width:86% } }
+@keyframes beat1 { 0%,24% { opacity:1 } 26%,100% { opacity:.3 } }
+@keyframes beat2 { 0%,24% { opacity:.3 } 26%,49% { opacity:1 } 51%,100% { opacity:.3 } }
+@keyframes beat3 { 0%,49% { opacity:.3 } 51%,100% { opacity:1 } }
+
+/* Narrow: computer above, phone below, the lanes run down and up. */
+@container (max-width: 579px) {
+  .stage { grid-template-columns:minmax(0,1fr) }
+  .wire { height:92px; width:240px; justify-self:center }
+  .lane { top:6px; bottom:6px; border-top:0; border-left:2px solid currentColor }
+  .lane.req { left:70px; right:auto; top:6px }
+  .lane.back { right:70px; left:auto; bottom:6px }
+  .lane.req::after { top:auto; bottom:-2px; right:auto; left:-6px; border-block:0; border-inline:5px solid transparent; border-top:8px solid currentColor }
+  .lane.back::after { top:-2px; left:-6px; border-block:0; border-inline:5px solid transparent; border-bottom:8px solid currentColor }
+  .lane span { left:auto; right:auto; top:50% !important; bottom:auto !important; transform:translateY(-50%) }
+  .lane.req span { right:10px; text-align:right }
+  .lane.back span { left:10px; text-align:left }
+  .packet { top:0; left:-7px }
+  @media (prefers-reduced-motion: no-preference) {
+    .req .packet { animation-name:go-down }
+    .back .packet { animation-name:go-up }
+  }
+  .phone { justify-self:center }
+  .term { min-height:168px }
+  .beats li { font-size:.74rem }
+}
 
 /* sections */
 section.part { border-top:1px solid var(--ink); padding:clamp(36px,6vw,64px) 0; scroll-margin-top:12px }
@@ -171,10 +289,14 @@ footer nav { display:flex; flex-wrap:wrap; gap:6px 18px }
 footer a { color:var(--ink) }
 
 @media (min-width:760px) {
-  .hero { grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:clamp(36px,6vw,80px) }
   .grid3 { grid-template-columns:repeat(3,minmax(0,1fr)) }
   .grid2 { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .part-head.split { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:end; gap:40px }
+}
+@media (min-width:1020px) {
+  .hero { display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); gap:clamp(36px,5vw,64px); align-items:center }
+  .hero-copy { display:block }
+  .hero .stage-wrap { margin-bottom:0; max-width:none }
 }
 @media (max-width:620px) {
   .mast .wrap { flex-direction:column; align-items:flex-start; gap:6px }
@@ -202,7 +324,7 @@ footer a { color:var(--ink) }
 
 <main id="main">
   <div class="wrap hero">
-    <div>
+    <div class="hero-copy">
       <p class="legend kicker">Open-source secret manager for AI coding agents</p>
       <h1>Access with a time limit.</h1>
       <p class="lede">The key lives on your phone. An agent gets a secret only for a lease you approve there: <strong>one secret, one session, for as long as you said.</strong> Where it can, the daemon makes the call itself, so the value never reaches the agent.</p>
@@ -214,23 +336,72 @@ footer a { color:var(--ink) }
       <p class="status">Early release. It works end to end on macOS with the phone app today. Read <a href="#security">what does not hold yet</a> before you trust it with production keys.</p>
     </div>
 
-    <figure class="plate" aria-label="Example: an open lease on the key stripe.prod, 12 minutes 48 seconds left of 15 minutes">
-      <p class="legend"><span>Lease open</span><em>Example</em></p>
-      <div class="timer"><strong>12:48</strong><span>left of 15:00</span></div>
-      <div class="gauge" aria-hidden="true"><i></i></div>
-      <div class="ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-      <dl>
-        <dt>Key</dt><dd><code>stripe.prod</code></dd>
-        <dt>Computer</dt><dd>Atlas MacBook <span class="ok">keys match</span></dd>
-        <dt>Session</dt><dd>Claude Code <code>c7a2</code></dd>
-        <dt>Operation</dt><dd><code>http POST api.stripe.com</code></dd>
-      </dl>
-      <blockquote>
-        <span class="legend">Agent’s words</span>
-        <p>Refund order 4512, which was charged twice.</p>
-      </blockquote>
-      <figcaption><span>Value sent to the agent</span><b>None</b></figcaption>
-    </figure>
+    <div class="stage-wrap">
+      <figure class="stage" role="img" aria-label="Example, as an animation: on the computer, an agent asks for the key stripe.prod to make a POST request to api.stripe.com. The request goes through the hub to the phone, which shows the computer, the session, the operation and the agent's reason. You grant 15 minutes. A signed lease goes back, the daemon on the computer adds the key and makes the call, and the agent gets the response but never the key.">
+        <div class="computer" aria-hidden="true">
+          <div class="bar"><i></i><i></i><i></i><span>Atlas MacBook · Claude Code c7a2</span></div>
+          <div class="term">
+            <div class="a02"><span class="who agent">agent</span>http_request stripe.prod</div>
+            <div class="a02 cont">POST api.stripe.com/v1/refunds</div>
+            <div class="a02 cont"><span class="said">“Refund order 4512, charged twice.”</span></div>
+            <div class="a08"><span class="who daemon">daemon</span>asking your phone…</div>
+            <div class="a63"><span class="who daemon">daemon</span>lease granted: 15 min <span class="ok">✓</span></div>
+            <div class="a70"><span class="who daemon">daemon</span>adds the key, sends POST → 200</div>
+            <div class="a76"><span class="who agent">agent</span>{"status":"succeeded"}</div>
+          </div>
+          <div class="tally"><span>Value sent to the agent</span><b>None</b></div>
+        </div>
+
+        <div class="wire" aria-hidden="true">
+          <div class="lane req"><span>Request</span><i class="packet"></i></div>
+          <div class="hub">Hub<small>relays</small></div>
+          <div class="lane back"><span>Signed lease</span><i class="packet"></i></div>
+        </div>
+
+        <div class="phone" aria-hidden="true">
+          <div class="screen">
+            <div class="scr idle">
+              <p class="p-legend">Guard post</p>
+              <p class="p-count">0</p>
+              <p class="p-title">Nothing waiting</p>
+              <p class="p-sub">No open leases.</p>
+            </div>
+            <div class="scr ask">
+              <p class="p-legend">Access request</p>
+              <p class="p-title">Atlas MacBook asks for <code>stripe.prod</code></p>
+              <dl class="p-rows">
+                <dt>Operation</dt><dd>POST api.stripe.com</dd>
+                <dt>Session</dt><dd>Claude Code c7a2</dd>
+                <dt>Computer</dt><dd>keys match</dd>
+              </dl>
+              <p class="p-quote"><span>Agent’s words</span>Refund order 4512, charged twice.</p>
+              <p class="p-chips"><span>One use</span><span class="on">15 min</span><span>1 h</span></p>
+              <span class="p-grant">Grant 15 min</span>
+              <span class="p-refuse">Refuse access</span>
+            </div>
+            <div class="scr open">
+              <p class="p-legend">Lease open</p>
+              <p class="p-key">stripe.prod</p>
+              <p class="p-sub">Claude Code c7a2 on Atlas MacBook</p>
+              <div class="p-gauge"><i></i></div>
+              <p class="p-scale"><span>Granted</span><span>15 min</span></p>
+              <dl class="p-rows">
+                <dt>Mode</dt><dd>http</dd>
+                <dt>Target</dt><dd>api.stripe.com</dd>
+                <dt>Ends</dt><dd>on time or session exit</dd>
+              </dl>
+              <span class="p-end">End lease</span>
+            </div>
+          </div>
+        </div>
+
+        <ol class="beats" aria-hidden="true">
+          <li class="b1"><b>01</b>The agent asks</li>
+          <li class="b2"><b>02</b>Your phone decides</li>
+          <li class="b3"><b>03</b>The daemon makes the call</li>
+        </ol>
+      </figure>
+    </div>
   </div>
 
   <section class="part" id="how" aria-labelledby="how-title">
