@@ -1,5 +1,6 @@
 # Response headers for the website on Cloudflare (Workers static assets).
-# Only the website's pages (/ and /ko/): the phone app under /app/ keeps its own headers.
+# Only the website's pages (/, /ko/, and the pricing and policy pages): the phone app under
+# /app/ keeps its own headers. Workers static assets serve pricing.html at /pricing, and so on.
 # The pages have no scripts and no inline styles; site.css is the only stylesheet. The one
 # script allowed is Cloudflare Web Analytics, which the secret-agent.dev zone injects; drop
 # it here if that is turned off.
@@ -9,6 +10,26 @@
   Referrer-Policy: strict-origin-when-cross-origin
 
 /ko/
+  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/pricing
+  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/terms
+  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/refund
+  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/privacy
   Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

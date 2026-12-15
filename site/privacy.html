@@ -1,0 +1,170 @@
+<!doctype html>
+<!--
+  The Privacy Policy at https://secret-agent.dev/privacy. See the comment in pricing.html: the
+  masthead and the footer are shared with the other English pages.
+
+  Keep "What we collect" and "How long we keep it" in line with what hub-cf/src/index.js stores:
+  accounts (email, with REQUIRE_ACCOUNT=1), devices, secret names and policy, requests (deleted
+  an hour after they are decided), the per-vault event log (the latest LIMITS.eventsKept
+  entries), push subscriptions, and the address limits (an hour). When the hub starts sending
+  mail through a provider (Resend, Cloudflare email), add it under "Who processes data for us".
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Privacy Policy · Secret Agent</title>
+<meta name="description" content="What personal data Lightsoft collects when you use secret-agent.dev, why, who processes it, and how long we keep it. Secret values stay encrypted and we cannot read them.">
+<link rel="canonical" href="https://secret-agent.dev/privacy">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2ed">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181b1c">
+<link rel="icon" href="/app/icon-192.png">
+<link rel="apple-touch-icon" href="/app/icon-180.png">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="mast">
+  <div class="wrap">
+    <a class="wordmark" href="/" aria-label="Secret Agent, home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Secret Agent</a>
+    <nav aria-label="Site">
+      <a href="/#how">How it works</a>
+      <a href="/#security">Security</a>
+      <a href="/#start">Get started</a>
+      <a href="/pricing">Pricing</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a href="/ko/" hreflang="ko" lang="ko">한국어</a>
+      <a class="btn small primary" href="/app/">Open the app</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap doc">
+  <div class="doc-head">
+    <h1>Privacy Policy</h1>
+    <p class="updated">Last updated: December 15, 2026</p>
+  </div>
+
+  <div class="prose">
+    <p>This policy explains what personal data Lightsoft (<span lang="ko">라이트소프트</span>) collects when you use secret-agent.dev, and how we use it.</p>
+
+    <h2>1. Who is responsible</h2>
+    <ul>
+      <li><strong>Lightsoft (<span lang="ko">라이트소프트</span>)</strong>: Business Registration No. 821-19-02498, 4F, 21 Pungdeokcheon-ro 140beon-gil, Suji-gu, Yongin-si, Gyeonggi-do, Republic of Korea</li>
+      <li><strong>Privacy officer (<span lang="ko">개인정보보호책임자</span>)</strong>: <span lang="ko">변지민</span> (<a href="mailto:zimin.byun@lightsoft.dev">zimin.byun@lightsoft.dev</a>)</li>
+    </ul>
+
+    <h2>2. What we cannot see</h2>
+    <p>Secret values are encrypted on your phone before they reach our hub. We keep them only as ciphertext and cannot decrypt them.</p>
+
+    <h2>3. What we collect</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th scope="col">Data</th><th scope="col">Why</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Email address, if you create an account, and the vaults it holds</th>
+            <td>To confirm the address with a one-time code when you create a vault, and to send notices about your account</td>
+          </tr>
+          <tr>
+            <th scope="row">Public keys of your phone and paired computers, and device names (a computer takes its host name unless you give it another name)</th>
+            <td>To pair your devices and check who is asking</td>
+          </tr>
+          <tr>
+            <th scope="row">Secret names and policies (allowed hosts, modes, the credential header, longest lease)</th>
+            <td>To show and route requests. Secret names are not encrypted yet.</td>
+          </tr>
+          <tr>
+            <th scope="row">Request and lease details: which computer and agent session (the agent program and its process ID), which secret, the operation, the target (a host, or the command for a command run), the agent’s stated reason, the time and uses you allowed, a line for each use (an HTTP call’s method, host, path and status, or the start of the command), times</th>
+            <td>To deliver requests to your phone and enforce leases</td>
+          </tr>
+          <tr>
+            <th scope="row">Push notification subscriptions</th>
+            <td>To alert your phone about new requests</td>
+          </tr>
+          <tr>
+            <th scope="row">IP address: Cloudflare, our host, receives it with every request. The hub stores it for one hour when you create a vault or ask for a sign-up code.</th>
+            <td>To keep the Service secure and working, and to limit how many vaults and codes one network can ask for</td>
+          </tr>
+          <tr>
+            <th scope="row">Website visits, counted by Cloudflare Web Analytics without cookies (the page, the referring site, browser, operating system, device type and country)</th>
+            <td>To see how people find and use the website</td>
+          </tr>
+          <tr>
+            <th scope="row">Order details (plan, country, amount, Paddle customer ID)</th>
+            <td>To manage your subscription. Paddle collects your payment details. We never see your card number.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>4. Who processes data for us</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th scope="col">Company</th><th scope="col">What it does</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Cloudflare, Inc.</th>
+            <td>Hosting and network (the hub runs on Cloudflare), and website visit statistics (Cloudflare Web Analytics)</td>
+          </tr>
+          <tr>
+            <th scope="row">Paddle.com</th>
+            <td>Payments, tax and invoices as Merchant of Record, under <a href="https://www.paddle.com/legal/privacy">Paddle’s privacy policy</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>These companies may process data outside Korea, including in the United States and the EU.</p>
+    <p>We do not sell your personal data. We do not use it for advertising.</p>
+
+    <h2>5. How long we keep it</h2>
+    <ul>
+      <li>We keep account data while your account is open. When you delete your account, we delete it within 30 days.</li>
+      <li>A request is deleted about an hour after it is decided. Your vault’s activity log, which records requests, approvals, lease uses and revocations, keeps its latest 5,000 entries. Older entries are deleted as new ones arrive.</li>
+      <li>IP addresses stored to limit vaults and sign-up codes are deleted after one hour.</li>
+      <li>We keep order records for as long as tax law requires (5 years in Korea).</li>
+    </ul>
+
+    <h2>6. Your rights</h2>
+    <p>You can ask to see, correct, export or delete your personal data, or ask us to stop using it. Email <a href="mailto:contact@lightsoft.dev">contact@lightsoft.dev</a>. We will answer within 30 days.</p>
+    <p>If you live in the EU or UK, you can also complain to your local data protection authority.</p>
+
+    <h2>7. Children</h2>
+    <p>The Service is not for children under 14.</p>
+
+    <h2>8. Changes</h2>
+    <p>If we make important changes to this policy, we will post the new version here and email you.</p>
+
+    <h2>9. Contact</h2>
+    <p><a href="mailto:contact@lightsoft.dev">contact@lightsoft.dev</a></p>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav aria-label="Policies">
+      <a href="/pricing">Pricing</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/refund">Refund Policy</a>
+      <a href="/privacy" aria-current="page">Privacy Policy</a>
+    </nav>
+    <nav aria-label="Project">
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/LICENSE">Apache-2.0</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/hub/LICENSE">AGPL-3.0 (hub)</a>
+      <a href="/app/">Open the app</a>
+      <a href="/ko/" hreflang="ko" lang="ko">한국어</a>
+    </nav>
+    <address class="company">Lightsoft (<span lang="ko">라이트소프트</span>) · Business Registration No. 821-19-02498<br>
+      4F, 21 Pungdeokcheon-ro 140beon-gil, Suji-gu, Yongin-si, Gyeonggi-do, Republic of Korea<br>
+      Contact: <a href="mailto:contact@lightsoft.dev">contact@lightsoft.dev</a></address>
+    <span class="credit">Secret Agent is a working name. © 2026 the secret-agent contributors.</span>
+  </div>
+</footer>
+</body>
+</html>

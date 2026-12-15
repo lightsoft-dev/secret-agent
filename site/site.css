@@ -1,4 +1,5 @@
-/* The website's styles, shared by / (index.html) and /ko/ (ko/index.html).
+/* The website's styles, shared by / (index.html), /ko/ (ko/index.html), and the pricing and
+   policy pages (pricing.html, terms.html, refund.html, privacy.html).
    Colours and type follow the phone app (design/NOTES-v2.md). No inline styles: the CSP
    in _headers allows only this file. */
 :root {
@@ -29,6 +30,7 @@ code { font-size:.88em }
 .wrap { width:min(1120px, calc(100% - 40px)); margin:auto }
 .skip { position:absolute; left:12px; top:-80px; background:var(--field); padding:10px 14px; z-index:2 }
 .skip:focus { top:12px }
+.vh { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 
 /* masthead */
 .mast { border-bottom:1px solid var(--ink) }
@@ -39,6 +41,7 @@ code { font-size:.88em }
 .mast nav { display:flex; align-items:center; gap:4px; flex-wrap:wrap; justify-content:flex-end }
 .mast nav a { font-size:.9rem; padding:8px 10px; color:var(--muted); text-decoration:none; border-radius:3px }
 .mast nav a:hover { color:var(--ink) }
+.mast nav a[aria-current="page"] { color:var(--ink); text-decoration:underline; text-underline-offset:5px }
 
 /* buttons */
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:46px; padding:10px 18px; border:1px solid var(--line);
@@ -264,11 +267,65 @@ pre .c { color:var(--muted); user-select:none }
 .tools { margin-top:16px; color:var(--muted); font-size:.95rem }
 .tools code { color:var(--ink) }
 
-/* footer */
+/* footer: the policy links and the project links, then the company, then the credit line */
 footer { border-top:1px solid var(--ink); margin-top:20px; padding:22px 0 calc(34px + env(safe-area-inset-bottom)); font-size:.88rem; color:var(--muted) }
 footer .wrap { display:flex; flex-wrap:wrap; justify-content:space-between; gap:14px 28px }
 footer nav { display:flex; flex-wrap:wrap; gap:6px 18px }
 footer a { color:var(--ink) }
+footer .company { flex-basis:100%; font-style:normal; line-height:1.6; padding-top:14px; border-top:1px solid var(--line) }
+footer .credit { flex-basis:100% }
+
+/* pricing and policy pages */
+.doc { padding:clamp(32px,5vw,56px) 0 clamp(40px,6vw,72px) }
+.doc-head { border-bottom:1px solid var(--ink); padding-bottom:20px; margin-bottom:8px }
+.doc-head h1 { font-size:clamp(2.2rem,5vw,3.4rem) }
+.doc-head .lede { margin:14px 0 0; text-align:left }
+.doc-head .updated { margin-top:12px; color:var(--muted); font-size:.92rem }
+.prose { max-width:74ch }
+.prose h2 { font-size:1.28rem; letter-spacing:-.02em; margin:34px 0 10px; padding-top:16px; border-top:1px solid var(--line) }
+.prose p,.prose ul,.prose .table-wrap { margin-top:10px }
+.prose ul { padding-left:1.3em }
+.prose li + li { margin-top:5px }
+.prose a { color:var(--action) }
+.prose strong { font-weight:600 }
+.table-wrap { overflow-x:auto }
+.doc table { border-collapse:collapse; width:100%; font-size:.95rem }
+.doc th,.doc td { text-align:left; vertical-align:top; padding:10px 12px 10px 0; border-bottom:1px solid var(--line) }
+.doc thead th { font:600 .72rem var(--mono); letter-spacing:.07em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--ink) }
+.doc tbody th { font-weight:400; color:var(--ink) }
+.doc td { color:var(--muted) }
+
+.plans { margin-top:28px }
+.plans table { min-width:620px; font-size:1rem }
+.plans th,.plans td { padding:13px 14px; width:26% }
+.plans tbody th { width:22%; padding-left:0; font-weight:600 }
+.plans thead th { font:600 1.15rem var(--sans); letter-spacing:-.02em; text-transform:none; color:var(--ink); border-bottom:0; vertical-align:bottom }
+.plans thead th .serial { display:block; margin-bottom:6px }
+.plans .pro { background:var(--field); color:var(--ink) }
+.plans thead th.pro { border-top:4px solid var(--action) }
+.plans .price strong { font-size:1.35rem; letter-spacing:-.03em; color:var(--ink) }
+.plans tfoot td { border-bottom:0; padding-top:16px; padding-bottom:16px }
+.plans tfoot .btn { width:100% }
+.btn.soon { border-style:dashed; color:var(--muted); cursor:default }
+.btn.soon:hover { border-color:var(--line) }
+.plan-notes { margin-top:26px }
+/* Narrow screens: one block per row, each value labelled with its plan. */
+@media (max-width:699px) {
+  .plans table { min-width:0 }
+  .plans thead { display:none }
+  .plans tr,.plans tbody th,.plans td { display:block; width:auto }
+  .plans tbody tr { padding:14px 0 10px; border-bottom:1px solid var(--line) }
+  .plans tbody th,.plans td { padding:0; border:0 }
+  .plans tbody th { margin-bottom:6px }
+  .plans td { display:flex; justify-content:space-between; align-items:baseline; gap:16px; padding:4px 0; text-align:right }
+  .plans td::before { content:attr(data-label); font:600 .72rem var(--mono); letter-spacing:.07em; text-transform:uppercase; color:var(--muted); text-align:left; flex:none }
+  .plans .pro { background:none }
+  .plans .price strong { font-size:1.1rem }
+  .plans tfoot .corner { display:none }
+  .plans tfoot td { align-items:center; padding:6px 0 }
+  .plans tfoot td::before { min-width:7.5em }
+  .plans tfoot .btn { width:auto; flex:1 }
+}
 
 @media (min-width:760px) {
   .grid3 { grid-template-columns:repeat(3,minmax(0,1fr)) }

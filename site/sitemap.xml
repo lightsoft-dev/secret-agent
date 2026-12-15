@@ -16,4 +16,20 @@
     <xhtml:link rel="alternate" hreflang="ko" href="https://secret-agent.dev/ko/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://secret-agent.dev/"/>
   </url>
+  <url>
+    <loc>https://secret-agent.dev/pricing</loc>
+    <lastmod>2026-12-15</lastmod>
+  </url>
+  <url>
+    <loc>https://secret-agent.dev/terms</loc>
+    <lastmod>2026-12-15</lastmod>
+  </url>
+  <url>
+    <loc>https://secret-agent.dev/refund</loc>
+    <lastmod>2026-12-15</lastmod>
+  </url>
+  <url>
+    <loc>https://secret-agent.dev/privacy</loc>
+    <lastmod>2026-12-15</lastmod>
+  </url>
 </urlset>
