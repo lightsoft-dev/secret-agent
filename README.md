@@ -1,4 +1,4 @@
-# secret-agent (working name)
+# secret-agent
 
 A secret manager for AI coding agents. The key lives on your phone; agents get time-boxed leases that you approve there. Where possible the value never reaches the agent: the daemon makes the HTTP call itself.
 
@@ -65,7 +65,7 @@ The vault key is sealed twice: to a key this browser generated and cannot export
 
 Host the app somewhere other than the hub when the secrets matter: whoever serves the app's code can change it. `--pwa` on the hub is for trying it out.
 
-Tests: `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon) and `node pwa/test/browser.mjs` (the app itself in headless Chrome).
+Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon), `node pwa/test/admit.mjs` and `node pwa/test/browser.mjs` (the app itself in headless Chrome). Run the Node tests with Node 22: on Node 18, `e2e.mjs` fails because `globalThis.crypto` is missing.
 
 ## What holds today
 
