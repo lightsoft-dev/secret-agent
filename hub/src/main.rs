@@ -228,6 +228,10 @@ impl Hub {
                     if !events.is_empty() || !self.wait_for_change(until) {
                         return ok(json!({ "events": events }));
                     }
+                    // Removed, or its vault deleted, while it waited.
+                    if self.get("device", &caller.id).is_none() {
+                        return err(401, "unknown device");
+                    }
                 }
             }
             // The phone scanned a computer's pairing code: the keys came from
@@ -271,6 +275,15 @@ impl Hub {
                 self.emit(&caller.vault, "device_removed", &caller.id, json!({ "device": id, "name": doc["name"] }));
                 ok(json!({}))
             }
+            // The phone deletes its vault. The body names the vault, so a call meant
+            // for another cannot erase this one.
+            ("POST", ["v1", "vault", "delete"]) => phone_only().unwrap_or_else(|| {
+                if body["vault_id"] != caller.vault.as_str() {
+                    return err(400, "vault_id must name this vault");
+                }
+                self.delete_vault(&caller.vault);
+                ok(json!({}))
+            }),
             ("POST", ["v1", "wrap"]) => phone_only().unwrap_or_else(|| {
                 let Some(mut vault) = self.get("vault", &caller.vault) else { return err(404, "no such vault") };
                 vault["umk_wraps"] = json!({ caller.id.clone(): body["umk_wrap"] });
@@ -375,6 +388,20 @@ impl Hub {
             self.emit(&vault, "request_cancelled", "hub", json!({ "request": id, "secret_id": doc["secret_id"] }));
         }
         stale
+    }
+
+    /// Erases a vault: every key, device, request, pairing reply and event.
+    /// Computers following the events hear the revocation first; the rest find
+    /// themselves unknown to the hub, and a daemon ends every lease when that happens.
+    fn delete_vault(&self, vault: &str) {
+        self.emit(vault, "lease_revoked", "hub", json!({ "all": true }));
+        {
+            let db = self.db.lock().unwrap();
+            db.execute("DELETE FROM docs WHERE vault = ?1", params![vault]).expect("write to the hub database");
+            db.execute("DELETE FROM events WHERE vault = ?1", params![vault]).expect("write to the hub database");
+        }
+        *self.tick.lock().unwrap() += 1;
+        self.changed.notify_all();
     }
 
     fn same_vault(&self, kind: &str, id: &str, vault: &str) -> bool {

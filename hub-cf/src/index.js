@@ -268,6 +268,18 @@ export class Directory extends DurableObject {
   lookup(verifier) {
     return this.ctx.storage.sql.exec("SELECT vault FROM verifiers WHERE verifier = ?", verifier).toArray()[0]?.vault ?? null;
   }
+  /** Forgets a deleted vault: its recovery verifier, and its place in an account.
+   *  An account is only its email address and its vaults: it goes with its last vault. */
+  forgetVault(vault) {
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM verifiers WHERE vault = ?", vault);
+    const email = sql.exec("SELECT email FROM account_vaults WHERE vault = ?", vault).toArray()[0]?.email;
+    sql.exec("DELETE FROM account_vaults WHERE vault = ?", vault);
+    if (email && !sql.exec("SELECT COUNT(*) AS n FROM account_vaults WHERE email = ?", email).one().n) {
+      sql.exec("DELETE FROM accounts WHERE email = ?", email);
+      sql.exec("DELETE FROM codes WHERE email = ?", email);
+    }
+  }
   allowVault(address) {
     const sql = this.ctx.storage.sql, t = now();
     sql.exec("DELETE FROM created WHERE at < ?", t - 3600);
@@ -283,10 +295,27 @@ export class Vault extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.sql.exec("CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (kind, id))");
-    this.sql.exec("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)");
+    this.schema();
     this.waiters = new Set();
     this.rate = new Map();
+  }
+
+  schema() {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (kind, id))");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)");
+  }
+
+  /** Erases the vault: every key, device, request, push subscription and event. */
+  async deleteVault() {
+    // Computers following the events hear this before the log is gone; the rest find
+    // themselves unknown to the hub, and a daemon ends every lease when that happens.
+    this.emit("lease_revoked", "hub", { all: true });
+    await this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName("global")).forgetVault(this.vault);
+    await this.ctx.storage.deleteAll();
+    // An empty schema, as for any vault id the hub has never seen: later calls get "unknown device".
+    this.schema();
+    for (const wake of this.waiters) wake();
+    this.waiters.clear();
   }
 
   // -------------------------------------------------------------- storage
@@ -406,6 +435,8 @@ export class Vault extends DurableObject {
         for (;;) {
           const events = this.eventsAfter(after);
           if (events.length || !(await this.waitForChange(until))) return ok({ events });
+          // Removed, or its vault deleted, while it waited.
+          if (!this.get("device", caller.id)) return fail(401, "unknown device");
         }
       }
       // The phone scanned a computer's pairing code: the keys came from that
@@ -438,6 +469,14 @@ export class Vault extends DurableObject {
         if (doc.kind === "phone") return fail(409, "the vault's phone cannot be removed here");
         this.del("device", a);
         this.emit("device_removed", caller.id, { device: a, name: doc.name });
+        return ok();
+      }
+      // The phone deletes its vault. The body names the vault, so a call meant for another cannot erase this one.
+      case "POST vault/*": {
+        const refused = phoneOnly(); if (refused) return refused;
+        if (a !== "delete") return fail(404, "no such endpoint");
+        if (body.vault_id !== this.vault) return fail(400, "vault_id must name this vault");
+        await this.deleteVault();
         return ok();
       }
       case "POST wrap": {

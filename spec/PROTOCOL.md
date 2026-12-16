@@ -88,6 +88,16 @@ The hub hands the sealed reply out once and drops it after 10 minutes. The compu
 
 What this relies on: the QR code travels from the computer's screen to the phone's camera, so the phone has the computer's real keys without a fingerprint comparison. The reply proves only that its sender saw the code. Someone else who photographs the screen could pair that computer to their own vault first; the computer prints which phone it paired with, and it would then hold none of the user's keys. The older invite flow (`sa1.`, `POST /v1/join`, fingerprint comparison, `POST /v1/devices/{id}/approve`) remains for phones without a camera.
 
+## Deleting a vault
+
+The phone sends `POST /v1/vault/delete {vault_id}` (phone only). The body names the vault, so a call meant for another vault cannot erase this one. The hub:
+
+1. records `lease_revoked {all: true}`, so a computer following the events ends its leases;
+2. erases every document and event of the vault, and forgets its recovery verifier (a recovery code no longer matches);
+3. answers `401 unknown device` to every later call from the vault's devices, including a long poll that was waiting.
+
+A daemon whose hub answers 401 to its event stream ends every lease it holds. The phone then forgets its device keys and state. A hosted hub with accounts also deletes an account with its last vault.
+
 ## Not yet specified
 
  directory key for encrypted names, team membership chain, two-person approval, phone liveness, push relay, app attestation.

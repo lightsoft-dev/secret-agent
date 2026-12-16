@@ -373,6 +373,13 @@ impl Daemon {
                         }
                     }
                 }
+                // The hub refuses this computer: it was removed, its vault was recovered on
+                // a new phone or deleted (or the clock is off). Every lease ends here; that
+                // only ever reduces access.
+                Err(HubError::Refused { status: 401, .. }) => {
+                    self.revoke(|_| true);
+                    std::thread::sleep(Duration::from_secs(5));
+                }
                 Err(_) => std::thread::sleep(Duration::from_secs(5)),
             }
         }

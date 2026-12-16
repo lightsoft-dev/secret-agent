@@ -39,6 +39,8 @@ It holds ciphertext, device public keys, secret names with their policy, and the
 
 With `REQUIRE_ACCOUNT=1` a new vault needs an account: an email address its owner proves with a six-digit code. There is no password, and the account holds no key: it only counts vaults (5 an account). Restoring a vault needs its recovery code, not the account.
 
+The phone deletes its vault with `POST /v1/vault/delete` (Phone settings → Delete this vault). The vault's object is erased (`deleteAll`), the directory forgets its recovery verifier, and an account goes with its last vault: its email address and any open code are deleted.
+
 To turn it on, give the Worker a way to send mail, then set the variable:
 
 ```
@@ -52,6 +54,6 @@ A code lasts 10 minutes and five wrong tries; five codes an hour go to one addre
 
 Test it locally: `wrangler dev --port 18871 --var REQUIRE_ACCOUNT:1 --var DEV_SHOW_CODES:1`, then `HUB_URL=http://127.0.0.1:18871 node pwa/test/accounts.mjs`. `DEV_SHOW_CODES` hands the code back instead of mailing it: never set it on a real hub.
 
-Not done yet: push notifications, encrypted secret names, billing, deleting a vault or an account.
+Not done yet: push notifications, encrypted secret names, billing, deleting an account without its phone (by email code).
 
 License: AGPL-3.0, like `hub/`.

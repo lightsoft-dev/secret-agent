@@ -46,3 +46,9 @@ console.log("ok  five codes an hour to one address");
 const restored = await Phone.restore({ hub: HUB, name: "new", recovery, store: memory(), gate });
 assert.equal((await restored.remote()).devices.length, 1);
 console.log("ok  restore works with the recovery code alone");
+
+// Deleting the vault erases it, with the account it was the last vault of.
+await restored.deleteVault();
+await assert.rejects(restored.remote(), /unknown device/);
+await assert.rejects(Phone.restore({ hub: HUB, name: "x", recovery, store: memory(), gate }), /does not match/);
+console.log("ok  a deleted vault is gone, recovery code and all");
