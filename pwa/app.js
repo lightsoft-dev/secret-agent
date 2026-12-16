@@ -99,6 +99,23 @@ function el(tag, attrs, ...children) {
   return node;
 }
 const div = (cls, ...children) => el("div", { class: cls }, children);
+const symbols = {
+  keys: "M14 14a6 6 0 1 0-4-4l-8 8v4h5v-3h3v-3h2Zm2-8h.1",
+  devices: "M3 17V5h18v12H3Zm-1 3h20",
+  log: "M4 6v5h5M4 11a8.5 8.5 0 1 1 1 6M12 7v5l3 2",
+  settings: "M3 7h4m6 0h8M3 17h9m6 0h3M7 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0m5 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+  warning: "M12 3 2 21h20L12 3Zm0 6v5m0 3v.1",
+  verified: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8.5 11.5l2.5 2.5 5-5",
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", symbols[name]);
+  svg.append(path);
+  return svg;
+}
 const p = (text, cls = "dim") => el("p", { class: cls }, text);
 const title = (text, cls) => el("h1", { id: "screen-title", tabindex: "-1", class: cls }, text);
 const legend = text => div("legend", text);
@@ -107,7 +124,7 @@ const code = text => el("code", { class: "literal", dir: "auto" }, text);
 const button = (id, label, click, cls = "", attrs = {}) => el("button", {
   id, type: "button", class: cls, disabled: S.busy, onclick: click, ...attrs
 }, label);
-const go = (id, label, page, cls = "menu") => button(id, label, () => navigate(page), cls);
+const go = (id, label, page, cls = "menu") => button(id, cls === "menu" ? [icon(page), label] : label, () => navigate(page), cls);
 const back = (page = "home", label = "Back to post") => go("back", label, page, "back");
 const errorText = err => err?.name === "NotAllowedError" ? "Unlock was cancelled or timed out." : err?.message || String(err);
 const time = seconds => new Date(seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -158,15 +175,41 @@ async function act(work, success = "") {
     render();
   }
 }
+const mark = () => el("span", { class: "mark", "aria-hidden": "true" });
 function mast() {
   return el("header", { class: "mast" }, div("wordmark",
-    el("span", { class: "mark", "aria-hidden": "true" }, el("i"), el("i"), el("i")), "secret-agent"),
+    mark(), "secret-agent"),
     el("span", { class: "serial" }, S.phone?.state.name || "guard post"));
 }
-// The gate elevation encodes the same state as its text caption.
+// The native LockIllustration views use the same 84-unit drawing, centered at x = 0.
+let lastOpen;
 function elevation(open, waiting, right) {
-  return el("figure", {}, div("elevation" + (open ? " open" : "") + (waiting ? " waiting" : ""),
-    el("div", { class: "portal", "aria-hidden": "true" }, div("shutter", Array.from({ length: 12 }, () => el("i"))))),
+  function shape(tag, attrs, ...children) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    node.append(...children);
+    return node;
+  }
+  const lock = shape("g", { transform: `translate(${open ? -22 : waiting ? -44 : 0} 0)` },
+    shape("path", { class: "shackle", d: "M-16 48V31a16 16 0 0 1 32 0v6" }),
+    shape("rect", { class: "bevel", x: -32, y: 41, width: 64, height: 38, rx: 10 }),
+    shape("rect", { class: "case", x: -32, y: 37, width: 64, height: 38, rx: 10 }),
+    shape("circle", { cx: 0, cy: 52, r: 7 }),
+    shape("path", { d: "M-3 56H3L6 67H-6Z" }));
+  if (open || waiting) {
+    const key = shape("g", { class: "key", transform: `translate(${open ? 0 : 44} 52)` },
+      shape("path", { d: "M0 0L4-4H48V4H27V11H21V4H16V13H10V4H4Z" }),
+      shape("circle", { cx: 60, cy: 0, r: 16 }),
+      shape("circle", { class: "bore", cx: 60, cy: 0, r: 8 }));
+    if (open && waiting) key.append(shape("circle", { class: "pending", cx: 60, cy: 0, r: 4 }));
+    lock.append(key);
+  }
+  const drawing = shape("svg", { class: "elevation", viewBox: "-84 0 168 84", "aria-hidden": "true" }, lock);
+  drawing.classList.toggle("open", open);
+  drawing.classList.toggle("waiting", waiting);
+  if (open && lastOpen === false) drawing.classList.add("lifting");
+  lastOpen = open;
+  return el("figure", {}, drawing,
     el("figcaption", { class: "plate-foot" }, el("span", {}, open ? "Access open" : "Access closed"), el("span", {}, right)));
 }
 function checkHub() {
@@ -342,7 +385,9 @@ function requestPage(r) {
   const selected = options.includes(S.review.seconds) ? S.review.seconds : options.filter(n => n <= requested).at(-1) || 0;
   const label = selected ? "Grant " + duration(selected) : "Grant one use";
   return sheet(back(), legend("Access request"), title(r.secret_id, "mono"),
-    receipt(match ? "Paired keys match" : "Computer unverified", el("strong", {}, S.phone.computerName(r.computer)),
+    div(match ? "receipt verified" : "receipt unverified",
+      legend([icon(match ? "verified" : "warning"), match ? "Paired keys match" : "Computer unverified"]),
+      el("strong", {}, S.phone.computerName(r.computer)),
       p(["Session", r.session || "unspecified"].join(" · "), "small mono literal")),
     legend(modeLabels[r.mode] || r.mode), code(r.target),
     r.mode !== "run" && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
@@ -364,7 +409,7 @@ function confirmAction(from, heading, detail, label, operation, success, after =
 }
 function confirmationPage() {
   const { from, heading, detail, label, operation, success, after } = S.confirm;
-  return sheet(legend("Confirm change"), title(heading), p(detail),
+  return sheet(legend([icon("warning"), "Confirm change"]), title(heading), p(detail),
     button("confirm-action", label, () => act(async () => { await operation(); goTo(after); }, success), "destructive"),
     go("keep-current", "Keep as is", from, "wide"));
 }
@@ -417,7 +462,7 @@ function keysPage() {
     keys.length ? keys.map(key => {
       const meta = readMeta(key);
       return el("article", { class: "group", "data-key": key.id },
-        el("h3", { class: "mono" }, key.id),
+        el("h2", { class: "mono" }, key.id),
         p(meta ? [meta.modes?.join(" / "), meta.hosts?.length ? meta.hosts.join(", ") : "any host", "Limit " + duration(meta.max_lease_secs)].filter(Boolean).join(" · ") : "Unreadable policy", "small mono"),
         button("delete-" + key.id, "Delete key", () => confirmAction("keys", "Delete this key?", key.id + " will be erased. Its open leases will be revoked.",
           "Permanently delete key", () => S.phone.deleteSecret(key.id), "Key erased."), "danger-link"));
@@ -450,7 +495,7 @@ function devicesPage() {
     const phone = dev.kind === "phone", pending = dev.status === "pending";
     const status = phone ? "Vault phone" : pending ? "Waiting for comparison" : S.phone.keyChanged(dev) ? "Key mismatch · unverified" :
       dev.admitted === false ? "Paired · waiting for the hub’s host" : "Paired keys match";
-    return el("article", { class: "group", "data-device": dev.id }, legend(status), el("h3", {}, dev.name), code(dev.id),
+    return el("article", { class: "group", "data-device": dev.id }, legend(status), el("h2", {}, dev.name), code(dev.id),
       !phone && !pending && button("remove-" + dev.id, "Remove computer", () => confirmAction("devices", "Remove this computer?",
         dev.name + " must pair again. Removing it also revokes every open lease.", "Remove and revoke leases",
         () => S.phone.removeDevice(dev.id), "Computer removed."), "danger-link"),
@@ -534,7 +579,7 @@ function scanPage() {
   if (camera) queueMicrotask(() => camera?.video.play().catch(() => {}));
   return sheet(back("devices", "Back to roster"), legend("Pair a computer"), title("Scan its code"),
     p("On the computer, run “secret-agent pair” or open the desktop app. Point this phone at the code it shows."),
-    camera ? camera.video : p(S.scan.cameraError || "Starting the camera…", S.scan.cameraError ? "notice error" : "notice"),
+    camera ? div("scanner", camera.video) : p(S.scan.cameraError || "Starting the camera…", S.scan.cameraError ? "notice error" : "notice"),
     field("pair-code", "No camera? Paste the code", S.scan, "pasted", { class: "mono", placeholder: "sa2.…" }, "textarea"),
     button("read-code", "Read pasted code", () => readCode(S.scan.pasted), "wide"));
 }

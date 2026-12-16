@@ -22,8 +22,8 @@
 <link rel="alternate" hreflang="en" href="https://secret-agent.dev/">
 <link rel="alternate" hreflang="ko" href="https://secret-agent.dev/ko/">
 <link rel="alternate" hreflang="x-default" href="https://secret-agent.dev/">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2ed">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181b1c">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8faf9">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1414">
 <link rel="icon" href="/app/icon-192.png">
 <link rel="apple-touch-icon" href="/app/icon-180.png">
 <link rel="stylesheet" href="/site.css">
@@ -33,14 +33,16 @@
 
 <header class="mast">
   <div class="wrap">
-    <a class="wordmark" href="/ko/" aria-label="Secret Agent 홈"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Secret Agent</a>
+    <a class="wordmark" href="/ko/" aria-label="Secret Agent 홈"><span class="mark" aria-hidden="true"></span>Secret Agent</a>
     <nav aria-label="사이트">
-      <a href="#how">작동 방식</a>
-      <a href="#security">보안</a>
-      <a href="#start">시작하기</a>
-      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
-      <a href="/" hreflang="en" lang="en">English</a>
-      <a class="btn small primary" href="/app/">앱 열기</a>
+      <div class="links">
+        <a href="#how">작동 방식</a>
+        <a href="#security">보안</a>
+        <a href="#start">시작하기</a>
+        <a href="https://github.com/lightsoft-dev/secret-agent">GitHub<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+      </div>
+      <a href="/" hreflang="en" lang="en"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2c-5 5-5 15 0 20 5-5 5-15 0-20Z"/></svg>English</a>
+      <a class="btn small primary" href="/app/">앱 열기<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
     </nav>
   </div>
 </header>
@@ -51,14 +53,15 @@
       <h1>AI 에이전트가 비밀번호와 API 키를 <em>안전하게</em> 쓰게 하세요.</h1>
       <p class="lede">쓸 때마다 폰에서 승인합니다. 한 세션에, 정한 시간만큼만. API 호출은 데몬이 키를 붙여 직접 보내므로 <strong>에이전트는 결과만 받고, 비밀값은 받지 않습니다.</strong></p>
       <div class="actions">
-        <a class="btn primary" href="/app/">앱 열기</a>
-        <a class="btn" href="#start">시작하기</a>
-        <a class="btn" href="https://github.com/lightsoft-dev/secret-agent">GitHub 소스</a>
+        <a class="btn primary" href="/app/">앱 열기<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+        <a class="btn" href="#start"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9 0h7"/></svg>시작하기</a>
+        <a class="btn source" href="https://github.com/lightsoft-dev/secret-agent"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1a11 11 0 0 0-3.48 21.44c.55.1.75-.24.75-.53v-2.05c-3.06.67-3.71-1.3-3.71-1.3-.5-1.27-1.22-1.6-1.22-1.6-1-.69.08-.68.08-.68 1.1.08 1.68 1.14 1.68 1.14.99 1.68 2.58 1.2 3.2.92.1-.71.38-1.2.7-1.47-2.45-.28-5.02-1.22-5.02-5.44 0-1.2.43-2.19 1.13-2.96-.1-.28-.49-1.4.11-2.92 0 0 .92-.3 3.03 1.13a10.4 10.4 0 0 1 5.5 0c2.1-1.43 3.03-1.13 3.03-1.13.6 1.52.2 2.64.1 2.92.71.77 1.14 1.76 1.14 2.96 0 4.23-2.58 5.16-5.03 5.43.4.34.75 1 .75 2.04v3.01c0 .3.2.64.76.53A11 11 0 0 0 12 1Z"/></svg>GitHub 소스</a>
       </div>
-      <p class="status">초기 버전입니다. 지금은 macOS와 폰 앱으로 처음부터 끝까지 동작합니다. 운영 키를 맡기기 전에 <a href="#security">아직 보장하지 못하는 것</a>을 읽어 주세요.</p>
+      <p class="status"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v5m0-9v.2"/></svg>초기 버전입니다. 지금은 macOS와 폰 앱으로 처음부터 끝까지 동작합니다. 운영 키를 맡기기 전에 <a href="#security">아직 보장하지 못하는 것</a>을 읽어 주세요.</p>
     </div>
 
     <div class="stage-wrap">
+      <input class="pause" type="checkbox" aria-label="애니메이션 일시정지">
       <figure class="stage" role="img" aria-label="애니메이션 예시: 컴퓨터에서 에이전트가 api.stripe.com에 POST 요청을 보내려고 stripe.prod 키를 요청합니다. 요청은 허브를 거쳐 폰에 도착하고, 폰은 요청한 컴퓨터, 세션, 작업, 에이전트가 적은 이유를 보여 줍니다. 15분을 허용하면 서명된 사용 허가가 돌아가고, 컴퓨터의 데몬이 키를 붙여 호출합니다. 에이전트는 응답을 받지만 키는 받지 않습니다.">
         <div class="computer" aria-hidden="true">
           <div class="bar"><i></i><i></i><i></i><span>Atlas MacBook · Claude Code c7a2</span></div>
@@ -76,14 +79,23 @@
 
         <div class="wire" aria-hidden="true">
           <div class="lane req"><span>요청</span><i class="packet"></i></div>
-          <div class="hub">허브<small>전달만</small></div>
+          <div class="hub">
+            <svg viewBox="0 0 100 100" aria-hidden="true" fill="none" stroke="currentColor">
+              <circle cx="50" cy="50" r="47" stroke-dasharray="1 3.92" stroke-width="5"/>
+              <circle cx="50" cy="50" r="40"/>
+              <path d="M50 0v7m50 43h-7M50 100v-7M0 50h7" stroke-width="2"/>
+            </svg>허브<small>전달만</small></div>
           <div class="lane back"><span>서명된 허가</span><i class="packet"></i></div>
         </div>
 
         <div class="phone" aria-hidden="true">
           <div class="screen">
+            <svg class="battery" viewBox="0 0 40 12" aria-hidden="true" fill="currentColor">
+              <path d="M0 11V8h2v3zm4 0V6h2v5zm4 0V4h2v7zm4 0V2h2v9zM21 2h16v9H21zm17 3h2v3h-2z"/>
+            </svg>
             <div class="scr idle">
               <p class="p-legend">Guard post</p>
+              <span class="mark" aria-hidden="true"></span>
               <p class="p-count">0</p>
               <p class="p-title">Nothing waiting</p>
               <p class="p-sub">No open leases.</p>
@@ -103,6 +115,11 @@
             </div>
             <div class="scr open">
               <p class="p-legend">Lease open</p>
+              <svg class="approved" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor">
+                <circle cx="32" cy="32" r="29" stroke-dasharray="1 2.04" stroke-width="4"/>
+                <circle cx="32" cy="32" r="23" stroke-width="2"/>
+                <path d="m22 32 7 7 14-15" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
               <p class="p-key">stripe.prod</p>
               <p class="p-sub">Claude Code c7a2 on Atlas MacBook</p>
               <div class="p-gauge"><i></i></div>
@@ -126,9 +143,9 @@
     </div>
 
     <ul class="points" aria-label="안전한 이유">
-      <li><b>키는 폰에 있습니다.</b>금고 키는 폰이 갖고 있고, 값은 요청한 컴퓨터만 열 수 있게 봉인해 보냅니다. 허브는 값을 암호문으로만 보관하며 열 수 없습니다.</li>
-      <li><b>쓸 때마다 승인하고, 시간이 지나면 끝납니다.</b>어느 컴퓨터의 어느 세션이 무엇을 왜 요청하는지 보고 정합니다. 한 번만 허용하거나, 시간이 다 되거나 사용 횟수를 다 쓰거나 세션이 끝나면 끝나는 사용 허가를 줍니다.</li>
-      <li><b>API 호출에서는 비밀값이 에이전트에게 가지 않습니다.</b>데몬이 키를 붙여 그 키가 허용한 호스트로만 직접 요청하고, 에이전트가 받는 응답에서는 값을 가립니다.</li>
+      <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5M10 18h1m8-6 4 1.5V16q0 3-4 5-4-2-4-5v-2.5Z"/></svg><b>키는 폰에 있습니다.</b>금고 키는 폰이 갖고 있고, 값은 요청한 컴퓨터만 열 수 있게 봉인해 보냅니다. 허브는 값을 암호문으로만 보관하며 열 수 없습니다.</li>
+      <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h6m-3 0v3m7 2 1.5-1.5M21 14a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-9 0 4-4"/></svg><b>쓸 때마다 승인하고, 시간이 지나면 끝납니다.</b>어느 컴퓨터의 어느 세션이 무엇을 왜 요청하는지 보고 정합니다. 한 번만 허용하거나, 시간이 다 되거나 사용 횟수를 다 쓰거나 세션이 끝나면 끝나는 사용 허가를 줍니다.</li>
+      <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4 20 20M9 5.4q7-2 13 6.6-.9 1.7-2.8 3.4M5.2 7.2Q3 9 2 12q8 11 16 5.4M10 10a3 3 0 0 0 4 4"/></svg><b>API 호출에서는 비밀값이 에이전트에게 가지 않습니다.</b>데몬이 키를 붙여 그 키가 허용한 호스트로만 직접 요청하고, 에이전트가 받는 응답에서는 값을 가립니다.</li>
     </ul>
   </div>
 
@@ -252,7 +269,7 @@
 <pre>secret-agent http --secret stripe.prod --reason "잔액 확인" https://api.stripe.com/v1/balance</pre>
             </li>
           </ol>
-          <div class="foot"><a class="btn primary" href="/app/">앱 열기</a></div>
+          <div class="foot"><a class="btn primary" href="/app/">앱 열기<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></div>
         </article>
 
         <article class="card self" aria-labelledby="self-title">
@@ -328,6 +345,7 @@ secret-agent-hub admit ID --db hub.db</pre>
 
 <footer>
   <div class="wrap">
+    <span class="mark" aria-hidden="true"></span>
     <nav aria-label="요금과 약관 (영문)">
       <a href="/pricing" hreflang="en">요금</a>
       <a href="/terms" hreflang="en">이용약관</a>

@@ -13,24 +13,33 @@ struct SecretAgentApp: App {
 
 // Guard post tokens: the same values as the web app (design/NOTES-v2.md).
 enum Palette {
-    static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
+    static func dynamic(_ light: UInt32, _ dark: UInt32? = nil) -> Color {
         Color(uiColor: UIColor { traits in
-            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            let hex = traits.userInterfaceStyle == .dark ? (dark ?? light) : light
             return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
         })
     }
-    static let ground = dynamic(0xf3f2ed, 0x181b1c)
-    static let field = dynamic(0xfdfcf8, 0x222728)
-    static let ink = dynamic(0x222627, 0xf2f2ed)
-    static let muted = dynamic(0x555e60, 0xb0b6b6)
-    static let line = dynamic(0xc2c6c2, 0x464d4e)
-    static let panel = dynamic(0x252b2c, 0x292f30)
-    static let panelInk = dynamic(0xfaf9f2, 0xfaf9f2)
-    static let etch = dynamic(0x82908e, 0x82908e)
-    static let metal = dynamic(0x424b4b, 0x424b4b)
-    static let signal = dynamic(0xffb057, 0xffb057)
-    static let accent = dynamic(0x894800, 0xffb057)
-    static let action = dynamic(0x203dce, 0xadbaff)
-    static let actionInk = dynamic(0xffffff, 0x122167)
-    static let danger = dynamic(0xac3027, 0xff968c)
+    static let ground = dynamic(0xf8faf9, 0x0b1414)
+    static let field = dynamic(0xffffff, 0x142221)
+    static let ink = dynamic(0x102220, 0xf0f8f5)
+    static let muted = dynamic(0x506360, 0xadc0bc)
+    static let line = dynamic(0xd6e0dd, 0x2d403e)
+    static let edge = dynamic(0x798c88, 0x768c88)
+    static let action = dynamic(0x006c51, 0x92f1c4)
+    static let actionInk = dynamic(0xffffff, 0x0b3027)
+    static let accent = action
+    static let tint = dynamic(0xe2f4ed, 0x17382e)
+    static let danger = dynamic(0xb02c34, 0xff9c9f)
+
+    // The instrument and terminal keep their dark finish in both appearances.
+    static let panel = dynamic(0x102625)
+    static let panelInk = dynamic(0xf3fbf8)
+    static let panelDim = dynamic(0xb3c9c5)
+    static let terminal = dynamic(0x0c1c1d)
+    static let metal = dynamic(0x395653)
+    static let etch = dynamic(0x86a8a1)
+    static let rail = dynamic(0x577872)
+    static let gate = dynamic(0x203e3b)
+    static let signal = dynamic(0x92f1c4)
+    static let waiting = dynamic(0xffd28d)
 }
