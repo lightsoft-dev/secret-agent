@@ -1066,8 +1066,14 @@ struct SettingsView: View {
                     Text(KeyStore.hardware ? "This phone’s hardware key store holds the vault key. Using it asks for the device unlock."
                                            : "Software keys (Simulator). Nothing here is protected by hardware.")
                 }
-                Receipt(label: "Request notifications", color: Palette.action, icon: "bell") {
+                Receipt(label: "Request notifications", color: Palette.action, icon: "bell", bottomRule: false) {
                     Text("Not available in this build. Keep the app open to see requests arrive.")
+                }
+                Receipt(label: "Delete this vault", color: Palette.danger, icon: "trash") {
+                    Text("Erases every key, computer and record of this vault, on the hub and on this phone. " +
+                         "The recovery code stops working. On a hub with accounts, your email address goes with your account’s last vault.")
+                    Button("Delete this vault") { model.askDeleteVault() }
+                        .buttonStyle(LinkButton(color: Palette.danger)).accessibilityIdentifier("delete-vault")
                 }
             }
         }
