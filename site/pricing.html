@@ -1,0 +1,143 @@
+<!doctype html>
+<!--
+  The pricing page at https://secret-agent.dev/pricing (Workers static assets serve pricing.html
+  without the .html). It and the three policy pages (terms.html, refund.html, privacy.html) are
+  the pages Paddle checks before it approves the site, so keep them reachable from the
+  masthead and the footer of every page. English only for now.
+
+  The masthead and the footer are the same on all five English pages (with index.html): change
+  them together. Response headers (CSP) are in site/_headers.
+
+  Pro's buy button stays "Coming soon" until Paddle approves the account and checkout is wired
+  up. The hub does not enforce the Free plan's limits (1 computer, 10 secrets) yet.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pricing · Secret Agent</title>
+<meta name="description" content="Secret Agent is free to self-host. The hosted service at secret-agent.dev has a free plan and a Pro plan at $6 a month or $60 a year.">
+<link rel="canonical" href="https://secret-agent.dev/pricing">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2ed">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181b1c">
+<link rel="icon" href="/app/icon-192.png">
+<link rel="apple-touch-icon" href="/app/icon-180.png">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="mast">
+  <div class="wrap">
+    <a class="wordmark" href="/" aria-label="Secret Agent, home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Secret Agent</a>
+    <nav aria-label="Site">
+      <a href="/#how">How it works</a>
+      <a href="/#security">Security</a>
+      <a href="/#start">Get started</a>
+      <a href="/pricing" aria-current="page">Pricing</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a href="/ko/" hreflang="ko" lang="ko">한국어</a>
+      <a class="btn small primary" href="/app/">Open the app</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap doc">
+  <div class="doc-head">
+    <h1>Pricing</h1>
+    <p class="lede">Secret Agent is free to self-host. The hosted service at secret-agent.dev has a free plan and a paid plan.</p>
+  </div>
+
+  <div class="table-wrap plans">
+    <table>
+      <thead>
+        <tr>
+          <td></td>
+          <th scope="col"><span class="serial">Your server</span>Self-hosted</th>
+          <th scope="col"><span class="serial">secret-agent.dev</span>Free</th>
+          <th scope="col" class="pro"><span class="serial">secret-agent.dev</span>Pro</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="price">
+          <th scope="row">Price</th>
+          <td data-label="Self-hosted"><strong>Free</strong></td>
+          <td data-label="Free"><strong>$0</strong></td>
+          <td data-label="Pro" class="pro"><span><strong>$6 / month</strong> or <strong>$60 / year</strong></span></td>
+        </tr>
+        <tr>
+          <th scope="row">Where the hub runs</th>
+          <td data-label="Self-hosted">Your own server</td>
+          <td data-label="Free">secret-agent.dev</td>
+          <td data-label="Pro" class="pro">secret-agent.dev</td>
+        </tr>
+        <tr>
+          <th scope="row">Computers</th>
+          <td data-label="Self-hosted">Unlimited</td>
+          <td data-label="Free">1</td>
+          <td data-label="Pro" class="pro">Unlimited</td>
+        </tr>
+        <tr>
+          <th scope="row">Secrets</th>
+          <td data-label="Self-hosted">Unlimited</td>
+          <td data-label="Free">10</td>
+          <td data-label="Pro" class="pro">Unlimited</td>
+        </tr>
+        <tr>
+          <th scope="row">Phone approvals, leases, MCP and CLI</th>
+          <td data-label="Self-hosted"><span aria-hidden="true">✓</span><span class="vh">Included</span></td>
+          <td data-label="Free"><span aria-hidden="true">✓</span><span class="vh">Included</span></td>
+          <td data-label="Pro" class="pro"><span aria-hidden="true">✓</span><span class="vh">Included</span></td>
+        </tr>
+        <tr>
+          <th scope="row">Support</th>
+          <td data-label="Self-hosted">GitHub issues</td>
+          <td data-label="Free">GitHub issues</td>
+          <td data-label="Pro" class="pro">Email support</td>
+        </tr>
+      </tbody>
+      <tfoot>
+        <tr>
+          <td class="corner"></td>
+          <td data-label="Self-hosted"><a class="btn" href="https://github.com/lightsoft-dev/secret-agent#try-it">Self-hosting guide</a></td>
+          <td data-label="Free"><a class="btn" href="/app/">Open the app</a></td>
+          <td data-label="Pro" class="pro"><span class="btn soon" aria-disabled="true">Coming soon</span></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <div class="prose plan-notes">
+    <ul>
+      <li>Prices are in US dollars. Sales tax or VAT is added at checkout where it applies.</li>
+      <li>Pro renews automatically each month or year until you cancel. You can cancel at any time. Pro stays active until the end of the period you paid for.</li>
+      <li>If Pro is not right for you, ask for a full refund within 14 days of a payment. See the <a href="/refund">Refund Policy</a>.</li>
+      <li>Our order process is run by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders.</li>
+    </ul>
+    <p>Read the <a href="/terms">Terms of Service</a> and the <a href="/privacy">Privacy Policy</a> before you buy.</p>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav aria-label="Policies">
+      <a href="/pricing" aria-current="page">Pricing</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/refund">Refund Policy</a>
+      <a href="/privacy">Privacy Policy</a>
+    </nav>
+    <nav aria-label="Project">
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/LICENSE">Apache-2.0</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/hub/LICENSE">AGPL-3.0 (hub)</a>
+      <a href="/app/">Open the app</a>
+      <a href="/ko/" hreflang="ko" lang="ko">한국어</a>
+    </nav>
+    <address class="company">Lightsoft (<span lang="ko">라이트소프트</span>) · Business Registration No. 821-19-02498<br>
+      4F, 21 Pungdeokcheon-ro 140beon-gil, Suji-gu, Yongin-si, Gyeonggi-do, Republic of Korea<br>
+      Contact: <a href="mailto:contact@lightsoft.dev">contact@lightsoft.dev</a></address>
+    <span class="credit">Secret Agent is a working name. © 2026 the secret-agent contributors.</span>
+  </div>
+</footer>
+</body>
+</html>

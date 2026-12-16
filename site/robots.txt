@@ -1,5 +1,5 @@
 # https://secret-agent.dev/robots.txt
-# The website (/ and /ko/) is for search engines. The phone app, the hub API and the
+# The website (/, /ko/, and the pricing and policy pages) is for search engines. The phone app, the hub API and the
 # downloads are not pages.
 User-agent: *
 Allow: /
