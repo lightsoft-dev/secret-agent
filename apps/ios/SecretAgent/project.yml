@@ -23,6 +23,7 @@ targets:
         DEVELOPMENT_TEAM: "$(SA_TEAM)"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Info.plist
       properties:
