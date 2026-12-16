@@ -226,11 +226,10 @@ fieldset { min-width: 0; border: 0; padding: 0 }
 input[type=checkbox] { width: 21px; height: 21px; margin: 0; accent-color: var(--action); flex: none }
 .sheet > .check { font-weight: 550; border: 0 }
 
-/* The queue and gate share one dark instrument panel. */
+/* The queue and padlock share one dark instrument panel. */
 .plate {
   --etch: #86a8a1;
-  --rail: #577872;
-  --gate: #203e3b;
+  --amber: #ffd28d;
   --indicator: var(--signal);
   padding: 20px;
   border: 1px solid var(--metal);
@@ -239,7 +238,7 @@ input[type=checkbox] { width: 21px; height: 21px; margin: 0; accent-color: var(-
   color: var(--panel-ink);
   box-shadow: var(--shadow);
 }
-.plate:has(.waiting) { --indicator: #ffd28d }
+.plate:has(.waiting) { --indicator: var(--amber) }
 .plate .legend { color: var(--indicator) }
 .plate .legend::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor }
 .plate h1 { margin: 12px 0 8px }
@@ -248,48 +247,36 @@ input[type=checkbox] { width: 21px; height: 21px; margin: 0; accent-color: var(-
 .count { line-height: 1; font-size: clamp(3rem, 14vw, 4.5rem); letter-spacing: -.075em }
 .state-title h1 { font-size: clamp(1.875rem, 6vw, 2.25rem); margin: 0 }
 .elevation {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  align-items: end;
-  height: 84px;
-  margin-top: 16px;
-  border-bottom: 2px solid var(--etch);
-  background-image: radial-gradient(var(--metal) 1px, transparent 1px);
-  background-size: 12px 12px;
-  background-position: center;
-}
-.elevation::before, .elevation::after {
-  content: "";
-  position: absolute;
-  inset: 40% 0 16%;
-  border-block: 1px solid var(--rail);
-}
-.elevation::after { inset: 32% 3% 0; border: solid var(--rail); border-width: 0 2px }
-.portal {
-  display: flex;
-  justify-content: center;
-  z-index: 1;
-  width: 62%;
-  height: 96%;
-  border: solid var(--etch);
-  border-width: 5px 5px 0;
-  border-radius: 6px 6px 0 0;
-  padding: 0 3px;
-  box-shadow: 0 0 0 3px var(--panel);
-}
-.shutter {
+  --size: 84px;
+  display: block;
   width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  border-bottom: 4px solid var(--indicator);
-  background: repeating-linear-gradient(0deg, var(--gate) 0 8px, var(--metal) 8px 9px, var(--panel) 9px 10px);
+  height: var(--size);
+  margin-top: 16px;
+  background:
+    linear-gradient(90deg, transparent, var(--panel) 20% 80%, transparent) center / calc(2.25 * var(--size)) 100% no-repeat,
+    radial-gradient(var(--metal) 1px, transparent 1px) center / 12px 12px;
+  fill: var(--panel);
+  stroke: none;
 }
-.shutter .mark { border-radius: 50%; color: var(--indicator); box-shadow: 0 0 0 1px var(--rail), 0 0 0 5px var(--gate) }
-.elevation.open .shutter { height: 28% }
-.elevation.open .mark { display: none }
-.elevation.waiting .shutter { border-bottom-width: 6px }
+.shackle {
+  fill: none;
+  stroke: var(--panel-ink);
+  stroke-width: 8;
+  stroke-linecap: butt;
+  transform-origin: -16px 37px;
+}
+.open .shackle { stroke: var(--signal); transform: translateY(-4px) rotate(-18deg) }
+.elevation .bevel { fill: var(--etch) }
+.elevation .case { fill: var(--panel-dim) }
+.elevation .key { fill: var(--amber) }
+.elevation.open .key { fill: var(--signal) }
+.key path { stroke: var(--panel); stroke-width: 4; paint-order: stroke }
+.key .bore { fill: var(--panel) }
+.key .pending { fill: var(--amber) }
+@media (prefers-reduced-motion: no-preference) {
+  .lifting .shackle { animation: lift 250ms ease-in-out }
+  @keyframes lift { from { transform: none } }
+}
 .plate-foot { color: var(--panel-dim); margin-top: 12px; font-size: .6875rem }
 .plate-foot span:first-child { color: var(--panel-ink) }
 .open + .plate-foot span:first-child { color: var(--signal) }
@@ -430,7 +417,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 8px }
   .layout { max-width: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(24px, 4vw, 48px) }
   .plate { padding: 32px }
   .plate p { font-size: 1rem }
-  .elevation { height: 140px; margin-top: 40px }
+  .elevation { --size: 140px; margin-top: 40px }
   .plate-foot { margin-top: 16px; font-size: .75rem }
   [data-screen="setup"] .layout { align-items: center; margin-top: clamp(48px, 9vh, 100px) }
   [data-screen="home"] .plate { position: sticky; top: 24px }

@@ -181,10 +181,35 @@ function mast() {
     mark(), "secret-agent"),
     el("span", { class: "serial" }, S.phone?.state.name || "guard post"));
 }
-// The gate elevation encodes the same state as its text caption.
+// The native LockIllustration views use the same 84-unit drawing, centered at x = 0.
+let lastOpen;
 function elevation(open, waiting, right) {
-  return el("figure", {}, div("elevation" + (open ? " open" : "") + (waiting ? " waiting" : ""),
-    el("div", { class: "portal", "aria-hidden": "true" }, div("shutter", mark()))),
+  function shape(tag, attrs, ...children) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    node.append(...children);
+    return node;
+  }
+  const lock = shape("g", { transform: `translate(${open ? -22 : waiting ? -44 : 0} 0)` },
+    shape("path", { class: "shackle", d: "M-16 48V31a16 16 0 0 1 32 0v6" }),
+    shape("rect", { class: "bevel", x: -32, y: 41, width: 64, height: 38, rx: 10 }),
+    shape("rect", { class: "case", x: -32, y: 37, width: 64, height: 38, rx: 10 }),
+    shape("circle", { cx: 0, cy: 52, r: 7 }),
+    shape("path", { d: "M-3 56H3L6 67H-6Z" }));
+  if (open || waiting) {
+    const key = shape("g", { class: "key", transform: `translate(${open ? 0 : 44} 52)` },
+      shape("path", { d: "M0 0L4-4H48V4H27V11H21V4H16V13H10V4H4Z" }),
+      shape("circle", { cx: 60, cy: 0, r: 16 }),
+      shape("circle", { class: "bore", cx: 60, cy: 0, r: 8 }));
+    if (open && waiting) key.append(shape("circle", { class: "pending", cx: 60, cy: 0, r: 4 }));
+    lock.append(key);
+  }
+  const drawing = shape("svg", { class: "elevation", viewBox: "-84 0 168 84", "aria-hidden": "true" }, lock);
+  drawing.classList.toggle("open", open);
+  drawing.classList.toggle("waiting", waiting);
+  if (open && lastOpen === false) drawing.classList.add("lifting");
+  lastOpen = open;
+  return el("figure", {}, drawing,
     el("figcaption", { class: "plate-foot" }, el("span", {}, open ? "Access open" : "Access closed"), el("span", {}, right)));
 }
 function checkHub() {

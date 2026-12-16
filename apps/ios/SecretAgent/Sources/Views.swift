@@ -238,10 +238,10 @@ struct Check: View {
     }
 }
 
-/// The same three-quarter ring appears on the mast and the closed shutter.
+/// The masthead's three-quarter ring and center dot.
 private struct Mark: View {
     let size: CGFloat
-    var color = Palette.signal
+    private let color = Palette.signal
 
     var body: some View {
         ZStack {
@@ -257,79 +257,84 @@ private struct Mark: View {
     }
 }
 
-/// Geometry follows .elevation in the web app. The open shutter uncovers the grid.
-private struct Shutter: View {
+/// Same 84-unit drawing as elevation() in the web app, scaled uniformly to fit.
+private struct LockIllustration: View, Animatable {
     let open: Bool
     let waiting: Bool
+    var lift: CGFloat
+
+    var animatableData: CGFloat {
+        get { lift }
+        set { lift = newValue }
+    }
 
     var body: some View {
-        let indicator = waiting ? Palette.waiting : Palette.signal
         Canvas { context, size in
-            let w = size.width, h = size.height
-            let side = (w * 0.19).rounded()
-            let top = (h * 0.04).rounded()
-            let rim: CGFloat = 5
-
-            var dots = Path()
-            for x in stride(from: (w / 2).truncatingRemainder(dividingBy: 12), to: w, by: 12) {
-                for y in stride(from: CGFloat(5), to: h - 2, by: 12) {
-                    dots.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
+            let scale = min(size.width / 168, size.height / 84)
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            // Fade the panel's dot grid away from the silhouette.
+            let edge = size.height * 1.125
+            for x in stride(from: CGFloat(12), to: size.width / 2, by: 12) where x > edge * 0.6 {
+                var dots = Path()
+                for y in stride(from: CGFloat.zero, to: size.height / 2, by: 12) {
+                    for dx in [-x, x] {
+                        dots.addPath(disk(dx, y, 1))
+                        if y > 0 { dots.addPath(disk(dx, -y, 1)) }
+                    }
                 }
+                let opacity = min(1, (x / edge - 0.6) / 0.4)
+                context.fill(dots, with: .color(Palette.metal.opacity(opacity)))
             }
-            context.fill(dots, with: .color(Palette.metal))
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: open ? -22 : waiting ? -44 : 0, y: -42)
 
-            for x in [CGFloat.zero, w - side + 3] {
-                let length = side - 3
-                let post = x == 0 ? 10 : w - 12
-                var rails = Path()
-                rails.addRect(CGRect(x: post, y: h * 0.32, width: 2, height: h * 0.68))
-                for y in [h * 0.4, h * 0.82] {
-                    rails.addRect(CGRect(x: x, y: y.rounded(), width: length, height: 1))
-                }
-                context.fill(rails, with: .color(Palette.rail))
-                context.fill(Path(CGRect(x: x, y: h - 2, width: length, height: 2)), with: .color(Palette.etch))
-            }
-
-            let frame = CGRect(x: side + rim / 2, y: top + rim / 2, width: w - 2 * side - rim, height: h - top - 2 - rim / 2)
+            // Pivot the shackle at the left socket, behind the lock face.
+            var hinge = context
+            hinge.translateBy(x: -16, y: 37 - 4 * lift)
+            hinge.rotate(by: .degrees(-18 * lift))
             var arch = Path()
-            arch.move(to: CGPoint(x: frame.minX, y: frame.maxY))
-            arch.addLine(to: CGPoint(x: frame.minX, y: frame.minY + 6))
-            arch.addQuadCurve(to: CGPoint(x: frame.minX + 6, y: frame.minY), control: frame.origin)
-            arch.addLine(to: CGPoint(x: frame.maxX - 6, y: frame.minY))
-            arch.addQuadCurve(to: CGPoint(x: frame.maxX, y: frame.minY + 6),
-                              control: CGPoint(x: frame.maxX, y: frame.minY))
-            arch.addLine(to: CGPoint(x: frame.maxX, y: frame.maxY))
-            context.stroke(arch, with: .color(Palette.etch), lineWidth: rim)
+            arch.move(to: CGPoint(x: 0, y: 11))
+            arch.addArc(center: CGPoint(x: 16, y: -6), radius: 16,
+                        startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
+            arch.addLine(to: CGPoint(x: 32, y: 0))
+            hinge.stroke(arch, with: .color(open ? Palette.signal : Palette.panelInk), lineWidth: 8)
 
-            let height = frame.height - rim / 2
-            let door = CGRect(x: side + 8, y: top + rim, width: frame.width + rim - 16,
-                              height: open ? (height * 0.28).rounded() : height)
-            context.fill(Path(door), with: .color(Palette.gate))
-            for y in stride(from: door.minY + 8, to: door.maxY - 2, by: 10) {
-                let groove = CGRect(x: door.minX, y: y, width: door.width, height: 1)
-                context.fill(Path(groove), with: .color(Palette.metal))
-                context.fill(Path(groove.offsetBy(dx: 0, dy: 1)), with: .color(Palette.panel))
-            }
-            let edge: CGFloat = waiting ? 6 : 4
-            context.fill(Path(CGRect(x: door.minX, y: door.maxY - edge, width: door.width, height: edge)),
-                         with: .color(indicator))
-        }
-        .overlay {
-            if !open {
-                Mark(size: 36, color: indicator)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Palette.rail, lineWidth: 1))
-                    .background(Circle().fill(Palette.gate).padding(-5))
-                    .offset(y: 2)
-            }
+            let face = CGRect(x: -32, y: 37, width: 64, height: 38)
+            context.fill(Path(roundedRect: face.offsetBy(dx: 0, dy: 4), cornerRadius: 10), with: .color(Palette.etch))
+            context.fill(Path(roundedRect: face, cornerRadius: 10), with: .color(Palette.panelDim))
+            context.fill(disk(0, 52, 7), with: .color(Palette.panel))
+            context.fill(polygon([(-3, 56), (3, 56), (6, 67), (-6, 67)]), with: .color(Palette.panel))
+
+            guard open || waiting else { return }
+            context.translateBy(x: open ? 0 : 44, y: 52)
+            let key = open ? Palette.signal : Palette.waiting
+            let blade = polygon([(0, 0), (4, -4), (48, -4), (48, 4), (27, 4), (27, 11),
+                                 (21, 11), (21, 4), (16, 4), (16, 13), (10, 13), (10, 4), (4, 4)])
+            context.stroke(blade, with: .color(Palette.panel), style: StrokeStyle(lineWidth: 4, lineJoin: .round))
+            context.fill(blade, with: .color(key))
+            context.fill(disk(60, 0, 16), with: .color(key))
+            context.fill(disk(60, 0, 8), with: .color(Palette.panel))
+            if open && waiting { context.fill(disk(60, 0, 4), with: .color(Palette.waiting)) }
         }
         .accessibilityHidden(true)
+    }
+
+    private func disk(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> Path {
+        Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+    }
+
+    private func polygon(_ points: [(CGFloat, CGFloat)]) -> Path {
+        Path { path in
+            path.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
+            path.closeSubpath()
+        }
     }
 }
 
 struct Gate: View {
     let open: Bool, waiting: Bool
     let caption: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var status: some View {
         Text(open ? "Access open" : "Access closed").foregroundStyle(open ? Palette.signal : Palette.panelInk)
@@ -337,7 +342,9 @@ struct Gate: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Shutter(open: open, waiting: waiting).frame(height: 84)
+            LockIllustration(open: open, waiting: waiting, lift: open ? 1 : 0)
+                .frame(height: 84)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: open)
             ViewThatFits(in: .horizontal) {
                 HStack { status; Spacer(); Text(caption) }
                 VStack(alignment: .leading, spacing: 4) { status; Text(caption) }

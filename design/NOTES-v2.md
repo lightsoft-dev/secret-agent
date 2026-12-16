@@ -2,7 +2,7 @@
 
 ## Structure
 
-The post has two jobs at a glance. A numbered queue shows how many decisions are waiting and names the next item. Beside it on a wide display, or immediately below it on a phone, the lease register shows who currently has access. The gate drawing lifts when a lease opens. Its caption gives the same information in words. Each lease has its own countdown and horizontal gauge, measured from the approval event to expiry. The register also gives the computer, session, permitted operation, target and use count.
+The post has two jobs at a glance. A numbered queue shows how many decisions are waiting and names the next item. Beside it on a wide display, or immediately below it on a phone, the lease register shows who currently has access. A padlock beneath the queue opens while any lease is active. The caption states whether access is open and gives the lease count. Setup shows the closed padlock with “Unregistered.” Screen readers skip the drawing and read the caption. Each lease has its own countdown and horizontal gauge, measured from the approval event to expiry. The register also gives the computer, session, permitted operation, target and use count.
 
 **Review next item** opens the oldest waiting item. The review stays attached to its type and ID as new items arrive. If the record changes or disappears, the review ends. Completing a decision returns to the post. A second item needs a fresh tap. The roster also provides a direct route to pending fingerprint comparisons.
 
@@ -14,7 +14,7 @@ The post has two jobs at a glance. A numbered queue shows how many decisions are
 
 ## Visual tokens
 
-The open ring and center dot come from the app icon. They appear in both mastheads, on the gate seal and in the landing page’s transfer diagram. The dark gate uses a horizontal shutter. The seal lifts away when a lease opens. Amber marks a waiting decision, and the queue count, button, caption and gauges convey the state independently of color.
+The open ring and center dot come from the app icon. They appear in both mastheads and in the landing page’s transfer diagram. The web app, iPhone app and Mac popover share the same padlock on a dark, dotted panel. At rest, the closed lock sits alone with its keyhole visible. An amber key waits beside the closed lock when a decision is due. An open lease lifts the shackle and seats a jade key in the keyhole. If another decision is waiting, an amber dot appears inside the key ring. The queue count, button, caption and gauges convey the state independently of color.
 
 The definitions live in `site/site.css` and the `<style>` block of `pwa/index.html`. Keep the shared values in sync so the phone can still run on its own.
 
@@ -26,11 +26,13 @@ The definitions live in `site/site.css` and the `<style>` block of `pwa/index.ht
 | `--action` / `--action-ink` | `#006c51` / `#ffffff` | `#92f1c4` / `#0b3027` | Primary buttons, links and focus |
 | `--accent` / `--tint` | `#006c51` / `#e2f4ed` | `#92f1c4` / `#17382e` | Remaining time, selected durations and feedback |
 | `--danger` | `#b02c34` | `#ff9c9f` | Refusal, failed checks, destructive actions and errors |
-| `--panel` / `--panel-ink` | `#102625` / `#f3fbf8` | Same | Gate and one-time record |
+| `--panel` / `--panel-ink` | `#102625` / `#f3fbf8` | Same | Lock panel and one-time record |
 | `--terminal` | `#0c1c1d` | Same | Console and command blocks |
-| `--panel-dim` / `--metal` | `#b3c9c5` / `#395653` | Same | Secondary panel text and linework |
-| `--signal` | `#92f1c4` | Same | Ring, normal gate edge and terminal output |
-| `--indicator` (phone) | `--signal` or `#ffd28d` | Same | Changes to amber when a decision is waiting |
+| `--panel-dim` / `--metal` | `#b3c9c5` / `#395653` | Same | Secondary panel text, lock face and dot grid |
+| `--etch` | `#86a8a1` | Same | Lower edge of the padlock |
+| `--signal` | `#92f1c4` | Same | Ring, raised shackle, inserted key and terminal output |
+| `--amber` | `#ffd28d` | Same | Waiting key or dot inside the inserted key ring |
+| `--indicator` (phone) | `--signal` or `--amber` | Same | Changes to amber when a decision is waiting |
 
 - The local system sans stack (`--sans`) carries headings, controls and 16 px body text. The English hero uses Georgia italic for emphasis. Korean uses the system Hangul face and keeps words together. The tabular monospace stack (`--mono`) starts with ui-monospace, SF Mono and Menlo. It distinguishes identifiers, commands, comparison codes and timers. App headings range from 18 to 42 px. Small labels use 11–12 px.
 - Spacing follows a 4 px rhythm. Controls have 12 px corners, panels 16–20 px and dividers 1 px. Primary controls are at least 50 px high, compact targets at least 44 px. Checkboxes use the full label row. Keyboard focus uses a 3 px outline.
