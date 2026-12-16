@@ -118,7 +118,8 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (!url.pathname.startsWith("/v1/")) {
-      if (url.pathname === "/" || url.pathname === "/app") return Response.redirect(new URL("/app/", url), 302);
+      // The website (site/) is at /, the phone app at /app/.
+      if (url.pathname === "/app") return Response.redirect(new URL("/app/", url), 302);
       return env.ASSETS.fetch(request);
     }
     if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return err(413, "the request is too large");

@@ -1,0 +1,10 @@
+# https://secret-agent.dev/robots.txt
+# The website (/ and /ko/) is for search engines. The phone app, the hub API and the
+# downloads are not pages.
+User-agent: *
+Allow: /
+Disallow: /app/
+Disallow: /v1/
+Disallow: /dl/
+
+Sitemap: https://secret-agent.dev/sitemap.xml

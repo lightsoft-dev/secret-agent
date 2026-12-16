@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The website's pages for search engines (Google Search Console, Naver Search Advisor).
+     Update lastmod when a page changes. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://secret-agent.dev/</loc>
+    <lastmod>2026-12-15</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://secret-agent.dev/"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://secret-agent.dev/ko/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://secret-agent.dev/"/>
+  </url>
+  <url>
+    <loc>https://secret-agent.dev/ko/</loc>
+    <lastmod>2026-12-15</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://secret-agent.dev/"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://secret-agent.dev/ko/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://secret-agent.dev/"/>
+  </url>
+</urlset>

@@ -1,0 +1,356 @@
+<!doctype html>
+<!--
+  The website at https://secret-agent.dev/ (hub-cf serves it at /, the phone app at /app/).
+  The Korean page, ko/index.html at /ko/, says the same: change both together, and keep
+  sitemap.xml in step. Static: no scripts, no external fonts or assets; the styles are in
+  site.css. Response headers (CSP) are in site/_headers.
+
+  "Secret Agent" is a working name. It appears in <title>, the description and og: tags,
+  the wordmark and the footer. Command and package names (secret-agent, secret-agent-hub)
+  are separate and stay as they are.
+
+  Keep every claim here in line with README.md: what holds, what does not hold yet, and
+  what is not built. The install script (site/install.sh) and the builds it downloads
+  (/dl/, from hub-cf/build-downloads.sh) are served by this site; do not link any other
+  download before it exists.
+
+  The verification meta tags below prove ownership of the site to Google Search Console
+  and Naver Search Advisor. Keep them, or the site drops out of those tools.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Secret Agent · let AI agents use your passwords and API keys, safely</title>
+<meta name="description" content="An open-source secret manager for AI coding agents. Agents use your passwords, API keys and tokens only under a lease you approve on your phone, and for API calls the daemon adds the key itself, so the value never reaches the agent.">
+<meta property="og:title" content="Secret Agent: let AI agents use your passwords and API keys, safely">
+<meta property="og:description" content="Approve each use on your phone, for one session and a set time. For API calls the agent gets the result, never the secret.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://secret-agent.dev/">
+<meta property="og:site_name" content="Secret Agent">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="ko_KR">
+<link rel="canonical" href="https://secret-agent.dev/">
+<link rel="alternate" hreflang="en" href="https://secret-agent.dev/">
+<link rel="alternate" hreflang="ko" href="https://secret-agent.dev/ko/">
+<link rel="alternate" hreflang="x-default" href="https://secret-agent.dev/">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2ed">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181b1c">
+<link rel="icon" href="/app/icon-192.png">
+<link rel="apple-touch-icon" href="/app/icon-180.png">
+<link rel="stylesheet" href="/site.css">
+<meta name="google-site-verification" content="KkqYZUslNG3qo2q8upVotPKkj_jNVZxeQYy6W7FTh6w">
+<meta name="naver-site-verification" content="66e20eb7eef43a90beda4160706bfdef35601583">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="mast">
+  <div class="wrap">
+    <a class="wordmark" href="/" aria-label="Secret Agent, home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Secret Agent</a>
+    <nav aria-label="Site">
+      <a href="#how">How it works</a>
+      <a href="#security">Security</a>
+      <a href="#start">Get started</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a href="/ko/" hreflang="ko" lang="ko">한국어</a>
+      <a class="btn small primary" href="/app/">Open the app</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap hero">
+    <div class="hero-copy">
+      <h1>Let AI agents use your passwords and API keys, <em>safely.</em></h1>
+      <p class="lede">Your phone approves each use, for one session and a set time. For API calls the daemon adds the key and sends the request itself, so <strong>the agent gets the result, never the secret.</strong></p>
+      <div class="actions">
+        <a class="btn primary" href="/app/">Open the app</a>
+        <a class="btn" href="#start">Get started</a>
+        <a class="btn" href="https://github.com/lightsoft-dev/secret-agent">Source on GitHub</a>
+      </div>
+      <p class="status">Early release. It works end to end on macOS with the phone app today. Read <a href="#security">what does not hold yet</a> before you trust it with production keys.</p>
+    </div>
+
+    <div class="stage-wrap">
+      <figure class="stage" role="img" aria-label="Example, as an animation: on the computer, an agent asks for the key stripe.prod to make a POST request to api.stripe.com. The request goes through the hub to the phone, which shows the computer, the session, the operation and the agent's reason. You grant 15 minutes. A signed lease goes back, the daemon on the computer adds the key and makes the call, and the agent gets the response but never the key.">
+        <div class="computer" aria-hidden="true">
+          <div class="bar"><i></i><i></i><i></i><span>Atlas MacBook · Claude Code c7a2</span></div>
+          <div class="term">
+            <div class="a02"><span class="who agent">agent</span>http_request stripe.prod</div>
+            <div class="a02 cont">POST api.stripe.com/v1/refunds</div>
+            <div class="a02 cont"><span class="said">“Refund order 4512, charged twice.”</span></div>
+            <div class="a08"><span class="who daemon">daemon</span>asking your phone…</div>
+            <div class="a63"><span class="who daemon">daemon</span>lease granted: 15 min <span class="ok">✓</span></div>
+            <div class="a70"><span class="who daemon">daemon</span>adds the key, sends POST → 200</div>
+            <div class="a76"><span class="who agent">agent</span>{"status":"succeeded"}</div>
+          </div>
+          <div class="tally"><span>Value sent to the agent</span><b>None</b></div>
+        </div>
+
+        <div class="wire" aria-hidden="true">
+          <div class="lane req"><span>Request</span><i class="packet"></i></div>
+          <div class="hub">Hub<small>relays</small></div>
+          <div class="lane back"><span>Signed lease</span><i class="packet"></i></div>
+        </div>
+
+        <div class="phone" aria-hidden="true">
+          <div class="screen">
+            <div class="scr idle">
+              <p class="p-legend">Guard post</p>
+              <p class="p-count">0</p>
+              <p class="p-title">Nothing waiting</p>
+              <p class="p-sub">No open leases.</p>
+            </div>
+            <div class="scr ask">
+              <p class="p-legend">Access request</p>
+              <p class="p-title">Atlas MacBook asks for <code>stripe.prod</code></p>
+              <dl class="p-rows">
+                <dt>Operation</dt><dd>POST api.stripe.com</dd>
+                <dt>Session</dt><dd>Claude Code c7a2</dd>
+                <dt>Computer</dt><dd>keys match</dd>
+              </dl>
+              <p class="p-quote"><span>Agent’s words</span>Refund order 4512, charged twice.</p>
+              <p class="p-chips"><span>One use</span><span class="on">15 min</span><span>1 h</span></p>
+              <span class="p-grant">Grant 15 min</span>
+              <span class="p-refuse">Refuse access</span>
+            </div>
+            <div class="scr open">
+              <p class="p-legend">Lease open</p>
+              <p class="p-key">stripe.prod</p>
+              <p class="p-sub">Claude Code c7a2 on Atlas MacBook</p>
+              <div class="p-gauge"><i></i></div>
+              <p class="p-scale"><span>Granted</span><span>15 min</span></p>
+              <dl class="p-rows">
+                <dt>Mode</dt><dd>http</dd>
+                <dt>Target</dt><dd>api.stripe.com</dd>
+                <dt>Ends</dt><dd>on time or session exit</dd>
+              </dl>
+              <span class="p-end">End lease</span>
+            </div>
+          </div>
+        </div>
+
+        <ol class="beats" aria-hidden="true">
+          <li class="b1"><b>01</b>The agent asks</li>
+          <li class="b2"><b>02</b>Your phone decides</li>
+          <li class="b3"><b>03</b>The agent gets the result, not the key</li>
+        </ol>
+      </figure>
+    </div>
+
+    <ul class="points" aria-label="Why it is safe">
+      <li><b>The keys stay on your phone.</b>The phone holds the vault key and seals each value to the computer that asked. The hub keeps values only as ciphertext and cannot open one.</li>
+      <li><b>Every use is approved, and runs out.</b>You see which computer and session is asking, for what and why. Allow one use or a lease that ends on time, after its uses, or with the session.</li>
+      <li><b>For API calls, the secret never reaches the agent.</b>The daemon adds the key and makes the request itself, only to the hosts the key allows, and redacts the value from the response the agent gets.</li>
+    </ul>
+  </div>
+
+  <section class="part" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="part-head">
+        <p class="legend">How it works</p>
+        <h2 id="how-title">The agent asks. Your phone decides. The lease runs out.</h2>
+      </div>
+      <div class="grid3">
+        <div class="step">
+          <span class="step-no">01</span>
+          <h3>The agent asks</h3>
+          <p>Through MCP or the command line, the agent names a key, what it wants to do with it, and why. The request reaches your phone through the hub, which relays it but cannot open a secret.</p>
+        </div>
+        <div class="step">
+          <span class="step-no">02</span>
+          <h3>Your phone decides</h3>
+          <p>It shows which computer is asking, checked against the keys you paired, the agent session, the operation and the destination. The agent’s reason is marked as the agent’s words. Allow one use, 15 minutes, an hour or the key’s maximum, or refuse.</p>
+        </div>
+        <div class="step">
+          <span class="step-no">03</span>
+          <h3>The lease runs out</h3>
+          <p>A lease covers one secret, one computer, one agent session, one mode and one target. It ends on time, after its uses, when the agent process exits, or when you revoke it from the phone or the computer. Then the agent has to ask again.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="modes" aria-labelledby="modes-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">Using a secret</p>
+          <h2 id="modes-title">Two ways an agent uses a key.</h2>
+        </div>
+        <p>A key’s policy (allowed hosts and modes, the credential header, the longest lease) is sealed into its ciphertext with the value, so the hub cannot change it.</p>
+      </div>
+      <div class="grid2">
+        <article class="mode">
+          <span class="serial"><code>secret-agent http</code> · MCP <code>http_request</code></span>
+          <h3>The daemon makes the call</h3>
+          <p>The daemon on your computer adds the credential and sends the HTTPS request itself. The agent gets the response with the value redacted, and never sees the key. It goes only to the hosts the key allows, only over HTTPS, and redirects are not followed.</p>
+        </article>
+        <article class="mode">
+          <span class="serial"><code>secret-agent run</code> · MCP <code>run_command</code></span>
+          <h3>A command gets the value</h3>
+          <p>For a tool that needs the value itself, the daemon puts it in that command’s environment and masks it in the output.</p>
+          <p class="note">The command does see the value. Use the HTTP mode when you can.</p>
+        </article>
+      </div>
+      <p class="later"><b>Not built yet:</b> SSH signing, filling a password in the browser, shared vaults with two-person approval, and encrypted secret names.</p>
+    </div>
+  </section>
+
+  <section class="part" id="security" aria-labelledby="security-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">Security model</p>
+          <h2 id="security-title">What holds today, and what does not yet.</h2>
+        </div>
+        <p>Your phone holds the vault key and signs every lease. The hub relays ciphertext between your phone and your computers. Both lists come from the project’s README and change with it.</p>
+      </div>
+      <div class="grid2">
+        <div class="col">
+          <h3><span class="serial">Holds</span></h3>
+          <ul class="holds yes">
+            <li><b>The hub cannot read a value, forge a lease, stretch one, or send one to another computer.</b> The phone seals each value to the asking computer’s key and signs the lease. The daemon checks both.</li>
+            <li><b>Policy cannot be changed on the way.</b> It is bound into the secret’s ciphertext. A key that names no hosts may go to any host, and the phone says so on every request for it.</li>
+            <li><b>A synced passkey is not enough to open the vault.</b> The vault key is sealed to a key this browser cannot export, and under a key the passkey releases only after the phone’s unlock.</li>
+            <li><b>A self-hosted hub can add a second check.</b> Started with <code>--admit</code>, it keeps a new computer out, even after the phone approves it, until the hub’s admin admits it.</li>
+            <li><b>Redirects are not followed,</b> and a secret is sent only over HTTPS.</li>
+          </ul>
+        </div>
+        <div class="col open">
+          <h3><span class="serial">Does not hold yet</span></h3>
+          <ul class="holds no">
+            <li><b>The browser, not the phone’s secure chip, protects the phone app’s device key.</b> And the app is only as trustworthy as whoever serves it: on secret-agent.dev, that is the hub. Native apps will close both gaps.</li>
+            <li><b>The daemon runs as your user,</b> so an agent running as you can read its key file. A separate service account is planned.</li>
+            <li><b>The hub sees secret names and policy in plaintext.</b> Values stay encrypted. The self-hosted hub speaks plain HTTP: put it behind HTTPS.</li>
+            <li><b>Testing is still thin.</b> The phone app has been tested in Chrome, not yet on a real phone. The computer side has not been tested on Linux yet.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="start" aria-labelledby="start-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">Get started</p>
+          <h2 id="start-title">Use the cloud, or run your own hub.</h2>
+        </div>
+        <p>Both use the same phone app and the same command line tool. With the cloud, the hub runs on secret-agent.dev and one command installs the computer side: nothing to build, nothing to set up on GitHub.</p>
+      </div>
+      <div class="grid2">
+        <article class="card hosted" aria-labelledby="hosted-title">
+          <span class="serial">Cloud · secret-agent.dev</span>
+          <h3 id="hosted-title">Use the cloud service</h3>
+          <p>We run the hub on Cloudflare. You add the app to your phone and install one command on your computer.</p>
+          <ol>
+            <li>
+              <p>On your phone, open <a href="/app/">secret-agent.dev/app</a> and add it to the home screen. Create a vault and write down the recovery code.</p>
+            </li>
+            <li>
+              <p>On your computer, install the command line tool. The script downloads the build for your computer, checks it, and puts it in <code>~/.local/bin</code>. <a href="/install.sh">Read it first</a>.</p>
+<pre>curl -fsSL https://secret-agent.dev/install.sh | sh</pre>
+            </li>
+            <li>
+              <p>Pair the computer. It shows a code; on the phone, open the device roster and scan it.</p>
+<pre>secret-agent pair</pre>
+            </li>
+            <li>
+              <p>Add a key. It is sealed on this computer and stored once you confirm it on the phone.</p>
+<pre>printf %s "$STRIPE_SECRET_KEY" | secret-agent add stripe.prod --hosts api.stripe.com</pre>
+            </li>
+            <li>
+              <p>Use it. Your phone asks; the daemon makes the call.</p>
+<pre>secret-agent http --secret stripe.prod --reason "Check the balance" https://api.stripe.com/v1/balance</pre>
+            </li>
+          </ol>
+          <div class="foot"><a class="btn primary" href="/app/">Open the app</a></div>
+        </article>
+
+        <article class="card self" aria-labelledby="self-title">
+          <span class="serial">Self-hosted · AGPL-3.0</span>
+          <h3 id="self-title">Run your own hub</h3>
+          <p>The same protocol as a single Rust binary with SQLite, on a machine you manage.</p>
+          <ol>
+            <li>
+              <p>Install the command line tool, and build the hub from source with Rust.</p>
+<pre>curl -fsSL https://secret-agent.dev/install.sh | sh
+cargo install --git https://github.com/lightsoft-dev/secret-agent --locked secret-agent-hub</pre>
+            </li>
+            <li>
+              <p>Start the hub. <code>--admit</code> keeps new computers out until you admit them.</p>
+<pre>secret-agent-hub --listen 127.0.0.1:8787 --db hub.db --admit</pre>
+            </li>
+            <li>
+              <p>Put it behind HTTPS: a reverse proxy, a tunnel, or Tailscale’s HTTPS.</p>
+              <p>The hub speaks plain HTTP, and the phone app needs HTTPS.</p>
+            </li>
+            <li>
+              <p>On the phone, configure the hub address when you create the vault. Then pair the computer and admit it on the hub’s host.</p>
+<pre>secret-agent pair --hub https://hub.example.com
+secret-agent-hub devices --db hub.db
+secret-agent-hub admit ID --db hub.db</pre>
+              <p>The phone app is only as trustworthy as whoever serves it. For real secrets, serve <code>pwa/</code> yourself, somewhere other than the hub.</p>
+            </li>
+          </ol>
+          <p class="muted">A self-hosted hub sends no push notifications yet: requests appear while the phone app is open.</p>
+          <p class="muted">A prebuilt hub, a Docker image, and push for self-hosted hubs <span class="pending">In preparation</span></p>
+          <div class="foot"><a class="btn" href="https://github.com/lightsoft-dev/secret-agent#try-it">Self-hosting in the README</a></div>
+        </article>
+      </div>
+
+      <dl class="platforms" aria-label="Platforms">
+        <div><dt>Computer</dt><dd>macOS on Apple silicon and Intel. Linux (x86_64 and arm64) installs too but has not been tested yet.</dd></div>
+        <div><dt>Phone</dt><dd>The web app on iPhone or Android, added to the home screen.</dd></div>
+        <div><dt>Native apps</dt><dd>An iPhone app with keys in the Secure Enclave, and a signed Mac menu bar app. <span class="pending">In preparation</span></dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="part" id="agent" aria-labelledby="agent-title">
+    <div class="wrap">
+      <div class="part-head split">
+        <div>
+          <p class="legend">For coding agents</p>
+          <h2 id="agent-title">Connect your agent over MCP.</h2>
+        </div>
+        <p>The command line tool is also an MCP server. Add it to your agent once it is paired. If your agent does not find the command, give it the full path: the installer puts it in <code>~/.local/bin</code> (in a JSON file, write out your home folder instead of <code>~</code>).</p>
+      </div>
+      <div class="grid2">
+        <div>
+          <h3>Claude Code</h3>
+<pre>claude mcp add secret-agent -- secret-agent mcp</pre>
+        </div>
+        <div>
+          <h3>Other MCP clients</h3>
+<pre>{
+  "mcpServers": {
+    "secret-agent": {
+      "command": "secret-agent",
+      "args": ["mcp"]
+    }
+  }
+}</pre>
+        </div>
+      </div>
+      <p class="tools">Tools it offers: <code>list_secrets</code> (names, modes and hosts, never values), <code>http_request</code>, <code>run_command</code> and <code>lease_status</code>.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Secret Agent is a working name. © 2026 the secret-agent contributors.</span>
+    <nav aria-label="Project">
+      <a href="https://github.com/lightsoft-dev/secret-agent">GitHub</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/LICENSE">Apache-2.0</a>
+      <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/hub/LICENSE">AGPL-3.0 (hub)</a>
+      <a href="/app/">Open the app</a>
+      <a href="/ko/" hreflang="ko" lang="ko">한국어</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

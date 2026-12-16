@@ -4,9 +4,10 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
-    "build": "rm -rf public && mkdir -p public/app && cp ../pwa/*.html ../pwa/*.js ../pwa/*.png ../pwa/*.webmanifest public/app/",
+    "build": "rm -rf public && mkdir -p public/app && cp -R ../site/. public/ && cp ../pwa/*.html ../pwa/*.js ../pwa/*.png ../pwa/*.webmanifest public/app/ && if [ -d downloads ]; then cp -R downloads public/dl; fi",
+    "downloads": "sh build-downloads.sh",
     "dev": "pnpm build && wrangler dev",
-    "deploy": "pnpm build && wrangler deploy"
+    "deploy": "test -f downloads/SHA256SUMS || { echo 'No downloads/ to serve at /dl/: run pnpm run downloads first.' >&2; exit 1; }; pnpm build && wrangler deploy"
   },
   "devDependencies": {
     "wrangler": "^4.78.0"
