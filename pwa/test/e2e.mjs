@@ -167,7 +167,8 @@ try {
   assert.equal(phone.keyChanged({ id: pending.id, kind: "computer", status: "active", enc_pub: "other", sign_pub: pending.sign_pub }), true);
 
   // A new phone takes over with the recovery code; computers must join again.
-  const phone2 = await Phone.restore({ hub: HUB, name: "New phone", recovery, store: memory(), gate: { kek: async () => null } });
+  const store2 = memory();
+  const phone2 = await Phone.restore({ hub: HUB, name: "New phone", recovery, store: store2, gate: { kek: async () => null } });
   const remote = await phone2.remote();
   assert.deepEqual(remote.secrets.map((s) => s.id).sort(), ["anywhere.key", "github.token", "test.api"]);
   assert.equal((await phone2.vaultKey(remote)).length, 32);
@@ -176,6 +177,37 @@ try {
   assert.notEqual((await agent(["ls"])).code, 0);
   await assert.rejects(Phone.restore({ hub: HUB, name: "x", recovery: c.recoveryText(c.randomBytes(32)), store: memory(), gate: { kek: async () => null } }), /does not match/);
   console.log("ok  restored on a new phone with the recovery code");
+
+  // The phone deletes the vault. A computer holding a lease loses it, the hub forgets
+  // the vault, the recovery code stops working, and the phone forgets its keys.
+  {
+    const env3 = { ...env, SECRET_AGENT_HOME: join(dir, "deleted") };
+    const agent3 = (args) => new Promise((resolve) => execFile(join(BIN, "secret-agent"), args, { env: env3 }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr })).stdin.end());
+    const shown = spawn(join(BIN, "secret-agent"), ["pair", "--hub", HUB, "--name", "cassini", "--code-only"], { env: env3, stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    shown.stdout.on("data", (d) => (out += d));
+    const done = new Promise((resolve) => shown.on("exit", resolve));
+    for (let i = 0; i < 50 && !out.includes("\n"); i++) await sleep(100);
+    await phone2.pairScanned(await phone2.readPairCode(out.split("\n")[0]));
+    assert.equal(await done, 0);
+    const call = agent3(["http", "--secret", "test.api", "--reason", "before the vault is deleted", "--minutes", "5", `http://${ECHO}/v1/del`]);
+    let request;
+    for (let i = 0; i < 50 && !request; i++) { [request] = (await phone2.remote()).requests; if (!request) await sleep(100); }
+    await phone2.decide(request, { secs: 300 });
+    assert.equal(JSON.parse((await call).stdout).path, "/v1/del");
+    assert.doesNotMatch((await agent3(["status"])).stdout, /leases\s+none/);
+
+    await assert.rejects(phone2.call("POST", "/v1/vault/delete", { vault_id: "000000000000000000000000" }), /must name this vault/);
+    await phone2.deleteVault();
+    assert.equal(await Phone.load(store2, { kek: async () => null }), null);
+    await assert.rejects(phone2.remote(), /unknown device/);
+    await assert.rejects(Phone.restore({ hub: HUB, name: "x", recovery, store: memory(), gate: { kek: async () => null } }), /does not match/);
+    let ended = false;
+    for (let i = 0; i < 150 && !ended; i++) { ended = /leases\s+none/.test((await agent3(["status"])).stdout); if (!ended) await sleep(100); }
+    assert.ok(ended, "the computer still holds a lease after the vault was deleted");
+    assert.notEqual((await agent3(["http", "--secret", "test.api", "--reason", "after", `http://${ECHO}/v1/after`])).code, 0);
+    console.log("ok  the vault deleted: leases end, the hub forgets it, the recovery code stops working");
+  }
 } catch (e) {
   failed = true;
   console.error("FAILED", e);

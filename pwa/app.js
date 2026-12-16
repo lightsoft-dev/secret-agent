@@ -356,16 +356,16 @@ function requestPage(r) {
       button("grant", label, () => finishReview(() => S.phone.decide(r, selected ? { secs: selected } : { once: true }), "Access granted."), "primary")],
     button("refuse-access", "Refuse access", () => finishReview(() => S.phone.decide(r, null), "Access refused."), "danger-link wide"));
 }
-function confirmAction(from, heading, detail, label, operation, success) {
+function confirmAction(from, heading, detail, label, operation, success, after = from) {
   goTo("confirm");
-  S.confirm = { from, heading, detail, label, operation, success };
+  S.confirm = { from, heading, detail, label, operation, success, after };
   S.message = "";
   render(true);
 }
 function confirmationPage() {
-  const { from, heading, detail, label, operation, success } = S.confirm;
+  const { from, heading, detail, label, operation, success, after } = S.confirm;
   return sheet(legend("Confirm change"), title(heading), p(detail),
-    button("confirm-action", label, () => act(async () => { await operation(); goTo(from); }, success), "destructive"),
+    button("confirm-action", label, () => act(async () => { await operation(); goTo(after); }, success), "destructive"),
     go("keep-current", "Keep as is", from, "wide"));
 }
 function leaseRow(lease, issued) {
@@ -560,7 +560,23 @@ function settingsPage() {
       p("Add this app to your Home Screen and open it there to receive alerts.", "small"),
     (on || S.push === "off") && button("toggle-push", on ? "Disable request alerts" : "Enable request alerts", () => act(async () => {
       await (on ? disablePush(S.phone) : enablePush(S.phone)); S.push = await pushState();
-    }), "primary"));
+    }), "primary"),
+    receipt("Delete this vault", p("Erases every key, computer and record of this vault, on the hub and on this phone. " +
+      "The recovery code stops working. On a hub with accounts, your email address goes with your account’s last vault."),
+      button("delete-vault", "Delete this vault", () => confirmAction("settings", "Delete this vault?",
+        "Every key, paired computer, lease and event of this vault is erased from the hub and from this phone, and every computer " +
+        "loses access at once. The recovery code will not bring it back.", "Delete the vault for good", deleteVault,
+        "The vault was deleted from the hub and from this phone.", "setup"), "danger-link")));
+}
+/** After the hub has erased the vault: forget it here and start over. */
+async function deleteVault() {
+  await S.phone.deleteVault();
+  const registration = await navigator.serviceWorker?.getRegistration().catch(() => null);
+  await (await registration?.pushManager?.getSubscription().catch(() => null))?.unsubscribe().catch(() => {});
+  generation++;
+  Object.assign(S, { phone: null, remote: null, events: [], syncError: "", recovery: "" });
+  Object.assign(setup, { sent: false, restore: false });
+  checkHub();
 }
 const eventNames = { request_created: "Access requested", request_approved: "Access granted", request_denied: "Access refused",
   request_cancelled: "Request closed", lease_used: "Lease used", lease_ended: "Lease closed", lease_revoked: "Lease revoked",
@@ -624,13 +640,15 @@ async function refresh() {
     if (!S.busy) render();
   }
 }
-async function follow() {
-  for (;;) {
+async function follow(phone) {
+  while (S.phone === phone) {
     try {
-      await S.phone.events(S.events.at(-1)?.seq || 0, 25);
+      await phone.events(S.events.at(-1)?.seq || 0, 25);
       while (S.busy) await new Promise(resolve => setTimeout(resolve, 250));
+      if (S.phone !== phone) return;
       await refresh();
     } catch (err) {
+      if (S.phone !== phone) return;
       S.syncError = errorText(err);
       if (!S.busy) render();
       await new Promise(resolve => setTimeout(resolve, 4000));
@@ -644,7 +662,7 @@ async function connect() {
     if (S.screen === "settings") render();
   });
   await refresh();
-  follow();
+  follow(S.phone);
 }
 async function start() {
   S.phone = await Phone.load(store, gate);

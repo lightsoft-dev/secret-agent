@@ -132,6 +132,14 @@ export class Phone {
   }
 
   remote() { return this.call("GET", "/v1/state"); }
+
+  /** Deletes the vault on the hub, then this phone's keys. The hub erases every key,
+   *  computer and record, the recovery code stops working, and on a hub with accounts
+   *  an account goes with its last vault. */
+  async deleteVault() {
+    await this.call("POST", "/v1/vault/delete", { vault_id: this.state.hubVaultId });
+    for (const key of ["state", "signKey", "encKey"]) await this.store.set(key, null);
+  }
   events(after, wait = 0) { return this.call("GET", `/v1/events?after=${after}&wait=${wait}`).then((r) => r.events); }
   revoke(what) { return this.call("POST", "/v1/revoke", what); }
 

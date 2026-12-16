@@ -167,8 +167,25 @@ try {
   await has("grant"); await tap("grant");
   assert.equal((await again).code, 0);
 
+  // Delete the vault in the phone settings: the app starts over, even after a reload,
+  // and the computer has nothing left to ask.
+  await screen("home");
+  await tap("open-settings"); await screen("settings");
+  await js(`document.getElementById("delete-vault").scrollIntoView()`);
+  await shot("12-settings");
+  await tap("delete-vault"); await screen("confirm");
+  await shot("13-delete-confirm");
+  await tap("confirm-action");
+  await screen("setup");
+  await until(sees("The vault was deleted"), "the deletion notice");
+  await shot("14-deleted");
+  await cdp("Page.reload");
+  await screen("setup");
+  const after = await agent(["http", "--secret", "stripe.prod", "--reason", "after the vault was deleted", `http://${ECHO}/v1/after`]);
+  assert.notEqual(after.code, 0);
+
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);
-  console.log("ok  browser run: setup, pairing, key from the PC, approval, leases, revoke, pairing by code, reload");
+  console.log("ok  browser run: setup, pairing, key from the PC, approval, leases, revoke, pairing by code, reload, delete the vault");
 } catch (e) {
   failed = true;
   console.error("FAILED", e);
