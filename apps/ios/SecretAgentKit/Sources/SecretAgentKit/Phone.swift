@@ -232,6 +232,13 @@ public final class Phone {
         try? await revoke(["all": true])
     }
 
+    /// Deletes the vault on the hub: every key, computer and record goes, the recovery code stops
+    /// working, and on a hub with accounts an account goes with its last vault. The caller then
+    /// forgets this phone's keys and state.
+    public func deleteVault() async throws {
+        _ = try await call("POST", "/v1/vault/delete", ["vault_id": state.hubVaultId])
+    }
+
     public func computerName(_ id: String) -> String { state.computers[id]?.name ?? "an unknown computer" }
 
     public func keyChanged(_ device: JSON) -> Bool {

@@ -42,6 +42,7 @@ const USAGE: &str = "secret-agent-phone: the phone's role, in a terminal
   rm NAME
   revoke --all | --secret NAME | LEASE_ID
   log [--follow]
+  delete-vault --yes               erase the vault on the hub, then this phone's keys
 
   policy: --modes http,run,ssh,fill  --hosts api.example.com,… (none: any host)  --header 'Authorization: Bearer {}'
           --max-secs 3600";
@@ -505,6 +506,15 @@ fn main() {
             phone.hub.post(&format!("/v1/secrets/{name}/delete"), &json!({})).unwrap_or_else(|e| hub_err(e));
             phone.hub.post("/v1/revoke", &json!({ "secret_id": name })).ok();
             println!("Deleted {name}.");
+        }
+        "delete-vault" => {
+            let phone = Phone::load();
+            if !args.flag("--yes") {
+                die(64, "delete-vault erases every key, computer and record of this vault, on the hub and here; the recovery code stops working. Run it again with --yes");
+            }
+            phone.hub.post("/v1/vault/delete", &json!({ "vault_id": phone.state["hub_vault_id"] })).unwrap_or_else(|e| hub_err(e));
+            fs::remove_file(&phone.path).unwrap_or_else(|e| die(74, format!("the hub deleted the vault, but {} stays: {e}", phone.path.display())));
+            println!("Deleted the vault. Every computer has lost access, and the recovery code no longer works.");
         }
         "revoke" => {
             let phone = Phone::load();

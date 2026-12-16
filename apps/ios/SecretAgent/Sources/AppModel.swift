@@ -60,7 +60,8 @@ final class AppModel: ObservableObject {
     #if DEBUG
     /// Launch arguments that stand in for taps when the Simulator is driven from a script:
     /// `-autosetup` creates a vault on the `-hub` address, `-decide` accepts the oldest waiting item,
-    /// `-open post|review|keys|roster|journal|settings` picks the first screen.
+    /// `-open post|review|keys|roster|journal|settings|delete` picks the first screen (`delete`: the confirmation),
+    /// `-deletevault` deletes the vault the way the confirmation button does.
     private func debugScript() async {
         let args = CommandLine.arguments
         if args.contains("-autosetup"), phone == nil {
@@ -84,6 +85,13 @@ final class AppModel: ObservableObject {
             if args.contains("-decide") { try? await phone.pairScanned(code); await refresh(); route = .roster; print("PAIRED") }
             return
         }
+        if args.contains("-deletevault"), phone != nil {
+            askDeleteVault()
+            if let confirm { act(done: confirm.done, then: confirm.from, confirm.work) }
+            while busy || phone != nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+            print("DELETED")
+            return
+        }
         if let i = args.firstIndex(of: "-open"), args.count > i + 1 {
             switch args[i + 1] {
             case "review": if let next = queue.first { route = next.route }
@@ -92,6 +100,7 @@ final class AppModel: ObservableObject {
             case "scan": route = .scan
             case "journal": route = .journal
             case "settings": route = .settings
+            case "delete": route = .settings; askDeleteVault()
             default: route = .post
             }
         }
@@ -148,6 +157,26 @@ final class AppModel: ObservableObject {
             await self.refresh()
             await MainActor.run { self.follow() }
         }
+    }
+
+    /// Asks to delete the vault. Once confirmed, the hub erases it, then this phone forgets its keys
+    /// and state and starts over at setup.
+    func askDeleteVault() {
+        ask("Delete this vault?",
+            "Every key, paired computer, lease and event of this vault is erased from the hub and from this phone, and every computer " +
+            "loses access at once. The recovery code will not bring it back.",
+            "Delete the vault for good", done: "The vault was deleted from the hub and from this phone.", from: .post) { [weak self] phone in
+            try await phone?.deleteVault()
+            KeyStore.wipe()
+            await MainActor.run { self?.forgetVault() }
+        }
+    }
+
+    private func forgetVault() {
+        phone = nil
+        remote = nil
+        events = []
+        recovery = nil
     }
 
     func setUp(hub: String, name: String, recoveryCode: String?, account: (email: String, code: String)? = nil) {

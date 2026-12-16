@@ -73,7 +73,7 @@ Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mj
 ## What holds today
 
 - A lease is for one secret, one computer, one agent session, one mode and one target, and it ends: on time, after its uses, when the agent process exits, or when you revoke it from either side.
-- The phone can delete its vault (Phone settings → Delete this vault). The hub erases every key, device, request and event, the recovery code stops working, and every computer's daemon ends its leases.
+- The phone can delete its vault: Phone settings → Delete this vault, in the web app and the iPhone app, or `secret-agent-phone delete-vault --yes` in a terminal. The hub erases every key, device, request and event, the recovery code stops working, and every computer's daemon ends its leases.
 - The hub cannot read a value, forge a lease, stretch one, or send one to another computer. The phone seals each value to the asking computer's key and signs the lease; the daemon checks both.
 - Stored policy (allowed hosts and modes, the credential header, the maximum lease) is bound into the secret's ciphertext. The host list is optional: a key that names no hosts may be sent to any host, and the phone says so on every request for it.
 - A self-hosted hub started with `--admit` adds a second check on new computers: after the phone approves one, it stays shut out until someone on the hub's host runs `secret-agent-hub devices` (it prints each fingerprint) and `secret-agent-hub admit ID`. `secret-agent-hub refuse ID` removes one. These commands work on the database file, so the admin is whoever can write it. The hosted hub at secret-agent.dev does not offer this.

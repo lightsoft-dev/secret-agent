@@ -142,7 +142,8 @@ final class InteropTests: XCTestCase {
         XCTAssertEqual(scan.name, "borealis")
         XCTAssertThrowsError(try phone.readPairCode("sa1.nope"))
         try await phone.pairScanned(scan)
-        shown.waitUntilExit()
+        // Polled rather than waitUntilExit(): that can miss the exit inside an async test and wait forever.
+        while shown.isRunning { try await Task.sleep(nanoseconds: 100_000_000) }
         XCTAssertEqual(shown.terminationStatus, 0)
         XCTAssertTrue(String(decoding: shownOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).contains("borealis is paired with Test iPhone"))
 
@@ -153,5 +154,13 @@ final class InteropTests: XCTestCase {
         let remote = try await phone2.remote()
         XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["github.token", "test.api"])
         XCTAssertEqual(try phone2.vaultKey(remote).count, 32)
+
+        // The vault is deleted: the hub no longer answers this phone, and the recovery code opens nothing.
+        try await phone2.deleteVault()
+        do { _ = try await phone2.remote(); XCTFail("the hub still answers for a deleted vault") } catch {}
+        do {
+            _ = try await Phone.restore(hub: hubURL, name: "Third iPhone", recovery: recovery, signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { _ in })
+            XCTFail("the recovery code still opens a deleted vault")
+        } catch {}
     }
 }
