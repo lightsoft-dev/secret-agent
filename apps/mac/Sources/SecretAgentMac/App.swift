@@ -13,7 +13,7 @@ struct SecretAgentApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PopoverView(model: model).onAppear { model.refresh() }
+            MenuBarPopover(model: model).onAppear { model.refresh() }
         } label: {
             // The icon shows at a glance whether anything is live or waiting.
             Image(systemName: model.waiting.isEmpty ? (model.leases.isEmpty ? "key" : "key.fill") : "key.radiowaves.forward.fill")
