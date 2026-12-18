@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use secret_agent_client::Hub;
+use secret_agent_client::{delivery::Profile, Hub};
 use secret_agent_core::{
     encoding::{b64u, unb64u},
     keys::{fingerprint, EncKeyPair, SignKeyPair},
@@ -76,6 +76,7 @@ pub fn socket_path() -> PathBuf {
 }
 
 pub struct Config {
+    pub profile: Profile,
     pub hub: String,
     pub device_id: String,
     pub name: String,
@@ -89,7 +90,12 @@ fn load_config() -> Config {
     let text = fs::read_to_string(home().join("device.json")).unwrap_or_else(|_| die(78, "this computer is not enrolled: run `secret-agent pair`"));
     let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| die(78, "device.json is damaged"));
     let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-    Config { hub: s("hub"), device_id: s("device_id"), name: s("name"), sign_priv: s("sign_priv"), enc_priv: s("enc_priv"), phone_sign_pub: s("phone_sign_pub"), phone_enc_pub: s("phone_enc_pub") }
+    let profile = Profile::load(&v).unwrap_or_else(|e| die(78, e.to_string()));
+    Config {
+        profile, hub: s("hub"), device_id: s("device_id"), name: s("name"),
+        sign_priv: s("sign_priv"), enc_priv: s("enc_priv"),
+        phone_sign_pub: s("phone_sign_pub"), phone_enc_pub: s("phone_enc_pub"),
+    }
 }
 
 struct Args(Vec<String>);
@@ -255,25 +261,28 @@ fn join(mut args: Args) {
         out.filter(|s| !s.is_empty()).unwrap_or_else(|| "computer".into())
     });
     let invite = args.0.first().cloned().unwrap_or_else(|| die(64, "join needs the invite from the phone"));
-    let decoded = invite.strip_prefix("sa1.").and_then(|b| unb64u(b).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_else(|| die(65, "that is not an invite"));
+    let (prefix, body) = invite.split_once('.').unwrap_or_else(|| die(65, "that is not an invite"));
+    let decoded = unb64u(body).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_else(|| die(65, "that is not an invite"));
+    let hub_url = decoded["hub"].as_str().unwrap_or_default();
+    let profile = Profile::parse(prefix, hub_url).unwrap_or_else(|e| die(65, e.to_string()));
     let path = home().join("device.json");
     if path.exists() {
         die(73, format!("this computer is already enrolled ({}). Remove that file to enroll again.", path.display()));
     }
     let (sign, enc) = (SignKeyPair::generate(), EncKeyPair::generate());
-    let hub_url = decoded["hub"].as_str().unwrap_or_default();
     let hub = Hub::new(hub_url, "self", SignKeyPair::from_private_bytes(&sign.to_private_bytes()).unwrap());
     let made = hub
         .post("/v1/join", &json!({ "vault_id": decoded["vault_id"], "name": name, "sign_pub": sign.public(), "enc_pub": enc.public() }))
         .unwrap_or_else(|e| die(69, e.to_string()));
     fs::create_dir_all(home()).ok();
     fs::set_permissions(home(), fs::Permissions::from_mode(0o700)).ok();
-    let state = json!({
+    let mut state = json!({
         "hub": hub_url, "device_id": made["device_id"], "name": name,
         "sign_priv": b64u(&sign.to_private_bytes()), "enc_priv": b64u(&enc.to_private_bytes()),
         // Pinned from the invite, which came from the phone and not from the hub.
         "phone_sign_pub": decoded["phone_sign_pub"], "phone_enc_pub": decoded["phone_enc_pub"],
     });
+    profile.store(&mut state);
     let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap_or_else(|e| die(74, e.to_string()));
     f.write_all(serde_json::to_string_pretty(&state).unwrap().as_bytes()).unwrap();
     println!("{name} asked to join the vault.\n\n  fingerprint  {}\n\nApprove it on the phone after checking that the phone shows the same fingerprint.", fingerprint(&sign.public(), &enc.public()));

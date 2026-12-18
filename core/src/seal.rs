@@ -2,6 +2,7 @@
 //!
 //! * `hpke_*`: seal to a public key. HPKE base mode (RFC 9180) with
 //!   DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM.
+//!   The experimental delivery uses the same suite in PSK mode.
 //! * `aead_*`: seal under a 32-byte symmetric key. AES-256-GCM, random
 //!   96-bit nonce.
 
@@ -37,9 +38,13 @@ pub struct Boxed {
 }
 
 pub fn hpke_seal(to: &EncPublicKey, info: &[u8], aad: &[u8], plaintext: &[u8]) -> Result<Sealed> {
+    seal_with_mode(OpModeS::Base, to, info, aad, plaintext)
+}
+
+pub(crate) fn seal_with_mode(mode: OpModeS<DhP256HkdfSha256>, to: &EncPublicKey, info: &[u8], aad: &[u8], plaintext: &[u8]) -> Result<Sealed> {
     let pk = to.decode()?;
     let (enc, ct) = hpke::single_shot_seal::<AesGcm256, HkdfSha256, DhP256HkdfSha256, _>(
-        &OpModeS::Base,
+        &mode,
         &pk,
         info,
         plaintext,
@@ -51,9 +56,13 @@ pub fn hpke_seal(to: &EncPublicKey, info: &[u8], aad: &[u8], plaintext: &[u8]) -
 }
 
 pub fn hpke_open(key: &EncKeyPair, info: &[u8], aad: &[u8], sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>> {
+    open_with_mode(OpModeR::Base, key, info, aad, sealed)
+}
+
+pub(crate) fn open_with_mode(mode: OpModeR<DhP256HkdfSha256>, key: &EncKeyPair, info: &[u8], aad: &[u8], sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>> {
     let enc = <DhP256HkdfSha256 as Kem>::EncappedKey::from_bytes(&unb64u(&sealed.enc)?).map_err(|_| Error::Open)?;
     let ct = unb64u(&sealed.ct)?;
-    hpke::single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(&OpModeR::Base, key.private(), &enc, info, &ct, aad)
+    hpke::single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(&mode, key.private(), &enc, info, &ct, aad)
         .map(Zeroizing::new)
         .map_err(|_| Error::Open)
 }

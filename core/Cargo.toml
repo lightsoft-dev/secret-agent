@@ -6,11 +6,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+pq-delivery = ["dep:ml-kem"]
+
 [dependencies]
 aes-gcm = "0.10"
 base64 = "0.22"
 hkdf = "0.12"
 hpke = { version = "0.12", default-features = false, features = ["alloc", "p256"] }
+ml-kem = { version = "0.3.8", optional = true, features = ["getrandom", "zeroize"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
