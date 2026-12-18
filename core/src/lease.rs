@@ -19,6 +19,9 @@ use crate::{
 
 const DELIVERY_LABEL: &str = "secret-agent/delivery/v1\n";
 
+#[cfg(feature = "pq-delivery")]
+pub mod pq;
+
 /// How far a computer's clock may run ahead of the phone's.
 pub const CLOCK_SKEW_SECS: u64 = 60;
 
@@ -94,17 +97,24 @@ impl Delivery {
     /// Computer side: verify, open, and start enforcing.
     pub fn open(&self, device: &EncKeyPair, computer_id: &str, approver: &SignPublicKey, now: u64) -> Result<ActiveLease> {
         approver.verify(&signed_message(&self.lease, &self.sealed)?, &self.signature)?;
-        if self.lease.computer_id != computer_id {
-            return Err(Error::WrongComputer);
-        }
-        if self.lease.issued_at > now + CLOCK_SKEW_SECS {
-            return Err(Error::NotYetValid);
-        }
-        if now >= self.lease.expires_at {
-            return Err(Error::Expired);
-        }
+        self.lease.check(computer_id, now)?;
         let value = hpke_open(device, &hpke_info(&self.lease)?, b"", &self.sealed)?;
         Ok(ActiveLease { lease: self.lease.clone(), value: Some(value), uses: 0 })
+    }
+}
+
+impl Lease {
+    fn check(&self, computer_id: &str, now: u64) -> Result<()> {
+        if self.computer_id != computer_id {
+            return Err(Error::WrongComputer);
+        }
+        if self.issued_at > now.saturating_add(CLOCK_SKEW_SECS) {
+            return Err(Error::NotYetValid);
+        }
+        if now >= self.expires_at || self.expires_at <= self.issued_at {
+            return Err(Error::Expired);
+        }
+        Ok(())
     }
 }
 
