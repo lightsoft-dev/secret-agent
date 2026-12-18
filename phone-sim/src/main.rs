@@ -13,11 +13,11 @@ use std::{
     process::exit,
 };
 
-use secret_agent_client::{now, Hub, HubError};
+use secret_agent_client::{delivery::Profile, now, Hub, HubError};
 use secret_agent_core::{
     encoding::{b64u, canonical_json, random_id, unb64u},
     keys::{fingerprint, EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
-    lease::{Delivery, Lease, Mode},
+    lease::{Lease, Mode},
     recovery::RecoveryCode,
     seal::{hpke_open, Sealed},
     vault::{UserMasterKey, VaultKey},
@@ -28,6 +28,7 @@ use sha2::Digest;
 const USAGE: &str = "secret-agent-phone: the phone's role, in a terminal
 
   init --hub URL [--name NAME]     create a vault; prints the recovery code and the invite
+       [--pq-delivery]             experimental delivery for local tests (requires pq-delivery build)
   invite                           print the invite a computer joins with
   watch                            show requests as they arrive and decide them here
   pending                          list what is waiting for a decision
@@ -87,6 +88,7 @@ impl Args {
 // --------------------------------------------------------------------- state
 
 struct Phone {
+    profile: Profile,
     path: PathBuf,
     state: Value,
     hub: Hub,
@@ -118,8 +120,9 @@ impl Phone {
         let key = |name: &str| unb64u(state[name].as_str().unwrap_or_default()).unwrap_or_default();
         let sign = SignKeyPair::from_private_bytes(&key("sign_priv")).unwrap_or_else(|_| die(78, "phone.json is damaged"));
         let enc = EncKeyPair::from_private_bytes(&key("enc_priv")).unwrap_or_else(|_| die(78, "phone.json is damaged"));
+        let profile = Profile::load(&state).unwrap_or_else(|e| die(78, e.to_string()));
         let hub = Hub::new(state["hub"].as_str().unwrap_or_default(), state["device_id"].as_str().unwrap_or_default(), sign);
-        Self { path, state, hub, enc }
+        Self { profile, path, state, hub, enc }
     }
 
     fn vault_id(&self) -> &str {
@@ -146,7 +149,7 @@ impl Phone {
             "phone_sign_pub": self.hub.key().public(),
             "phone_enc_pub": self.enc.public(),
         });
-        format!("sa1.{}", b64u(invite.to_string().as_bytes()))
+        format!("{}.{}", self.profile.prefix(), b64u(invite.to_string().as_bytes()))
     }
 }
 
@@ -226,7 +229,7 @@ fn describe(phone: &Phone, request: &Value) -> String {
 }
 
 /// Builds the delivery for an approval, or says why the policy forbids it.
-fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> Result<Delivery, String> {
+fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> Result<Value, String> {
     let secret_id = request["secret_id"].as_str().unwrap_or_default();
     let secret = remote["secrets"].as_array().and_then(|s| s.iter().find(|s| s["id"] == secret_id)).ok_or("the secret no longer exists")?;
     let meta_json = secret["meta"].as_str().unwrap_or_default();
@@ -245,7 +248,9 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
     // The computer's key is the one pinned when it was approved here, not
     // whatever the hub says now.
     let computer = request["computer"].as_str().unwrap_or_default();
-    let device: EncPublicKey = serde_json::from_value(phone.state["computers"][computer]["enc_pub"].clone()).map_err(|_| "this computer was not approved on this phone")?;
+    let pinned = &phone.state["computers"][computer];
+    let device: EncPublicKey = serde_json::from_value(pinned["enc_pub"].clone()).map_err(|_| "this computer was not approved on this phone")?;
+    let recipient = phone.profile.verify(pinned, request, now()).map_err(|e| e.to_string())?;
 
     let max = meta["max_lease_secs"].as_u64().unwrap_or(900);
     let once = secs.is_none();
@@ -267,7 +272,7 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
     let ck = phone.vault_key(remote);
     let boxed = serde_json::from_value(secret["box"].clone()).map_err(|_| "the stored secret is unreadable")?;
     let value = ck.open_secret(meta_json, &boxed).map_err(|_| "the stored secret does not open: its policy was changed outside this phone")?;
-    Delivery::grant(phone.hub.key(), &device, lease, &value).map_err(|e| e.to_string())
+    recipient.grant(phone.hub.key(), &device, lease, &value).map_err(|e| e.to_string())
 }
 
 fn decide(phone: &Phone, remote: &Value, request: &Value, approve: Option<Option<u64>>) -> Result<String, String> {
@@ -361,6 +366,8 @@ fn main() {
     match command.as_str() {
         "init" => {
             let hub_url = args.option("--hub").unwrap_or_else(|| die(64, "init needs --hub URL"));
+            let prefix = if args.flag("--pq-delivery") { "sa-pq1" } else { "sa1" };
+            let profile = Profile::parse(prefix, &hub_url).unwrap_or_else(|e| die(64, e.to_string()));
             let name = args.option("--name").unwrap_or_else(|| "phone".into());
             let path = home().join("phone.json");
             if path.exists() {
@@ -385,10 +392,11 @@ fn main() {
                     }),
                 )
                 .unwrap_or_else(|e| hub_err(e));
-            let state = json!({
+            let mut state = json!({
                 "hub": hub_url, "name": name, "vault_id": vault_label, "hub_vault_id": made["vault_id"], "device_id": made["device_id"],
                 "sign_priv": b64u(&sign.to_private_bytes()), "enc_priv": b64u(&enc.to_private_bytes()), "computers": {},
             });
+            profile.store(&mut state);
             save(&path, &state);
             let phone = Phone::load();
             println!("Vault created.\n\nRecovery code (write it down; it is not shown again):\n\n  {}\n", code.to_text());

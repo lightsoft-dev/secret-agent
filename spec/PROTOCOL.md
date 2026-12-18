@@ -2,6 +2,8 @@
 
 The reference implementation is `core/`. Where this text and the code differ, that is a bug in one of them.
 
+The [local ML-KEM delivery experiment](PQ-DELIVERY.md) uses a separate invite and signed message format. Existing invites and QR pairing keep the v1 protocol below.
+
 ## Encodings
 
 - Binary values are base64url without padding.

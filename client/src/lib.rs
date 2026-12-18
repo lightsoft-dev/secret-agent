@@ -1,5 +1,7 @@
 //! A hub client: every request is signed with the device's key.
 
+pub mod delivery;
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use secret_agent_core::{auth::sign_request, keys::SignKeyPair};

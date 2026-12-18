@@ -18,7 +18,7 @@ use secret_agent_client::{now, Hub, HubError};
 use secret_agent_core::{
     encoding::{b64u, unb64u},
     keys::{EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
-    lease::{ActiveLease, Delivery, Lease, Mode},
+    lease::{ActiveLease, Lease, Mode},
     seal::hpke_seal,
 };
 use serde_json::{json, Value};
@@ -158,12 +158,16 @@ impl Daemon {
             return fail(66, format!("no secret named {secret}"));
         }
 
-        let made = self
-            .hub
-            .post("/v1/requests", &json!({ "secret_id": secret, "mode": mode, "target": target, "reason": reason, "session": session, "secs": secs.unwrap_or(0), "once": secs.is_none() }))
-            .map_err(hub_failure)?;
-        let id = made["id"].as_str().unwrap_or_default().to_string();
         let deadline = now() + APPROVAL_WAIT_SECS;
+        let mut request = json!({
+            "secret_id": secret, "mode": mode, "target": target, "reason": reason, "session": session,
+            "secs": secs.unwrap_or(0), "once": secs.is_none(),
+        });
+        let pending = self.config.profile
+            .start(self.hub.key(), &self.config.device_id, &mut request, deadline)
+            .map_err(|e| (70, e.to_string()))?;
+        let made = self.hub.post("/v1/requests", &request).map_err(hub_failure)?;
+        let id = made["id"].as_str().unwrap_or_default().to_string();
         self.waiting.lock().unwrap().push(json!({ "id": id, "secret": secret, "mode": mode, "target": target, "session": session, "since": now(), "once": secs.is_none(), "secs": secs }));
         let _clear = Waiting(self, id.clone());
         let decided = loop {
@@ -187,14 +191,13 @@ impl Daemon {
             _ => return fail(75, "the request was cancelled"),
         }
 
-        let delivery: Delivery = serde_json::from_value(decided["delivery"].clone()).map_err(|_| (70, "the delivery is unreadable".to_string()))?;
-        // The phone signed the lease; check it is the one that was asked for.
-        let l = &delivery.lease;
-        if l.secret_id != secret || l.mode != mode || l.target != target || l.session_id != session {
+        // Reject an unrelated lease before decrypting. open authenticates these fields.
+        let l = &decided["delivery"]["lease"];
+        if l["secret_id"] != secret || l["mode"] != request["mode"] || l["target"] != target || l["session_id"] != session {
             return fail(70, "the delivery is for something other than what was asked");
         }
-        let active = delivery
-            .open(&self.enc, &self.config.device_id, &self.phone_sign, now())
+        let active = pending
+            .open(decided["delivery"].clone(), &self.enc, &self.config.device_id, &self.phone_sign, now())
             .map_err(|e| (70, format!("the delivery was rejected: {e}")))?;
         let mut leases = self.leases.lock().unwrap();
         leases.push(Held { active, pid: session_pid(session) });
