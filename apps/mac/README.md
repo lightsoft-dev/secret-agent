@@ -5,12 +5,18 @@ A menu bar app around the `secret-agent` daemon. It shows live leases with their
 The app bundles the `secret-agent` binary (daemon, CLI, MCP server) at `Secret Agent.app/Contents/MacOS/secret-agent`.
 
 ```
-./build.sh                                   # ad-hoc signed, for this Mac
-SIGN_IDENTITY="Developer ID Application: … (TEAMID)" NOTARY_PROFILE=name ./build.sh   # for distribution
+./build.sh                                   # local testing, produces a -local.dmg
+SIGN_IDENTITY="Developer ID Application: … (TEAMID)" NOTARY_PROFILE=name ./build.sh --distribution
 "dist/Secret Agent.app/Contents/MacOS/Secret Agent" --snapshot out.png [--dark]      # draw the popover to a PNG
 ```
 
 Needs macOS 13 or later. The build is for the architecture of the Mac it runs on.
+
+For GitHub downloads, use `--distribution` with a Developer ID Application identity and an existing `notarytool` Keychain profile for the same team. A local build can pass `codesign --verify` and still be blocked after download. Keep `-local.dmg` files off the release page.
+
+The build signs the helper and app, then staples a ticket to the app so it can be checked independently of the disk image. If Apple has no ticket for that build, the script submits a temporary ZIP of the app for notarization. It then packages the app in a signed DMG, submits the DMG to Apple and staples its own ticket. Both tickets and Gatekeeper assessments must pass before the DMG moves to `dist/`.
+
+Edit `AppIcon.svg` to change the Finder icon. The build uses `sips` and `iconutil` to package standard and Retina sizes into `Contents/Resources/AppIcon.icns` before signing. The key in the menu bar still shows request and lease status.
 
 ## Pair this Mac
 
@@ -38,5 +44,18 @@ Phone approval remains the default. Optional local approval requires an updated 
 **Trust boundary.** Enabling approval gives that Mac a user-presence-protected copy of the vault content key, including access to future keys encrypted under it. Only enable this on a Mac you trust. The phone cannot attest the application or hardware behind a QR code. Never accept a code sent to you by a person or an agent. Revocation stops new grants and decisions on the hub. It cannot erase previously copied material. Rotate affected secrets if a trusted Mac is compromised.
 
 ### Test before release
+
+Download the DMG in a browser, open it and copy **Secret Agent.app** to a fresh folder. Check for the sky-blue ring and dot in Finder. Run the following checks from that folder. Gatekeeper should accept the app and report `Notarized Developer ID`.
+
+```sh
+xcrun stapler validate "Secret Agent.app"
+codesign --verify --deep --strict "Secret Agent.app"
+spctl --assess --type execute --verbose=2 "Secret Agent.app"
+syspolicy_check distribution "Secret Agent.app"  # macOS 14 and later
+```
+
+Launch the copy from Finder in a disposable macOS account or with a test vault. A separate app folder alone does not isolate vault state.
+
+Before sharing the DMG, check both executables in `Contents/MacOS` for local account and build paths. Rust diagnostics can include Cargo registry paths and Swift debug symbols can include the checkout path. The build remaps the former and strips the latter from the packaged copy.
 
 Run `cargo build` at the repository root, then `swift test --package-path apps/ios/SecretAgentKit`, `swift test --package-path apps/mac` and `node pwa/test/e2e.mjs`. The tests use disposable vaults, test key pairs and simulated authentication. On a physical Mac, verify Touch ID and password fallback, cancellation, sleep and screen locking, plus a one-use request with the phone offline. Repeat after revocation with a disposable test key.

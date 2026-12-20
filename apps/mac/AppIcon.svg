@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Secret Agent</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#bdeaff"/>
+      <stop offset=".48" stop-color="#76ceff"/>
+      <stop offset="1" stop-color="#46b1f6"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".55" stop-color="#ddf2ff" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#0567a9" stop-opacity=".35"/>
+    </linearGradient>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#115581"/>
+      <stop offset="1" stop-color="#07355b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" stroke="url(#edge)" stroke-width="6"
+        d="M385 103H639C740 103 791 103 844 140Q868 156 884 180C921 233 921 284 921 385
+           V639C921 740 921 791 884 844Q868 868 844 884C791 921 740 921 639 921
+           H385C284 921 233 921 180 884Q156 868 140 844C103 791 103 740 103 639
+           V385C103 284 103 233 140 180Q156 156 180 140C233 103 284 103 385 103Z"/>
+  <!-- The three-quarter ring and center dot from the Mac app's masthead. -->
+  <g fill="white" stroke="white" opacity=".55" transform="translate(0 5)">
+    <path d="M512 256A256 256 0 1 1 256 512" fill="none" stroke-width="96" stroke-linecap="round"/>
+    <circle cx="512" cy="512" r="82"/>
+  </g>
+  <path d="M512 256A256 256 0 1 1 256 512" fill="none" stroke="url(#ink)" stroke-width="96" stroke-linecap="round"/>
+  <circle cx="512" cy="512" r="82" fill="url(#ink)"/>
+</svg>
