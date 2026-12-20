@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SecretAgentKit",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v17), .macOS(.v13)],
     products: [.library(name: "SecretAgentKit", targets: ["SecretAgentKit"])],
     targets: [
         .target(name: "SecretAgentKit"),

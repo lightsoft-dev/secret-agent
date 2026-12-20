@@ -4,5 +4,9 @@ import PackageDescription
 let package = Package(
     name: "SecretAgentMac",
     platforms: [.macOS(.v13)],
-    targets: [.executableTarget(name: "SecretAgentMac", path: "Sources/SecretAgentMac")]
+    dependencies: [.package(path: "../ios/SecretAgentKit")],
+    targets: [
+        .executableTarget(name: "SecretAgentMac", dependencies: ["SecretAgentKit"], path: "Sources/SecretAgentMac"),
+        .testTarget(name: "SecretAgentMacTests", dependencies: ["SecretAgentMac"])
+    ]
 )

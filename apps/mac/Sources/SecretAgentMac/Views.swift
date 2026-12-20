@@ -38,7 +38,7 @@ private func clock(_ seconds: Double) -> String {
 
 private let modeLabels = ["http": "Send an HTTP header", "ssh": "Connect over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
 
-private extension View {
+extension View {
     func surface(fill: Color = .field, border: Color = .line, radius: CGFloat = 16) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return frame(maxWidth: .infinity, alignment: .leading)
@@ -47,7 +47,7 @@ private extension View {
     }
 }
 
-private struct Rule: View {
+struct Rule: View {
     var body: some View { Rectangle().fill(Color.line).frame(height: 1).accessibilityHidden(true) }
 }
 
@@ -230,6 +230,7 @@ struct MenuBarPopover: View {
 }
 
 struct PopoverView: View {
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: Model
 
     var body: some View {
@@ -325,9 +326,9 @@ struct PopoverView: View {
         plate("This computer", waiting: !model.waiting.isEmpty) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(String(format: "%02d", model.waiting.count)).font(.system(size: 38, weight: .medium, design: .monospaced)).kerning(-2)
-                Text("at the phone").font(.system(size: 20, weight: .bold)).kerning(-0.5)
+                Text("waiting").font(.system(size: 20, weight: .bold)).kerning(-0.5)
             }
-            Text(model.waiting.first.map { "Awaiting a decision · \($0.secret)" } ?? "No request is waiting on your phone.").font(.body).foregroundStyle(Color.panelDim)
+            Text(model.waiting.first.map { "Awaiting a decision · \($0.secret)" } ?? "No request is waiting.").font(.body).foregroundStyle(Color.panelDim)
             LockIllustration(open: !model.leases.isEmpty, waiting: !model.waiting.isEmpty).frame(height: 64).padding(.top, 4)
             HStack {
                 Text(model.leases.isEmpty ? "Access closed" : "Access open")
@@ -338,9 +339,18 @@ struct PopoverView: View {
                 .textCase(.uppercase).kerning(0.65).foregroundStyle(Color.panelDim)
         }
 
+        if model.enrollment == .active {
+            Button {
+                openWindow(id: "vault")
+                NSApp.activate(ignoringOtherApps: true)
+            } label: {
+                Label("Open vault", systemImage: "lock.open")
+            }.buttonStyle(SolidButton())
+        }
+
         ForEach(model.waiting) { w in
             VStack(alignment: .leading, spacing: 3) {
-                Legend("Decide on your phone", color: .accent)
+                Legend(model.vault.enabled ? "Review in the vault or on your phone" : "Review on your phone", color: .accent)
                 Text(w.secret).font(.system(size: 13, weight: .semibold, design: .monospaced))
                 Text("\(modeLabels[w.mode] ?? w.mode) · \(w.target)").font(.system(size: 12))
                 Text("\(w.session) · requested \(w.asksFor)").font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.muted)
@@ -520,7 +530,7 @@ struct AddKeyView: View {
             }
             if open {
                 Rule()
-                Text("The value is sealed for your phone before it leaves this Mac. The phone saves it only after you accept it there, and this Mac cannot read it back.")
+                Text("The value is sealed for your phone before it leaves this Mac. The phone saves it only after you accept it there.")
                     .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
                 InputField(label: "Key identifier", prompt: "stripe.prod", text: $name, monospaced: true)
                 // A secure field: the value is not shown, and other apps cannot read the keystrokes.

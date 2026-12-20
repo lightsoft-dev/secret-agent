@@ -16,7 +16,7 @@ use std::{
 
 use secret_agent_client::{now, Hub, HubError};
 use secret_agent_core::{
-    encoding::{b64u, unb64u},
+    encoding::{b64u, canonical_json, random_id, unb64u},
     keys::{EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
     lease::{ActiveLease, Lease, Mode},
     seal::hpke_seal,
@@ -163,12 +163,17 @@ impl Daemon {
             "secret_id": secret, "mode": mode, "target": target, "reason": reason, "session": session,
             "secs": secs.unwrap_or(0), "once": secs.is_none(),
         });
+        // A delegated Mac can issue one use only, for this exact local request.
+        let nonce = random_id();
+        if self.config.profile.prefix() == "sa1" {
+            request["mac_nonce"] = json!(nonce);
+        }
         let pending = self.config.profile
             .start(self.hub.key(), &self.config.device_id, &mut request, deadline)
             .map_err(|e| (70, e.to_string()))?;
         let made = self.hub.post("/v1/requests", &request).map_err(hub_failure)?;
         let id = made["id"].as_str().unwrap_or_default().to_string();
-        self.waiting.lock().unwrap().push(json!({ "id": id, "secret": secret, "mode": mode, "target": target, "session": session, "since": now(), "once": secs.is_none(), "secs": secs }));
+        self.waiting.lock().unwrap().push(json!({ "id": id, "reason": reason, "mac_nonce": request["mac_nonce"], "secret": secret, "mode": mode, "target": target, "session": session, "since": now(), "once": secs.is_none(), "secs": secs }));
         let _clear = Waiting(self, id.clone());
         let decided = loop {
             let doc = self.hub.get(&format!("/v1/requests/{id}?wait=25")).map_err(hub_failure)?;
@@ -182,6 +187,7 @@ impl Daemon {
         };
         match decided["status"].as_str() {
             Some("approved") => {}
+            Some("denied") if decided["mac_decision"] == true => return fail(77, "denied on this Mac"),
             Some("denied") => {
                 return fail(77, match decided["note"].as_str() {
                     Some(note) => format!("denied on the phone: {note}"),
@@ -196,9 +202,27 @@ impl Daemon {
         if l["secret_id"] != secret || l["mode"] != request["mode"] || l["target"] != target || l["session_id"] != session {
             return fail(70, "the delivery is for something other than what was asked");
         }
-        let active = pending
-            .open(decided["delivery"].clone(), &self.enc, &self.config.device_id, &self.phone_sign, now())
+        let approver = if decided["mac_decision"] == true {
+            // Ask for the current grant, never accept a signer from the delivery.
+            let me = self.hub.get("/v1/me").map_err(hub_failure)?;
+            let grant = &me["mac_approval"]["grant"];
+            if me["status"] != "active" || me["admitted"] == false || request["mac_nonce"] != nonce
+                || l["lease_id"] != nonce || l["vault_id"] != grant["vault"] || l["max_uses"] != 1
+                || !matches!((l["issued_at"].as_u64(), l["expires_at"].as_u64()), (Some(start), Some(end)) if end <= start.saturating_add(60)) {
+                return fail(77, "not a one-use approval for this Mac request");
+            }
+            self.mac_signer(&me["mac_approval"])?
+        } else {
+            self.phone_sign.clone()
+        };
+        let mut active = pending
+            .open(decided["delivery"].clone(), &self.enc, &self.config.device_id, &approver, now())
             .map_err(|e| (70, format!("the delivery was rejected: {e}")))?;
+        if decided["mac_decision"] == true {
+            // Never let a concurrent matching call take this single approval.
+            let value = active.use_for(mode, target, now()).map_err(|_| (77, "Mac approval expired".to_string()))?.to_vec();
+            return Ok((value, active.lease().clone()));
+        }
         let mut leases = self.leases.lock().unwrap();
         leases.push(Held { active, pid: session_pid(session) });
         take(&mut leases).ok_or((70, "the new lease does not cover this use".to_string()))
@@ -284,6 +308,31 @@ impl Daemon {
         Ok(json!({ "secrets": secrets }))
     }
 
+    fn mac_signer(&self, cert: &Value) -> Result<SignPublicKey, Failure> {
+        let grant = &cert["grant"];
+        if self.config.profile.prefix() != "sa1" || grant["computer"] != self.config.device_id
+            || grant["recipient"] != self.enc.public().0 || !grant["vault"].is_string() {
+            return fail(77, "this Mac has no matching grant");
+        }
+        let payload = canonical_json(grant).map_err(|_| (77, "bad Mac grant".to_string()))?;
+        let message = format!("secret-agent/mac-grant/v1\n{payload}");
+        self.phone_sign.verify(message.as_bytes(), cert["signature"].as_str().unwrap_or_default())
+            .map_err(|_| (77, "the paired phone did not sign this Mac grant".to_string()))?;
+        serde_json::from_value(grant["sign_pub"].clone()).map_err(|_| (77, "bad Mac signer".to_string()))
+    }
+
+    // Only encrypted material goes to the Mac app. No RPC can approve a request.
+    fn op_mac_key(&self, req: &Value) -> Result<Value, Failure> {
+        let id = req["id"].as_str().unwrap_or_default();
+        if id.len() != 24 || !id.bytes().all(|c| c.is_ascii_hexdigit())
+            || !self.waiting.lock().unwrap().iter().any(|w| w["id"] == id && w["mac_nonce"] == req["mac_nonce"]) {
+            return fail(77, "this request is no longer waiting here");
+        }
+        let packet = self.hub.get(&format!("/v1/requests/{id}/mac-key")).map_err(hub_failure)?;
+        self.mac_signer(&packet["certificate"])?;
+        Ok(json!({"grant": packet["certificate"]["grant"], "secret": packet["secret"]}))
+    }
+
     fn op_status(&self) -> Result<Value, Failure> {
         self.sweep();
         let me = self.hub.get("/v1/me");
@@ -294,6 +343,8 @@ impl Daemon {
             "device_id": self.config.device_id,
             "hub": self.config.hub,
             "fingerprint": secret_agent_core::keys::fingerprint(&self.hub.key().public(), &self.enc.public()),
+            "mac_supported": self.config.profile.prefix() == "sa1" && me.as_ref().is_ok_and(|d| d["mac_supported"] == true),
+            "mac_signer": me.as_ref().ok().and_then(|doc| self.mac_signer(&doc["mac_approval"]).ok()),
             "enrollment": match &me { Ok(doc) if doc["status"] == "active" && doc["admitted"] == false => json!("waiting for the hub's host"), Ok(doc) => doc["status"].clone(), Err(HubError::Unreachable(_)) => json!("hub unreachable"), Err(_) => json!("not enrolled") },
             "leases": leases,
             "waiting": self.waiting.lock().unwrap().clone(),
@@ -327,6 +378,7 @@ impl Daemon {
             Some("http") => self.op_http(req),
             Some("acquire") => self.op_acquire(req),
             Some("ls") => self.op_ls(),
+            Some("mac-key") => self.op_mac_key(req),
             Some("status") => self.op_status(),
             Some("revoke") => self.op_revoke(req),
             Some("deposit") => self.op_deposit(req),

@@ -183,6 +183,47 @@ export class Phone {
     await this.store.set("state", this.state);
   }
 
+  /** Reads a separate approval code from a previously paired Mac. */
+  async readMacCode(text) {
+    if (!text.startsWith("sa-mac1.")) throw new Error("This is not a Mac approval code.");
+    return this.checkMacCode(JSON.parse(c.text(c.unb64u(text.slice(8)))));
+  }
+
+  async checkMacCode({ computer, sign_pub, enc_pub }) {
+    const pinned = this.state.computers[computer];
+    const fresh = key => {
+      if (typeof key !== "string" || key.length !== 87) return false;
+      const raw = c.unb64u(key);
+      return raw.length === 65 && raw[0] === 4 && c.b64u(raw) === key &&
+        ![pinned.sign_pub, pinned.enc_pub].some(original => c.b64u(c.unb64u(original)) === key);
+    };
+    if (!pinned?.enc_pub || !pinned.sign_pub || typeof computer !== "string" ||
+        sign_pub === enc_pub || !fresh(sign_pub) || !fresh(enc_pub)) {
+      throw new Error("Scan the approval code on a Mac already paired with this phone.");
+    }
+    return { computer, sign_pub, enc_pub, name: pinned.name, fingerprint: await c.fingerprint(sign_pub, enc_pub) };
+  }
+
+  async enableMacApproval({ computer, sign_pub, enc_pub }) {
+    await this.checkMacCode({ computer, sign_pub, enc_pub });
+    const state = await this.remote();
+    const device = state.devices.find(d => d.id === computer);
+    if (device?.status !== "active" || device.admitted === false || this.keyChanged(device) || device.mac_approval !== false) {
+      throw new Error("Check the paired Mac, disable any previous grant and update the hub before continuing.");
+    }
+    const grant = { computer, recipient: this.state.computers[computer].enc_pub, vault: this.state.vaultLabel, sign_pub, enc_pub };
+    const ck = await this.vaultKey(state);
+    try {
+      grant.sealed = await c.hpkeSeal(enc_pub, "secret-agent/mac-key/v1\n" + c.canonicalJson(grant), ck);
+    } finally { ck.fill(0); }
+    const signature = await c.sign(this.signKey, c.utf8("secret-agent/mac-grant/v1\n" + c.canonicalJson(grant)));
+    await this.call("POST", '/v1/devices/' + computer + '/mac-approval', { certificate: { grant, signature }, previous: device.mac_version ?? null });
+  }
+
+  async disableMacApproval(computer) {
+    await this.call("POST", '/v1/devices/' + computer + '/mac-approval', { certificate: null });
+  }
+
   /** Reads the code a computer shows (`secret-agent pair`, or the desktop app).
    *  Returns what to show for confirmation, or throws with the reason. */
   async readPairCode(text) {

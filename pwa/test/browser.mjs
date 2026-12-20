@@ -103,6 +103,30 @@ try {
   await has("pair"); await tap("pair");
   await screen("home");
 
+  // A second code authorizes the existing Mac. The owner must compare the
+  // fingerprint, and can revoke approval while leaving the pairing intact.
+  {
+    const c = await import("../crypto.js");
+    const rpc = async () => JSON.parse((await agent(["rpc"], '{"op":"status"}')).stdout);
+    const computer = (await rpc()).device_id;
+    const sign_pub = await c.publicOf(await c.newSignKey()), enc_pub = await c.publicOf(await c.newEncKey());
+    const text = "sa-mac1." + c.b64u(c.utf8(JSON.stringify({ computer, sign_pub, enc_pub })));
+    await tap("open-devices"); await has("scan-computer"); await tap("scan-computer");
+    await has("pair-code");
+    await js('(() => { const t = document.getElementById("pair-code"); t.value = ' + JSON.stringify(text) + '; t.dispatchEvent(new Event("input")); })()');
+    await tap("read-code"); await has("mac-match");
+    assert.equal(await js('document.getElementById("allow-mac").disabled'), true);
+    assert.equal(await textOf("#fingerprint"), await c.fingerprint(sign_pub, enc_pub));
+    await tap("mac-match"); await tap("allow-mac");
+    await screen("devices"); await has("disable-mac-" + computer);
+    assert.ok((await rpc()).mac_signer === sign_pub);
+    await tap("disable-mac-" + computer); await has("confirm-action"); await tap("confirm-action");
+    await screen("devices"); await has("remove-" + computer);
+    assert.ok(!(await rpc()).mac_signer);
+    await tap("back");
+    console.log("ok  browser Mac enrollment requires confirmation and can be revoked independently");
+  }
+
   // A key typed on the computer, confirmed on the phone.
   assert.equal((await agent(["add", "stripe.prod", "--hosts", ECHO], "sk_live_typed_on_the_pc_7Q2M")).code, 0);
   await has("review-next"); await tap("review-next");

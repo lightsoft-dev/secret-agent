@@ -71,6 +71,99 @@ final class InteropTests: XCTestCase {
         XCTFail("no request arrived"); return nil
     }
 
+    func rpc(_ request: JSON) async throws -> JSON {
+        let (_, out) = await agent(["rpc"], input: canonicalJson(request))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(out.utf8)) as? JSON)
+    }
+
+    func waiting() async throws -> MacRequest {
+        for _ in 0..<60 {
+            if let row = (try await rpc(["op": "status"])["waiting"] as? [JSON])?.first,
+               let request = MacRequest(row) { return request }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw KitError.message("No request arrived")
+    }
+
+    func testDelegatedMac() async throws {
+        // Software keys are test doubles only. Production Mac keys require the Secure Enclave.
+        let (phone, _) = try await Phone.create(hub: hubURL, name: "Test phone", signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { _ in })
+        let (joined, _) = await agent(["join", phone.invite(), "--name", "Mac"])
+        XCTAssertEqual(joined, 0)
+        let devices = try await phone.remote()["devices"] as? [JSON] ?? []
+        let computer = try XCTUnwrap(devices.first { $0["status"] as? String == "pending" })
+        let id = try XCTUnwrap(computer["id"] as? String)
+        try await phone.approveDevice(computer)
+        try await phone.addSecret(name: "test.local", policy: Policy(hosts: [echo], maxSecs: 30), value: randomBytes(20).base64EncodedData())
+        let inventory = try await rpc(["op": "ls"])
+        let entry = try XCTUnwrap((inventory["secrets"] as? [JSON])?.first)
+        XCTAssertEqual(Set(entry.keys), ["name", "hosts", "modes", "max_lease_secs"])
+        XCTAssertEqual(entry["name"] as? String, "test.local")
+        let sign = SoftwareSignKey(), enc = SoftwareEncKey()
+        let code = MacApprovalCode(computer: id, signing: b64u(sign.publicRaw), encryption: b64u(enc.publicRaw))
+        XCTAssertThrowsError(try phone.readMacCode("sa2.bad"))
+        let pairedSigning = try XCTUnwrap(computer["sign_pub"] as? String)
+        XCTAssertThrowsError(try phone.readMacCode(MacApprovalCode(computer: id, signing: code.signing, encryption: pairedSigning).text))
+        XCTAssertThrowsError(try phone.readMacCode(MacApprovalCode(computer: id, signing: code.signing + "=", encryption: code.encryption).text))
+        XCTAssertThrowsError(try phone.readMacCode(MacApprovalCode(computer: randomId(), signing: code.signing, encryption: code.encryption).text))
+        let before = try await rpc(["op": "status"])
+        XCTAssertNil(before["mac_signer"] as? String)
+        try await phone.enableMacApproval(phone.readMacCode(code.text))
+        let after = try await rpc(["op": "status"])
+        XCTAssertTrue(after["mac_signer"] as? String == code.signing)
+        let args = ["http", "--secret", "test.local", "--reason", "testing", "--minutes", "5", "http://\(echo)/ok"]
+
+        async let first = agent(args)
+        let request = try await waiting()
+        let wrong = try await rpc(["op": "mac-key", "id": request.id, "mac_nonce": randomId()])
+        XCTAssertEqual(wrong["ok"] as? Bool, false)
+        let packet = try await rpc(["op": "mac-key", "id": request.id, "mac_nonce": request.nonce])
+        XCTAssertEqual(packet["ok"] as? Bool, true)
+        var changed = packet
+        var grant = try XCTUnwrap(packet["grant"] as? JSON)
+        grant["recipient"] = b64u(SoftwareEncKey().publicRaw)
+        changed["grant"] = grant
+        XCTAssertThrowsError(try request.delivery(computer: id, packet: changed, signing: sign, encryption: enc))
+        XCTAssertThrowsError(try request.delivery(computer: id, packet: packet, signing: sign, encryption: SoftwareEncKey()))
+        var secret = try XCTUnwrap(packet["secret"] as? JSON)
+        secret["meta"] = try Phone.meta(name: request.secret, policy: Policy(hosts: ["elsewhere"]))
+        changed = packet
+        changed["secret"] = secret
+        XCTAssertThrowsError(try request.delivery(computer: id, packet: changed, signing: sign, encryption: enc))
+        do {
+            try await request.decide(hub: hubURL, computer: id, packet: nil, signing: SoftwareSignKey(), encryption: enc)
+            XCTFail("Wrong signer was accepted")
+        } catch KitError.hub(401, _) {}
+        try await request.decide(hub: hubURL, computer: id, packet: packet, signing: sign, encryption: enc)
+        let (success, body) = await first
+        XCTAssertEqual(success, 0)
+        XCTAssertTrue(body.contains("Bearer [redacted]"))
+        do {
+            try await request.decide(hub: hubURL, computer: id, packet: packet, signing: sign, encryption: enc)
+            XCTFail("The same request was approved twice")
+        } catch KitError.hub(409, _) {}
+
+        // Even when the CLI asked for minutes, a second call requires another approval.
+        async let second = agent(args)
+        let secondRequest = try await waiting()
+        XCTAssertNotEqual(request.nonce, secondRequest.nonce)
+        try await secondRequest.decide(hub: hubURL, computer: id, packet: nil, signing: sign, encryption: enc)
+        let (denied, _) = await second
+        XCTAssertEqual(denied, 77)
+        async let third = agent(args)
+        let last = try await waiting()
+        try await phone.disableMacApproval(id)
+        let revoked = try await rpc(["op": "mac-key", "id": last.id, "mac_nonce": last.nonce])
+        XCTAssertEqual(revoked["ok"] as? Bool, false)
+        do {
+            try await last.decide(hub: hubURL, computer: id, packet: packet, signing: sign, encryption: enc)
+            XCTFail("Revoked signer was accepted")
+        } catch KitError.hub(let status, _) { XCTAssertTrue([401, 403].contains(status)) }
+        _ = try await answer(phone, .once)
+        let (viaPhone, _) = await third
+        XCTAssertEqual(viaPhone, 0)
+    }
+
     func testAgainstTheRealHubAndDaemon() async throws {
         XCTAssertEqual(recoveryText(Data(count: 32)), Array(repeating: "AAAA", count: 13).joined(separator: "-"))
 

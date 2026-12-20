@@ -23,7 +23,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Secret Agent · let AI agents use your passwords and API keys, safely</title>
-<meta name="description" content="An open-source secret manager for AI coding agents. Agents use your passwords, API keys and tokens only under a lease you approve on your phone, and for API calls the daemon adds the key itself, so the value never reaches the agent.">
+<meta name="description" content="An open-source secret manager for AI coding agents. Agents use your passwords, API keys and tokens only under a lease you approve, and for API calls the daemon adds the key itself, so the value never reaches the agent.">
 <meta property="og:title" content="Secret Agent: let AI agents use your passwords and API keys, safely">
 <meta property="og:description" content="Approve each use on your phone, for one session and a set time. For API calls the agent gets the result, never the secret.">
 <meta property="og:type" content="website">
@@ -159,7 +159,7 @@
     </div>
 
     <ul class="points" aria-label="Why it is safe">
-      <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5M10 18h1m8-6 4 1.5V16q0 3-4 5-4-2-4-5v-2.5Z"/></svg><b>The keys stay on your phone.</b>The phone holds the vault key and seals each value to the computer that asked. The hub keeps values only as ciphertext and cannot open one.</li>
+      <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5M10 18h1m8-6 4 1.5V16q0 3-4 5-4-2-4-5v-2.5Z"/></svg><b>Your phone controls access.</b>The phone holds the vault key and seals each value to the computer that asked. The hub keeps values only as ciphertext and cannot open one.</li>
       <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h6m-3 0v3m7 2 1.5-1.5M21 14a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-9 0 4-4"/></svg><b>Every use is approved, and runs out.</b>You see which computer and session is asking, for what and why. Allow one use or a lease that ends on time, after its uses, or with the session.</li>
       <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4 20 20M9 5.4q7-2 13 6.6-.9 1.7-2.8 3.4M5.2 7.2Q3 9 2 12q8 11 16 5.4M10 10a3 3 0 0 0 4 4"/></svg><b>For API calls, the secret never reaches the agent.</b>The daemon adds the key and makes the request itself, only to the hosts the key allows, and redacts the value from the response the agent gets.</li>
     </ul>
@@ -224,7 +224,7 @@
           <p class="legend">Security model</p>
           <h2 id="security-title">What holds today, and what does not yet.</h2>
         </div>
-        <p>Your phone holds the vault key and signs every lease. The hub relays ciphertext between your phone and your computers. Both lists come from the project’s README and change with it.</p>
+        <p>By default your phone holds the vault key and signs each lease. If you explicitly enable Mac approval, that Mac can also open the vault key after local authentication and approve its own requests one use at a time.</p>
       </div>
       <div class="grid2">
         <div class="col">

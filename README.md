@@ -1,6 +1,6 @@
 # secret-agent
 
-A secret manager for AI coding agents. The key lives on your phone; agents get time-boxed leases that you approve there. Where possible the value never reaches the agent: the daemon makes the HTTP call itself.
+A secret manager for AI coding agents. By default, your phone holds the vault key and approves time-limited leases. You can also [authorize a trusted Mac](apps/mac/README.md) to approve a single use at a time. For HTTP calls, the daemon can send the credential directly so the agent never sees it.
 
 Status: early. The hub, the computer side and the phone app (a PWA) work end to end.
 
@@ -16,7 +16,7 @@ Status: early. The hub, the computer side and the phone app (a PWA) work end to 
 | `hub-cf/` | The hub on Cloudflare Workers and Durable Objects, with accounts (email code) and Web Push. Runs `secret-agent.dev` | works, deployed; mail sending not set up yet |
 | `site/` | The website at `secret-agent.dev` (English at `/`, Korean at `/ko/`; pricing, terms, refund and privacy pages at `/pricing`, `/terms`, `/refund`, `/privacy`; `robots.txt` and `sitemap.xml`) and the CLI installer `install.sh`, served by `hub-cf/` | deployed; in Google Search Console |
 | `apps/ios/` | Native iPhone app (Swift): keys in the Secure Enclave | builds, protocol tested; little run on a real phone yet |
-| `apps/mac/` | Menu bar app for macOS around the daemon | works; ad-hoc signed builds only |
+| `apps/mac/` | Menu bar app with a searchable key inventory and optional local approvals | works; ad-hoc signed builds only |
 | `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |
 | `design/` | UI mockups (open `design/index.html`) | mockups |
 
@@ -74,13 +74,14 @@ Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mj
 
 - A lease is for one secret, one computer, one agent session, one mode and one target, and it ends: on time, after its uses, when the agent process exits, or when you revoke it from either side.
 - The phone can delete its vault: Phone settings → Delete this vault, in the web app and the iPhone app, or `secret-agent-phone delete-vault --yes` in a terminal. The hub erases every key, device, request and event, the recovery code stops working, and every computer's daemon ends its leases.
-- The hub cannot read a value, forge a lease, stretch one, or send one to another computer. The phone seals each value to the asking computer's key and signs the lease; the daemon checks both.
+- The hub cannot read a value, forge a lease, stretch one, or send one to another computer. The phone or its authorized Mac seals each value to the asking computer's key and signs the lease. The daemon checks both.
 - Stored policy (allowed hosts and modes, the credential header, the maximum lease) is bound into the secret's ciphertext. The host list is optional: a key that names no hosts may be sent to any host, and the phone says so on every request for it.
 - A self-hosted hub started with `--admit` adds a second check on new computers: after the phone approves one, it stays shut out until someone on the hub's host runs `secret-agent-hub devices` (it prints each fingerprint) and `secret-agent-hub admit ID`. `secret-agent-hub refuse ID` removes one. These commands work on the database file, so the admin is whoever can write it. The hosted hub at secret-agent.dev does not offer this.
 - Redirects are not followed, and a secret is sent only over https (plain http is allowed to localhost for testing).
 
 ## What does not hold yet
 
+- Enabling local approval extends trust to the Mac. It can open the vault content key after local authentication. Removing access cannot erase copies. The app lock hides the inventory in the window, while the daemon can list key names and policies.
 - The phone app's device key is protected by the browser, not by the phone's secure chip, and the app is as trustworthy as whoever serves it. Native apps would close both gaps.
 - The daemon runs as your user, so an agent running as you can read its key file. A separate service account is planned.
 - The hub sees secret names and policy in plaintext, and speaks plain HTTP: put it behind HTTPS.
