@@ -5,12 +5,14 @@ A menu bar app around the `secret-agent` daemon. It shows live leases with their
 The app bundles the `secret-agent` binary (daemon, CLI, MCP server) at `Secret Agent.app/Contents/MacOS/secret-agent`.
 
 ```
-./build.sh                                   # ad-hoc signed, for this Mac
-SIGN_IDENTITY="Developer ID Application: … (TEAMID)" NOTARY_PROFILE=name ./build.sh   # for distribution
+./build.sh                                   # local testing, produces a -local.dmg
+SIGN_IDENTITY="Developer ID Application: … (TEAMID)" NOTARY_PROFILE=name ./build.sh --distribution
 "dist/Secret Agent.app/Contents/MacOS/Secret Agent" --snapshot out.png [--dark]      # draw the popover to a PNG
 ```
 
 Needs macOS 13 or later. The build is for the architecture of the Mac it runs on.
+
+For GitHub downloads, use `--distribution` with a Developer ID Application identity and an existing `notarytool` Keychain profile for the same team. The script signs the helper, app and disk image, submits the DMG to Apple, staples and validates the ticket, and checks Gatekeeper before moving the DMG to `dist/`. A local build can pass `codesign --verify` and still be blocked after download. Keep `-local.dmg` files off the release page.
 
 Edit `AppIcon.svg` to change the Finder icon. The build uses `sips` and `iconutil` to package standard and Retina sizes into `Contents/Resources/AppIcon.icns` before signing. The key in the menu bar still shows request and lease status.
 
@@ -41,7 +43,14 @@ Phone approval remains the default. Optional local approval requires an updated 
 
 ### Test before release
 
-Open the DMG and copy **Secret Agent.app** to a fresh folder. Check for the sky-blue ring and dot in Finder, then run `codesign --verify --deep --strict "Secret Agent.app"` from that folder. Use a disposable macOS account or test vault for launch checks. A separate app folder alone does not isolate vault state.
+Download the DMG in a browser, open it and copy **Secret Agent.app** to a fresh folder. Check for the sky-blue ring and dot in Finder. Run the following checks from that folder. Gatekeeper should accept the app and report `Notarized Developer ID`.
+
+```sh
+codesign --verify --deep --strict "Secret Agent.app"
+spctl --assess --type execute --verbose=2 "Secret Agent.app"
+```
+
+Launch the copy from Finder in a disposable macOS account or with a test vault. A separate app folder alone does not isolate vault state.
 
 Before sharing the DMG, check both executables in `Contents/MacOS` for local account and build paths. Rust diagnostics can include Cargo registry paths and Swift debug symbols can include the checkout path. The build remaps the former and strips the latter from the packaged copy.
 
