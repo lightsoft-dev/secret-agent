@@ -498,6 +498,7 @@ struct RootView: View {
                 case .roster: Roster()
                 case .scan: ScanView()
                 case .scanned(let code): ScannedReview(code: code)
+                case .macApproval(let code): MacApprovalReview(code: code)
                 case .invite(let command): InviteView(command: command)
                 case .journal: Journal()
                 case .settings: SettingsView()
@@ -957,6 +958,15 @@ struct Roster: View {
                     if pending {
                         Button("Compare fingerprint") { model.message = ""; model.route = .pairing(device.rowId) }.buttonStyle(LinkButton())
                     } else if !phone {
+                        if device["mac_approval"] as? Bool == true {
+                            Text("Mac approval enabled").font(.subheadline.bold())
+                            Button("Turn off Mac approval") {
+                                let id = device.rowId
+                                model.ask("Turn off Mac approval?", "New requests will need this phone. The Mac stays paired.", "Turn off", done: "Mac approval turned off.", from: .roster) {
+                                    try await $0?.disableMacApproval(id)
+                                }
+                            }.buttonStyle(LinkButton(color: Palette.danger))
+                        }
                         Button("Remove computer") {
                             let (id, name) = (device.rowId, device.s("name"))
                             model.ask("Remove this computer?", "\(name) must pair again. Removing it also revokes every open lease.", "Remove and revoke leases", done: "Computer removed.", from: .roster) { try await $0?.removeDevice(id) }
@@ -981,6 +991,11 @@ struct ScanView: View {
 
     private func read(_ text: String) {
         do {
+            if text.hasPrefix("sa-mac1."), let code = try model.phone?.readMacCode(text) {
+                model.message = ""
+                model.route = .macApproval(code)
+                return
+            }
             guard let code = try model.phone?.readPairCode(text) else { return }
             model.message = ""
             model.route = .scanned(code)
@@ -998,7 +1013,7 @@ struct ScanView: View {
             if let cameraProblem {
                 Notice(text: cameraProblem)
             } else {
-                CodeCamera(found: { text in if text.hasPrefix("sa2.") { read(text) } }, problem: { cameraProblem = $0 })
+                CodeCamera(found: { text in if text.hasPrefix("sa2.") || text.hasPrefix("sa-mac1.") { read(text) } }, problem: { cameraProblem = $0 })
                     .aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity).background(Palette.panel)
                     .clipShape(RoundedRectangle(cornerRadius: 20))
                     .overlay {
@@ -1013,6 +1028,28 @@ struct ScanView: View {
                 input("sa2.…", text: $pasted).font(.system(.body, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             Button("Read pasted code") { read(pasted) }.buttonStyle(OutlineButton()).disabled(pasted.isEmpty)
+        }
+    }
+}
+
+struct MacApprovalReview: View {
+    @EnvironmentObject var model: AppModel
+    let code: MacApprovalCode
+    @State private var matched = false
+
+    var body: some View {
+        Sheet(back: ("Back to roster", .roster)) {
+            Heading("Let this Mac approve requests?")
+            Text(model.phone?.computerName(code.computer) ?? "").font(.title3.bold())
+            Text("This gives the Mac access to the vault key after local authentication. It can approve its own requests without this phone. Only continue if you opened the code in Secret Agent on a Mac you trust.")
+            Receipt(label: "Match this fingerprint on the Mac", icon: "touchid") {
+                Text(code.fingerprint).font(.system(.headline, design: .monospaced))
+            }
+            Toggle("I checked every group on my Mac", isOn: $matched)
+            Button("Allow Mac approval") {
+                model.act(done: "Mac approval enabled.", then: .roster) { try await $0?.enableMacApproval(code) }
+            }.buttonStyle(SolidButton()).disabled(model.busy || !matched)
+            Button("Cancel") { model.route = .roster }.buttonStyle(OutlineButton())
         }
     }
 }
@@ -1087,7 +1124,7 @@ struct Journal: View {
     private static let names = ["request_created": "Access requested", "request_approved": "Access granted", "request_denied": "Access refused",
         "request_cancelled": "Request closed", "lease_used": "Lease used", "lease_ended": "Lease closed", "lease_revoked": "Lease revoked",
         "secret_saved": "Key saved", "secret_deleted": "Key erased", "deposit_created": "Incoming key received", "device_pending": "Pairing requested",
-        "device_approved": "Computer paired", "device_admitted": "Computer admitted by hub host", "device_removed": "Computer removed", "vault_created": "Vault registered", "vault_recovered": "Vault recovered"]
+        "mac_approval_changed": "Mac approval changed", "device_approved": "Computer paired", "device_admitted": "Computer admitted by hub host", "device_removed": "Computer removed", "vault_created": "Vault registered", "vault_recovered": "Vault recovered"]
     private static let day: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMd"); return f }()
     private static let hour: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
 

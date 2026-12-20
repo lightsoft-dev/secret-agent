@@ -381,7 +381,7 @@ fn http(mut args: Args) {
         _ => die(64, "http needs exactly one URL"),
     };
     let method = method.unwrap_or_else(|| if body.is_some() { "POST".into() } else { "GET".into() });
-    eprintln!("secret-agent: waiting for approval on the phone if {secret} has no live lease…");
+    eprintln!("secret-agent: waiting for approval if {secret} has no live lease…");
     let reply = daemon_or_die(json!({ "op": "http", "secret": secret, "url": url, "method": method, "headers": headers, "body": body, "reason": reason, "secs": secs, "session": session() }));
     let status = reply["status"].as_u64().unwrap_or(0);
     if include {
@@ -434,7 +434,7 @@ fn main() {
             let reason = args.option("--reason").unwrap_or_else(|| die(64, "run needs --reason \"why\": the phone shows it"));
             let secs = args.secs();
             let argv = rest.filter(|r| !r.is_empty()).unwrap_or_else(|| die(64, "run needs a command after --"));
-            eprintln!("secret-agent: waiting for approval on the phone if {} has no live lease…", names.join(", "));
+            eprintln!("secret-agent: waiting for approval if {} has no live lease…", names.join(", "));
             match run_with_secrets(&names, &argv, &reason, secs, None) {
                 Ok(code) => exit(code),
                 Err((code, e)) => die(code, e),

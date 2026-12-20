@@ -1,6 +1,6 @@
 # Secret Agent for Mac
 
-A menu bar app around the `secret-agent` daemon. It shows live leases with their time left and requests waiting for the phone, ends leases, joins this Mac to a vault, and seals a new key for the phone. There is deliberately no approve button: approval happens on the phone.
+A menu bar app around the `secret-agent` daemon. It shows live leases with their time left and requests waiting for the phone, ends leases, joins this Mac to a vault, and seals a new key for the phone. The phone can also grant this Mac permission to approve a single use at a time.
 
 The app bundles the `secret-agent` binary (daemon, CLI, MCP server) at `Secret Agent.app/Contents/MacOS/secret-agent`.
 
@@ -11,3 +11,24 @@ SIGN_IDENTITY="Developer ID Application: … (TEAMID)" NOTARY_PROFILE=name ./bui
 ```
 
 Needs macOS 13 or later. The build is for the architecture of the Mac it runs on.
+
+## Open the vault on a Mac
+
+Use **Open vault → Unlock vault** after pairing. macOS authenticates you and the app fetches names, hosts, allowed modes and maximum durations. Search by name or host. The window locks after two minutes, on close, on system lock, on sleep or when enrollment is lost. **Lock now** clears the inventory immediately. Existing leases have their own lifetime.
+
+This is a display lock. The paired daemon and `secret-agent ls` still have access to names and policies. Neither inventory shows secret values.
+
+### Let this Mac approve its own requests
+
+Phone approval remains the default. Optional local approval requires an updated hub, daemon, phone app (native or web) and a Mac with a Secure Enclave. Restart the bundled daemon after updating if an old version is still running. Both devices need to reach the same hub during setup.
+
+1. In the unlocked vault, select **Set up Mac approval**. Authenticate with macOS.
+2. On the phone that already owns the vault, open **Device roster → Scan a computer’s code**. Scan the code directly from the trusted Mac app. Check the computer name and every fingerprint group, then choose **Allow Mac approval**.
+3. With the phone offline, make a request on that Mac. Inspect the key, target, session and agent’s reason in the vault window. Choose **Allow once** or **Deny**. Each decision asks macOS to authenticate you again. The hub must still be reachable. Longer approvals are available on the phone.
+4. To return to phone-only approvals, select **Turn off Mac approval** in the phone’s device roster. Pairing stays intact. Remove the computer if it should also lose ordinary access.
+
+**Trust boundary.** Enabling approval gives that Mac a user-presence-protected copy of the vault content key, including access to future keys encrypted under it. Only enable this on a Mac you trust. The phone cannot attest the application or hardware behind a QR code. Never accept a code sent to you by a person or an agent. Revocation stops new grants and decisions on the hub. It cannot erase previously copied material. Rotate affected secrets if a trusted Mac is compromised.
+
+### Test before release
+
+Run `cargo build` at the repository root, then `swift test --package-path apps/ios/SecretAgentKit`, `swift test --package-path apps/mac` and `node pwa/test/e2e.mjs`. The tests use disposable vaults, test key pairs and simulated authentication. On a physical Mac, verify Touch ID and password fallback, cancellation, sleep and screen locking, plus a one-use request with the phone offline. Repeat after revocation with a disposable test key.

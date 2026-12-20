@@ -10,7 +10,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Secret Agent · AI 에이전트가 비밀번호와 API 키를 안전하게 쓰게 하세요</title>
-<meta name="description" content="AI 코딩 에이전트용 오픈소스 시크릿 매니저. 에이전트는 폰에서 승인한 사용 허가(lease)로만 비밀번호, API 키, 토큰을 씁니다. API 호출은 데몬이 키를 붙여 직접 보내므로 값이 에이전트에게 가지 않습니다.">
+<meta name="description" content="AI 코딩 에이전트용 오픈소스 시크릿 매니저. 에이전트는 사용자가 승인한 사용 허가(lease)로만 비밀번호, API 키, 토큰을 씁니다. API 호출은 데몬이 키를 붙여 직접 보내므로 값이 에이전트에게 가지 않습니다.">
 <meta property="og:title" content="Secret Agent: AI 에이전트가 비밀번호와 API 키를 안전하게 쓰게 하세요">
 <meta property="og:description" content="쓸 때마다 폰에서 승인합니다. 한 세션에, 정한 시간만큼만. API 호출에서는 에이전트가 결과만 받고 비밀값은 받지 않습니다.">
 <meta property="og:type" content="website">
@@ -143,7 +143,7 @@
     </div>
 
     <ul class="points" aria-label="안전한 이유">
-      <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5M10 18h1m8-6 4 1.5V16q0 3-4 5-4-2-4-5v-2.5Z"/></svg><b>키는 폰에 있습니다.</b>금고 키는 폰이 갖고 있고, 값은 요청한 컴퓨터만 열 수 있게 봉인해 보냅니다. 허브는 값을 암호문으로만 보관하며 열 수 없습니다.</li>
+      <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5M10 18h1m8-6 4 1.5V16q0 3-4 5-4-2-4-5v-2.5Z"/></svg><b>폰에서 접근 권한을 관리합니다.</b>금고 키는 폰이 갖고 있고, 값은 요청한 컴퓨터만 열 수 있게 봉인해 보냅니다. 허브는 값을 암호문으로만 보관하며 열 수 없습니다.</li>
       <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h6m-3 0v3m7 2 1.5-1.5M21 14a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-9 0 4-4"/></svg><b>쓸 때마다 승인하고, 시간이 지나면 끝납니다.</b>어느 컴퓨터의 어느 세션이 무엇을 왜 요청하는지 보고 정합니다. 한 번만 허용하거나, 시간이 다 되거나 사용 횟수를 다 쓰거나 세션이 끝나면 끝나는 사용 허가를 줍니다.</li>
       <li><svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4 20 20M9 5.4q7-2 13 6.6-.9 1.7-2.8 3.4M5.2 7.2Q3 9 2 12q8 11 16 5.4M10 10a3 3 0 0 0 4 4"/></svg><b>API 호출에서는 비밀값이 에이전트에게 가지 않습니다.</b>데몬이 키를 붙여 그 키가 허용한 호스트로만 직접 요청하고, 에이전트가 받는 응답에서는 값을 가립니다.</li>
     </ul>
@@ -208,7 +208,7 @@
           <p class="legend">보안 모델</p>
           <h2 id="security-title">지금 보장하는 것과 아직 보장하지 못하는 것.</h2>
         </div>
-        <p>금고 키는 폰에 있고, 폰이 모든 사용 허가에 서명합니다. 허브는 폰과 컴퓨터 사이에서 암호문만 전달합니다. 두 목록은 프로젝트 README를 따르며, README가 바뀌면 함께 바뀝니다.</p>
+        <p>기본적으로 폰이 금고 키를 보관하고 사용을 승인합니다. 사용자가 Mac 승인을 직접 켜면 해당 Mac도 본인 인증 후 금고 키를 열고 자기 기기의 요청을 한 번씩 승인할 수 있습니다.</p>
       </div>
       <div class="grid2">
         <div class="col">

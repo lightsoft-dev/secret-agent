@@ -396,10 +396,14 @@ export class Vault extends DurableObject {
     } else {
       const doc = this.get("device", device);
       if (!doc) return [401, { error: "unknown device" }];
-      const bad = await verifyRequest(doc.sign_pub, method, path, time, raw, signature);
+      // Only the separate approval key can sign a decision for this Mac.
+      const mac = method === "POST" && /^\/v1\/requests\/[0-9a-f]{24}\/mac-decision$/.test(path);
+      const signer = mac ? doc.mac_approval?.grant?.sign_pub : doc.sign_pub;
+      if (!signer) return [403, { error: "Mac approval is off" }];
+      const bad = await verifyRequest(signer, method, path, time, raw, signature);
       if (bad) return [401, { error: bad }];
       if (!this.allow(device)) return [429, { error: "too many requests; slow down" }];
-      caller = { id: device, phone: doc.kind === "phone", active: doc.status === "active" };
+      caller = { id: device, macSigner: mac ? signer : null, phone: doc.kind === "phone", active: doc.status === "active" };
     }
 
     const [pathname, search = ""] = path.split("?");
@@ -413,7 +417,7 @@ export class Vault extends DurableObject {
     if (route === "POST v1/join" && parts.length === 2) return this.join(body);
     if (route === "POST v1/recover" && parts.length === 2) return this.recover(body);
     if (caller.id === "self") return fail(401, "this call needs an enrolled device");
-    if (route === "GET v1/me") return ok(this.get("device", caller.id));
+    if (route === "GET v1/me") return ok({ ...this.get("device", caller.id), mac_supported: true });
     if (!caller.active) return fail(403, "this device is waiting for approval on the phone");
     const phoneOnly = () => (caller.phone ? null : fail(403, "only the phone can do this"));
     const computerOnly = () => (caller.phone ? fail(403, "only a computer can do this") : null);
@@ -421,7 +425,7 @@ export class Vault extends DurableObject {
 
     switch (`${method} ${parts[1]}${parts.length > 2 ? "/*" : ""}${parts.length > 3 ? "/" + b : ""}`) {
       case "GET state": {
-        const devices = this.list("device"), secrets = this.list("secret");
+        const devices = this.list("device").map(d => ({ ...d, mac_approval: !!d.mac_approval })), secrets = this.list("secret");
         if (!caller.phone) return ok({ devices, secrets: secrets.map((s) => ({ id: s.id, meta: s.meta })) });
         return ok({
           vault: this.get("vault", this.vault), devices, secrets,
@@ -460,6 +464,20 @@ export class Vault extends DurableObject {
         if (!doc) return fail(404, "no such device");
         this.put("device", a, { ...doc, status: "active" });
         this.emit("device_approved", caller.id, { device: a, name: doc.name });
+        return ok();
+      }
+      case "POST devices/*/mac-approval": {
+        const refused = phoneOnly(); if (refused) return refused;
+        const doc = this.get("device", a);
+        if (doc?.kind !== "computer" || doc.status !== "active") return fail(404, "no such active computer");
+        const cert = body.certificate, grant = cert?.grant;
+        if (cert !== null && (grant?.computer !== a || grant.recipient !== doc.enc_pub || typeof grant.sign_pub !== "string" ||
+          !grant.sealed || typeof cert.signature !== "string")) return fail(400, "invalid Mac certificate");
+        if (cert && (doc.mac_approval || (body.previous ?? null) !== (doc.mac_version ?? null))) {
+          return fail(409, "refresh the device roster before enabling Mac approval");
+        }
+        this.put("device", a, { ...doc, mac_approval: cert, mac_version: randomId() });
+        this.emit("mac_approval_changed", caller.id, { device: a, enabled: !!cert });
         return ok();
       }
       case "POST devices/*/remove": {
@@ -543,14 +561,33 @@ export class Vault extends DurableObject {
           if (doc.status !== "pending" || !(await this.waitForChange(until))) return ok(doc);
         }
       }
+      case "GET requests/*/mac-key": {
+        const cert = this.get("device", caller.id)?.mac_approval;
+        if (!cert || caller.phone) return fail(403, "Mac approval is off");
+        const req = this.get("request", a);
+        if (req?.computer !== caller.id || req.status !== "pending" || this.expireIfStale(req)) return fail(404, "no pending request");
+        const secret = this.get("secret", req.secret_id);
+        if (!secret) return fail(404, "key removed");
+        return ok({ certificate: cert, secret });
+      }
+      case "POST requests/*/mac-decision":
       case "POST requests/*/decide": {
-        const refused = phoneOnly(); if (refused) return refused;
+        if (b === "mac-decision") {
+          if (!caller.macSigner || this.get("device", caller.id)?.mac_approval?.grant?.sign_pub !== caller.macSigner) {
+            return fail(403, "Mac approval signature required");
+          }
+        } else {
+          const refused = phoneOnly(); if (refused) return refused;
+        }
         const doc = this.get("request", a);
         if (!doc) return fail(404, "no such request");
+        if (!caller.phone && (doc.computer !== caller.id || typeof doc.mac_nonce !== "string" || "pq" in doc)) {
+          return fail(403, "this request cannot be decided here");
+        }
         if (doc.status !== "pending" || this.expireIfStale(doc)) return fail(409, "this request was already decided, cancelled or timed out");
         const approved = body.approve === true;
         if (approved && (!body.delivery || typeof body.delivery !== "object")) return fail(400, "an approval carries a delivery");
-        this.put("request", a, { ...doc, status: approved ? "approved" : "denied", delivery: body.delivery ?? null, note: body.note ?? null });
+        this.put("request", a, { ...doc, mac_decision: !caller.phone, status: approved ? "approved" : "denied", delivery: body.delivery ?? null, note: body.note ?? null });
         const lease = body.delivery?.lease ?? {};
         this.emit(approved ? "request_approved" : "request_denied", caller.id, {
           request: a, secret_id: doc.secret_id, computer: doc.computer, lease_id: lease.lease_id ?? null, expires_at: lease.expires_at ?? null,

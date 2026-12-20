@@ -20,6 +20,11 @@ struct SecretAgentApp: App {
                 .task { model.start() }
         }
         .menuBarExtraStyle(.window)
+
+        Window("Secret Agent · Vault", id: "vault") {
+            VaultView(model: model, vault: model.vault)
+        }
+        .defaultSize(width: 540, height: 620)
     }
 }
 

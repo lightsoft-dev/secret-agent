@@ -90,6 +90,18 @@ The hub hands the sealed reply out once and drops it after 10 minutes. The compu
 
 What this relies on: the QR code travels from the computer's screen to the phone's camera, so the phone has the computer's real keys without a fingerprint comparison. The reply proves only that its sender saw the code. Someone else who photographs the screen could pair that computer to their own vault first; the computer prints which phone it paired with, and it would then hold none of the user's keys. The older invite flow (`sa1.`, `POST /v1/join`, fingerprint comparison, `POST /v1/devices/{id}/approve`) remains for phones without a camera.
 
+## Optional approval on a paired Mac
+
+An active, admitted computer has no approval rights by default. This extension is opt-in for v1. The Mac app creates separate P-256 signing and agreement keys in the Secure Enclave with private-key usage and user presence. It stores only the hardware-wrapped key representations and public keys. A fresh macOS authentication context gates each decision.
+
+1. The Mac displays `sa-mac1.` followed by base64url JSON containing `computer` (the paired ID), `sign_pub` and `enc_pub` (the new approval keys). The phone checks its local pairing records and the current roster and asks the owner to compare the approval fingerprint.
+2. The scope contains those three fields plus `vault` (the vault label) and `recipient` (the daemon encryption key pinned by the phone). The phone seals CK to `enc_pub` with HPKE info `secret-agent/mac-key/v1\n` followed by canonical JSON of the scope. The grant is the scope with that `sealed` field added. The paired phone signs `secret-agent/mac-grant/v1\n` followed by canonical JSON of the grant. No phone private key, recovery key or UMK is delegated.
+3. Only the phone can send `POST /v1/devices/{id}/mac-approval` with `certificate: {grant, signature}` and the device’s previous `mac_version` as `previous` (initially null). The hub sets a new version on each change. Sending a null certificate revokes the grant. Roster entries expose only its presence. The enrolled Mac can retrieve its own certificate via `GET /v1/me`.
+4. A v1 daemon generates a fresh 96-bit hex `mac_nonce` for each request. For its own pending request only, the trusted Mac may fetch the encrypted key record and certificate via `GET /v1/requests/{id}/mac-key`. The daemon checks the phone signature, computer ID and recipient. The app checks the scoped wrap, key identity, authenticated metadata, mode, host and duration against the local review.
+5. The Mac sends `POST /v1/requests/{id}/mac-decision` with the same body format as a phone decision. Only this route uses the separate Mac signing key for request authentication. Only the original requester can use it. The daemon checks the current phone certificate again, verifies the signed delivery with that Mac signer and checks the usual lease scope plus vault label, `lease_id == mac_nonce`, one use, and a duration of at most 60 seconds. It consumes the approval directly for that call. Phone deliveries still require the original phone signer.
+
+A trusted Mac can open CK after user authentication. macOS and the local app are now part of the trust boundary. The pairing ceremony relies on a trusted display and user verification, without remote attestation. Revocation relies on an up-to-date hub and cannot recall archived ciphertext or rotate CK. The hub already knows policy metadata and the CLI can still list it.
+
 ## Deleting a vault
 
 The phone sends `POST /v1/vault/delete {vault_id}` (phone only). The body names the vault, so a call meant for another vault cannot erase this one. The hub:

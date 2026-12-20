@@ -496,6 +496,9 @@ function devicesPage() {
     const status = phone ? "Vault phone" : pending ? "Waiting for comparison" : S.phone.keyChanged(dev) ? "Key mismatch · unverified" :
       dev.admitted === false ? "Paired · waiting for the hub’s host" : "Paired keys match";
     return el("article", { class: "group", "data-device": dev.id }, legend(status), el("h2", {}, dev.name), code(dev.id),
+      dev.mac_approval && button("disable-mac-" + dev.id, "Turn off Mac approval", () => confirmAction("devices", "Turn off Mac approval?",
+        "New requests will need this phone. The Mac stays paired.", "Turn off",
+        () => S.phone.disableMacApproval(dev.id), "Mac approval turned off."), "danger-link"),
       !phone && !pending && button("remove-" + dev.id, "Remove computer", () => confirmAction("devices", "Remove this computer?",
         dev.name + " must pair again. Removing it also revokes every open lease.", "Remove and revoke leases",
         () => S.phone.removeDevice(dev.id), "Computer removed."), "danger-link"),
@@ -515,9 +518,10 @@ function stopCamera() {
 }
 async function readCode(text) {
   try {
-    const found = await S.phone.readPairCode(text);
+    const local = text.startsWith("sa-mac1.");
+    const found = local ? await S.phone.readMacCode(text) : await S.phone.readPairCode(text);
     stopCamera();
-    S.scan = { found, pasted: "" };
+    S.scan = { found, local, pasted: "" };
     S.message = "";
   } catch (err) {
     S.message = errorText(err);
@@ -557,7 +561,7 @@ async function startCamera() {
       busy = true;
       try {
         const text = await detect();
-        if (text?.startsWith("sa2.") && camera === mine) await readCode(text);
+        if ((text?.startsWith("sa2.") || text?.startsWith("sa-mac1.")) && camera === mine) await readCode(text);
       } catch { /* a frame that would not decode */ } finally { busy = false; }
     }, 250);
     if (S.screen === "scan") render();
@@ -570,6 +574,15 @@ async function startCamera() {
 }
 function scanPage() {
   const found = S.scan.found;
+  if (found && S.scan.local) return sheet(back("devices", "Back to roster"), legend("Mac approval"), title("Let this Mac approve requests?"),
+    receipt("Paired computer", el("strong", {}, found.name)),
+    p("This gives the Mac access to the vault key after local authentication. It can approve its own requests without this phone. Only continue if you opened this code in Secret Agent on a Mac you trust."),
+    receipt("Match this fingerprint on the Mac", el("strong", { id: "fingerprint", class: "mono" }, found.fingerprint)),
+    checkbox("mac-match", "I checked every group on my Mac", !!S.scan.matched, value => { S.scan.matched = value; render(); }),
+    button("allow-mac", "Allow Mac approval", () => act(async () => {
+      await S.phone.enableMacApproval(found); goTo("devices");
+    }, "Mac approval enabled."), "primary", { disabled: S.busy || !S.scan.matched }),
+    button("cancel-mac", "Cancel", () => goTo("devices"), "wide"));
   if (found) return sheet(back("devices", "Back to roster"), legend("Read from its screen"), title("Pair this computer?"),
     receipt("Name supplied by computer", el("strong", { id: "scanned-name" }, found.name)),
     p("The code carried this computer’s keys, so there is no fingerprint to compare. Pair it only if you just scanned the screen of a computer you control."),

@@ -159,6 +159,64 @@ try {
     console.log("ok  a computer paired by scanning its code, then used a key");
   }
 
+  // A phone may separately trust a Mac to approve one local use. Test keys stand
+  // in for the two user-presence keys in the Mac's Secure Enclave.
+  {
+    const sign = await c.newSignKey(), enc = await c.newEncKey();
+    const code = { computer: pending.id, sign_pub: await c.publicOf(sign), enc_pub: await c.publicOf(enc) };
+    const scan = await phone.readMacCode("sa-mac1." + c.b64u(c.utf8(JSON.stringify(code))));
+    await assert.rejects(phone.checkMacCode({ ...code, enc_pub: pending.sign_pub }));
+    await assert.rejects(phone.checkMacCode({ ...code, sign_pub: code.sign_pub + "=" }));
+    const send = phone.call.bind(phone);
+    let enable;
+    phone.call = async (...args) => {
+      if (args[1].endsWith("/mac-approval")) enable = args;
+      return send(...args);
+    };
+    await phone.enableMacApproval(scan);
+    phone.call = send;
+    const rpc = async body => JSON.parse((await agent(["rpc"], JSON.stringify(body))).stdout);
+    assert.ok((await rpc({ op: "status" })).mac_signer === code.sign_pub);
+    const call = agent(["http", "--secret", "test.api", "--reason", "one Mac use", "http://" + ECHO + "/mac"]);
+    let req;
+    for (let i = 0; !req && i < 50; i++) {
+      await sleep(100);
+      [req] = (await rpc({ op: "status" })).waiting;
+    }
+    assert.ok(req);
+    const { grant, secret } = await rpc({ op: "mac-key", id: req.id, mac_nonce: req.mac_nonce });
+    const { sealed: wrap, ...scope } = grant;
+    const ck = await c.hpkeOpen(enc, "secret-agent/mac-key/v1\n" + c.canonicalJson(scope), wrap);
+    const value = await c.aeadOpen(ck, "secret-agent/secret/v1\n" + secret.meta, secret.box);
+    ck.fill(0);
+    const now = Math.floor(Date.now() / 1000);
+    const lease = {
+      lease_id: req.mac_nonce, vault_id: scope.vault, secret_id: req.secret, computer_id: pending.id,
+      session_id: req.session, mode: req.mode, target: req.target, issued_at: now, expires_at: now + 60,
+      max_uses: 1, header: JSON.parse(secret.meta).header,
+    };
+    const info = "secret-agent/delivery/v1\n" + c.canonicalJson(lease);
+    const sealed = await c.hpkeSeal(scope.recipient, info, value);
+    value.fill(0);
+    const signature = await c.sign(sign, c.concat(c.utf8(info + "\n"), await c.sha256(c.utf8(sealed.enc + "." + sealed.ct))));
+    const body = JSON.stringify({ approve: true, delivery: { lease, sealed, signature } });
+    const post = async (key, path) => fetch(HUB + path, {
+      method: "POST", body, headers: await c.requestHeaders(key, pending.id, "POST", path, body),
+    });
+    const path = "/v1/requests/" + req.id + "/mac-decision";
+    assert.equal((await post(await c.newSignKey(), path)).status, 401);
+    assert.equal((await post(sign, "/v1/requests/" + req.id + "/decide")).status, 401);
+    assert.equal((await post(sign, path)).status, 200);
+    const result = await call;
+    assert.equal(result.code, 0);
+    assert.equal(JSON.parse(result.stdout).auth, "Bearer [redacted]");
+    await phone.disableMacApproval(pending.id);
+    await assert.rejects(send(...enable), e => e.status === 409, "old grant cannot be replayed after revocation");
+    assert.ok(!(await rpc({ op: "status" })).mac_signer);
+    assert.ok([401, 403].includes((await post(sign, path)).status));
+    console.log("ok  Mac approval, one local use, invalid signer rejection and revocation");
+  }
+
   // A phone without the gate's key cannot open the vault, even with the device keys.
   const noFace = new Phone(store, { kek: async () => c.randomBytes(32) }, phone.state, phone.signKey, phone.encKey);
   await assert.rejects(noFace.vaultKey(await phone.remote()), /passkey does not open/);

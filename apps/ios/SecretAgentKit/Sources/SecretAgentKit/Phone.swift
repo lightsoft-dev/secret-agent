@@ -338,13 +338,18 @@ public final class Phone {
             throw KitError.message("The stored secret does not open: its policy was changed outside this phone.")
         }
         // Sealed to the key pinned when the computer was approved, with the lease bound in, then signed.
-        let info = deliveryLabel + canonicalJson(lease)
-        let sealed = try hpkeSeal(to: pinned.encPub, info: info, value)
-        let digest = sha256(Data("\(sealed["enc"]!).\(sealed["ct"]!)".utf8))
-        let signature = b64u(try signKey.sign(Data(info.utf8) + Data("\n".utf8) + digest))
-        _ = try await call("POST", path, ["approve": true, "delivery": ["lease": lease, "sealed": sealed, "signature": signature] as JSON])
+        let delivery = try signedDelivery(lease, value: value, recipient: pinned.encPub, signing: signKey)
+        _ = try await call("POST", path, ["approve": true, "delivery": delivery])
         return issued + secs
     }
+}
+
+func signedDelivery(_ lease: JSON, value: Data, recipient: String, signing: SignKey) throws -> JSON {
+    let info = deliveryLabel + canonicalJson(lease)
+    let sealed = try hpkeSeal(to: recipient, info: info, value)
+    let digest = sha256(Data("\(sealed["enc"]!).\(sealed["ct"]!)".utf8))
+    let signature = b64u(try signing.sign(Data(info.utf8) + Data("\n".utf8) + digest))
+    return ["lease": lease, "sealed": sealed, "signature": signature]
 }
 
 /// A short description of a value for the user to compare: never the value.

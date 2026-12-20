@@ -47,6 +47,7 @@ struct Hub {
     db: Mutex<Connection>,
     /// Bumped on every event; long polls sleep on it.
     tick: Mutex<u64>,
+    mutations: Mutex<()>,
     changed: Condvar,
     /// With `--admit`, a computer the phone approved stays shut out until
     /// someone on this host runs `secret-agent-hub admit`.
@@ -57,6 +58,7 @@ struct Caller {
     id: String,
     vault: String,
     phone: bool,
+    mac_signer: Option<String>,
     active: bool,
     /// False while the phone has approved it but this host has not admitted it.
     admitted: bool,
@@ -74,7 +76,7 @@ impl Hub {
              CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, vault TEXT NOT NULL, body TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS events_by_vault ON events (vault, seq);",
         )?;
-        Ok(Self { db: Mutex::new(db), tick: Mutex::new(0), changed: Condvar::new(), admit })
+        Ok(Self { db: Mutex::new(db), tick: Mutex::new(0), mutations: Mutex::new(()), changed: Condvar::new(), admit })
     }
 
     // ---------------------------------------------------------------- storage
@@ -156,14 +158,21 @@ impl Hub {
             }
             let parsed: Value = serde_json::from_slice(body).map_err(|_| err(400, "bad json"))?;
             let key = parsed["sign_pub"].as_str().ok_or_else(|| err(400, "sign_pub is missing"))?.to_string();
-            (key, Caller { id: "self".into(), vault: String::new(), phone: false, active: false, admitted: true })
+            (key, Caller { id: "self".into(), vault: String::new(), phone: false, mac_signer: None, active: false, admitted: true })
         } else {
             let doc = self.get("device", device).ok_or_else(|| err(401, "unknown device"))?;
+            // Only this exact route accepts the separate Mac approval key.
+            // The daemon's ordinary device signature cannot approve a request.
+            let mac = method == "POST" && path.strip_prefix("/v1/requests/")
+                .and_then(|p| p.strip_suffix("/mac-decision"))
+                .is_some_and(|id| id.len() == 24 && id.bytes().all(|c| c.is_ascii_hexdigit()));
+            let signer = if mac { &doc["mac_approval"]["grant"]["sign_pub"] } else { &doc["sign_pub"] };
             (
-                doc["sign_pub"].as_str().unwrap_or_default().to_string(),
+                signer.as_str().unwrap_or_default().to_string(),
                 Caller {
                     id: device.clone(),
                     vault: doc["vault"].as_str().unwrap_or_default().to_string(),
+                    mac_signer: if mac { signer.as_str().map(String::from) } else { None },
                     phone: doc["kind"] == "phone",
                     active: doc["status"] == "active" && doc["admitted"] != false,
                     admitted: doc["admitted"] != false,
@@ -189,6 +198,9 @@ impl Hub {
             }
             return ok(json!({ "sealed": found.map(|d| d["sealed"].clone()) }));
         }
+        // A decision must not race a concurrent revocation, deletion or another
+        // decision between authentication and committing the updated document.
+        let _mutation = (method == "POST").then(|| self.mutations.lock().unwrap());
         let caller = match self.authenticate(method, full_path, headers, raw) {
             Ok(c) => c,
             Err(reply) => return reply,
@@ -205,7 +217,11 @@ impl Hub {
             ("POST", ["v1", "vaults"]) => return self.create_vault(&body),
             ("POST", ["v1", "join"]) => return self.join(&body),
             ("POST", ["v1", "recover"]) => return self.recover(&body),
-            ("GET", ["v1", "me"]) => return ok(self.get("device", &caller.id).unwrap_or(Value::Null)),
+            ("GET", ["v1", "me"]) => {
+                let Some(mut device) = self.get("device", &caller.id) else { return err(401, "unknown device") };
+                device["mac_supported"] = json!(true);
+                return ok(device);
+            }
             _ => {}
         }
         if !caller.active {
@@ -261,6 +277,26 @@ impl Hub {
                 doc["status"] = json!("active");
                 self.put("device", id, &caller.vault, &doc);
                 self.emit(&caller.vault, "device_approved", &caller.id, json!({ "device": id, "name": doc["name"] }));
+                ok(json!({}))
+            }),
+            ("POST", ["v1", "devices", id, "mac-approval"]) => phone_only().unwrap_or_else(|| {
+                let Some(mut doc) = self.get("device", id).filter(|d| d["vault"] == caller.vault && d["kind"] == "computer" && d["status"] == "active" && d["admitted"] != false) else {
+                    return err(404, "no such active computer");
+                };
+                let Some(cert) = body.get("certificate") else { return err(400, "missing certificate") };
+                // A signed enable captured before revocation cannot turn approval back on.
+                if !cert.is_null() && (doc["mac_approval"].is_object() || body["previous"] != doc["mac_version"]) {
+                    return err(409, "refresh the device roster before enabling Mac approval");
+                }
+                let grant = &cert["grant"];
+                if !cert.is_null() && (grant["computer"] != *id || grant["recipient"] != doc["enc_pub"]
+                    || !grant["sign_pub"].is_string() || !grant["sealed"].is_object() || !cert["signature"].is_string()) {
+                    return err(400, "invalid Mac certificate");
+                }
+                doc["mac_version"] = json!(random_id());
+                doc["mac_approval"] = cert.clone();
+                self.put("device", id, &caller.vault, &doc);
+                self.emit(&caller.vault, "mac_approval_changed", &caller.id, json!({"device": id, "enabled": !cert.is_null()}));
                 ok(json!({}))
             }),
             ("POST", ["v1", "devices", id, "remove"]) => {
@@ -351,6 +387,24 @@ impl Hub {
                         return ok(doc);
                     }
                 }
+            }
+            ("GET", ["v1", "requests", id, "mac-key"]) => computer_only().unwrap_or_else(|| {
+                let Some(me) = self.get("device", &caller.id).filter(|d| d["mac_approval"].is_object()) else {
+                    return err(403, "Mac approval is off");
+                };
+                let Some(req) = self.get("request", id).filter(|r| r["computer"] == caller.id && r["status"] == "pending" && !self.expire_if_stale(r)) else {
+                    return err(404, "no pending request");
+                };
+                let name = req["secret_id"].as_str().unwrap_or_default();
+                let Some(secret) = self.get("secret", &format!("{}/{name}", caller.vault)) else { return err(404, "key removed") };
+                ok(json!({"certificate": me["mac_approval"], "secret": secret}))
+            }),
+            ("POST", ["v1", "requests", id, "mac-decision"]) => {
+                let Some(signer) = &caller.mac_signer else { return err(403, "Mac approval signature required") };
+                if !self.get("device", &caller.id).is_some_and(|d| d["mac_approval"]["grant"]["sign_pub"] == *signer) {
+                    return err(403, "Mac approval is off");
+                }
+                self.decide(&caller, id, &body)
             }
             ("POST", ["v1", "requests", id, "decide"]) => phone_only().unwrap_or_else(|| self.decide(&caller, id, &body)),
             ("POST", ["v1", "requests", id, "cancel"]) => {
@@ -493,7 +547,10 @@ impl Hub {
     }
 
     fn state(&self, caller: &Caller) -> Reply {
-        let devices = self.list("device", &caller.vault);
+        let mut devices = self.list("device", &caller.vault);
+        for device in &mut devices {
+            device["mac_approval"] = json!(device["mac_approval"].is_object());
+        }
         let secrets = self.list("secret", &caller.vault);
         if caller.phone {
             let pending: Vec<Value> = self.list("request", &caller.vault).into_iter().filter(|r| r["status"] == "pending" && !self.expire_if_stale(r)).collect();
@@ -513,6 +570,9 @@ impl Hub {
 
     fn decide(&self, caller: &Caller, id: &str, body: &Value) -> Reply {
         let Some(mut doc) = self.get("request", id).filter(|_| self.same_vault("request", id, &caller.vault)) else { return err(404, "no such request") };
+        if !caller.phone && (caller.mac_signer.is_none() || doc["computer"] != caller.id || !doc["mac_nonce"].is_string() || doc.get("pq").is_some()) {
+            return err(403, "this request cannot be decided here");
+        }
         if doc["status"] != "pending" || self.expire_if_stale(&doc) {
             return err(409, "this request was already decided, cancelled or timed out");
         }
@@ -521,6 +581,7 @@ impl Hub {
             return err(400, "an approval carries a delivery");
         }
         doc["status"] = json!(if approved { "approved" } else { "denied" });
+        doc["mac_decision"] = json!(!caller.phone);
         doc["delivery"] = body["delivery"].clone();
         doc["note"] = body["note"].clone();
         self.put("request", id, &caller.vault, &doc);

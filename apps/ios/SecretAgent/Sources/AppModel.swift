@@ -6,7 +6,7 @@ extension Phone: @unchecked Sendable {}
 
 /// One screen at a time: the post, one decision, or one of the post's controls.
 enum Route: Equatable {
-    case post, access(String), pairing(String), incoming(String), keys, newKey, roster, scan, scanned(PairCode), invite(String), journal, settings
+    case post, access(String), pairing(String), incoming(String), keys, newKey, roster, scan, scanned(PairCode), macApproval(MacApprovalCode), invite(String), journal, settings
 }
 
 /// A destructive change waits on its own screen until it is confirmed.

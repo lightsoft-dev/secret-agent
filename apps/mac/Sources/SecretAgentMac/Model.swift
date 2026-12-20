@@ -1,8 +1,7 @@
 import Foundation
 import ServiceManagement
 
-/// Talks to the bundled `secret-agent` binary. The app never holds a key or
-/// a value: it shows what the daemon reports and can only reduce access.
+/// Talks to the bundled daemon. Approval keys stay separate in MacVault.
 enum Agent {
     static var binary: URL? {
         if let override = ProcessInfo.processInfo.environment["SECRET_AGENT_BIN"] { return URL(fileURLWithPath: override) }
@@ -73,20 +72,29 @@ final class Model: ObservableObject {
     @Published var fingerprint = UserDefaults.standard.string(forKey: "fingerprint") ?? ""
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
 
+    let vault = MacVault()
     private var timer: Timer?
+    private var refreshing = false
 
     func start() {
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        guard timer == nil else { return }
+        let ticker = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.now = Date()
+                self.vault.tick(self.now)
                 if Int(self.now.timeIntervalSince1970) % 2 == 0 { self.refresh() }
             }
         }
+        // Keep the display lock running while menus or scrollbars are tracking.
+        RunLoop.main.add(ticker, forMode: .common)
+        timer = ticker
     }
 
     func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
         Task.detached {
             let reply = Agent.rpc(["op": "status"])
             await MainActor.run { self.apply(reply) }
@@ -94,6 +102,8 @@ final class Model: ObservableObject {
     }
 
     private func apply(_ reply: [String: Any]) {
+        refreshing = false
+        vault.sync(reply)
         guard reply["ok"] as? Bool == true else {
             let code = reply["code"] as? Int
             enrollment = code == 78 ? .notEnrolled : .unreachable
