@@ -12,6 +12,8 @@ SIGN_IDENTITY="Developer ID Application: … (TEAMID)" NOTARY_PROFILE=name ./bui
 
 Needs macOS 13 or later. The build is for the architecture of the Mac it runs on.
 
+Edit `AppIcon.svg` to change the Finder icon. The build uses `sips` and `iconutil` to package standard and Retina sizes into `Contents/Resources/AppIcon.icns` before signing. The key in the menu bar still shows request and lease status.
+
 ## Pair this Mac
 
 Click the key in the menu bar. Check the name your phone will see, then select **Show pairing code**. On your phone, open **Device roster → Scan a computer’s code** and scan the Mac screen directly. The timer runs for ten minutes even if you close the menu. After expiry, **Show new code** starts a new attempt with the same Mac name and hub. **Stop showing code** cancels the current attempt.
@@ -38,5 +40,9 @@ Phone approval remains the default. Optional local approval requires an updated 
 **Trust boundary.** Enabling approval gives that Mac a user-presence-protected copy of the vault content key, including access to future keys encrypted under it. Only enable this on a Mac you trust. The phone cannot attest the application or hardware behind a QR code. Never accept a code sent to you by a person or an agent. Revocation stops new grants and decisions on the hub. It cannot erase previously copied material. Rotate affected secrets if a trusted Mac is compromised.
 
 ### Test before release
+
+Open the DMG and copy **Secret Agent.app** to a fresh folder. Check for the sky-blue ring and dot in Finder, then run `codesign --verify --deep --strict "Secret Agent.app"` from that folder. Use a disposable macOS account or test vault for launch checks. A separate app folder alone does not isolate vault state.
+
+Before sharing the DMG, check both executables in `Contents/MacOS` for local account and build paths. Rust diagnostics can include Cargo registry paths and Swift debug symbols can include the checkout path. The build remaps the former and strips the latter from the packaged copy.
 
 Run `cargo build` at the repository root, then `swift test --package-path apps/ios/SecretAgentKit`, `swift test --package-path apps/mac` and `node pwa/test/e2e.mjs`. The tests use disposable vaults, test key pairs and simulated authentication. On a physical Mac, verify Touch ID and password fallback, cancellation, sleep and screen locking, plus a one-use request with the phone offline. Repeat after revocation with a disposable test key.

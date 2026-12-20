@@ -10,12 +10,34 @@ VERSION=${VERSION:-$(grep -m1 '^version' "$ROOT/Cargo.toml" | cut -d'"' -f2)}
 APP="dist/Secret Agent.app"
 IDENTITY=${SIGN_IDENTITY:--}
 
-(cd "$ROOT" && cargo build --release -p secret-agent)
+# Rust embeds source paths in diagnostics. Encode flags separately so paths can contain spaces.
+(
+  cd "$ROOT"
+  sep=$'\x1f' # Cargo uses the unit separator between encoded flags.
+  flags=${RUSTFLAGS:-}
+  flags=${CARGO_ENCODED_RUSTFLAGS-${flags// /$sep}}
+  flags="${flags:+$flags$sep}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+  export CARGO_ENCODED_RUSTFLAGS="${flags}${sep}--remap-path-prefix=$ROOT=."
+  cargo build --release -p secret-agent
+)
 swift build -c release
 
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/SecretAgentMac "$APP/Contents/MacOS/Secret Agent"
+# Drop local Swift object paths from the packaged copy before signing.
+strip -S -o "$APP/Contents/MacOS/Secret Agent" .build/release/SecretAgentMac
 cp "$ROOT/target/release/secret-agent" "$APP/Contents/MacOS/secret-agent"
+
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+ICONSET="$STAGE/AppIcon.iconset"
+mkdir "$ICONSET" "$STAGE/dmg"
+for size in 16 32 128 256 512; do
+  base="$ICONSET/icon_${size}x${size}"
+  sips -s format png -z "$size" "$size" AppIcon.svg --out "$base.png" >/dev/null
+  sips -s format png -z "$((size * 2))" "$((size * 2))" AppIcon.svg --out "$base@2x.png" >/dev/null
+done
+iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$ICONSET"
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -25,6 +47,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Secret Agent</string>
   <key>CFBundleIdentifier</key><string>dev.lightsoft.secret-agent</string>
   <key>CFBundleExecutable</key><string>Secret Agent</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
@@ -42,9 +65,9 @@ codesign --force ${RUNTIME[@]+"${RUNTIME[@]}"} --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 
 DMG="dist/Secret-Agent-$VERSION-$(uname -m).dmg"
-STAGE=$(mktemp -d); cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -volname "Secret Agent" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
-rm -rf "$STAGE"
+cp -R "$APP" "$STAGE/dmg/"
+ln -s /Applications "$STAGE/dmg/Applications"
+hdiutil create -quiet -volname "Secret Agent" -srcfolder "$STAGE/dmg" -ov -format UDZO "$DMG"
 [ "$IDENTITY" != "-" ] && codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
 if [ -n "${NOTARY_PROFILE:-}" ]; then
