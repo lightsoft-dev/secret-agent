@@ -73,9 +73,25 @@ codesign --force ${RUNTIME[@]+"${RUNTIME[@]}"} --sign "$IDENTITY" "$APP/Contents
 codesign --force ${RUNTIME[@]+"${RUNTIME[@]}"} --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 
+if [[ -n "$PROFILE" ]]; then
+  # Keep the app independently verifiable after copying it out of the DMG.
+  # Apple may already have a ticket for this exact signed executable.
+  if ! xcrun stapler staple "$APP" >/dev/null 2>&1; then
+    ditto -c -k --keepParent "$APP" "$STAGE/Secret-Agent.zip"
+    xcrun notarytool submit "$STAGE/Secret-Agent.zip" --keychain-profile "$PROFILE" --wait
+    xcrun stapler staple "$APP"
+  fi
+  xcrun stapler validate "$APP"
+  codesign --verify --deep --strict "$APP"
+  spctl --assess --type execute --verbose=2 "$APP"
+  if command -v syspolicy_check >/dev/null; then
+    syspolicy_check distribution "$APP"
+  fi
+fi
+
 DMG="$STAGE/Secret-Agent.dmg"
 OUTPUT="dist/Secret-Agent-$VERSION-$(uname -m)"
-cp -R "$APP" "$STAGE/dmg/"
+ditto "$APP" "$STAGE/dmg/Secret Agent.app"
 ln -s /Applications "$STAGE/dmg/Applications"
 hdiutil create -quiet -volname "Secret Agent" -srcfolder "$STAGE/dmg" -ov -format UDZO "$DMG"
 [ "$IDENTITY" != "-" ] && codesign --force --timestamp --sign "$IDENTITY" "$DMG"
@@ -86,7 +102,6 @@ if [[ -n "$PROFILE" ]]; then
   xcrun stapler validate "$DMG"
   codesign --verify --strict "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
-  spctl --assess --type execute --verbose=2 "$APP"
 else
   OUTPUT="$OUTPUT-local"
   echo "Local testing only. This DMG is not notarized and Gatekeeper may block downloads." >&2

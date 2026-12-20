@@ -12,7 +12,9 @@ SIGN_IDENTITY="Developer ID Application: … (TEAMID)" NOTARY_PROFILE=name ./bui
 
 Needs macOS 13 or later. The build is for the architecture of the Mac it runs on.
 
-For GitHub downloads, use `--distribution` with a Developer ID Application identity and an existing `notarytool` Keychain profile for the same team. The script signs the helper, app and disk image, submits the DMG to Apple, staples and validates the ticket, and checks Gatekeeper before moving the DMG to `dist/`. A local build can pass `codesign --verify` and still be blocked after download. Keep `-local.dmg` files off the release page.
+For GitHub downloads, use `--distribution` with a Developer ID Application identity and an existing `notarytool` Keychain profile for the same team. A local build can pass `codesign --verify` and still be blocked after download. Keep `-local.dmg` files off the release page.
+
+The build signs the helper and app, then staples a ticket to the app so it can be checked independently of the disk image. If Apple has no ticket for that build, the script submits a temporary ZIP of the app for notarization. It then packages the app in a signed DMG, submits the DMG to Apple and staples its own ticket. Both tickets and Gatekeeper assessments must pass before the DMG moves to `dist/`.
 
 Edit `AppIcon.svg` to change the Finder icon. The build uses `sips` and `iconutil` to package standard and Retina sizes into `Contents/Resources/AppIcon.icns` before signing. The key in the menu bar still shows request and lease status.
 
@@ -46,8 +48,10 @@ Phone approval remains the default. Optional local approval requires an updated 
 Download the DMG in a browser, open it and copy **Secret Agent.app** to a fresh folder. Check for the sky-blue ring and dot in Finder. Run the following checks from that folder. Gatekeeper should accept the app and report `Notarized Developer ID`.
 
 ```sh
+xcrun stapler validate "Secret Agent.app"
 codesign --verify --deep --strict "Secret Agent.app"
 spctl --assess --type execute --verbose=2 "Secret Agent.app"
+syspolicy_check distribution "Secret Agent.app"  # macOS 14 and later
 ```
 
 Launch the copy from Finder in a disposable macOS account or with a test vault. A separate app folder alone does not isolate vault state.
