@@ -13,10 +13,13 @@ struct SecretAgentApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarPopover(model: model).onAppear { model.refresh() }
+            MenuBarPopover(model: model).onAppear {
+                model.tick(Date())
+                model.refresh()
+            }
         } label: {
             // The icon shows at a glance whether anything is live or waiting.
-            Image(systemName: model.waiting.isEmpty ? (model.leases.isEmpty ? "key" : "key.fill") : "key.radiowaves.forward.fill")
+            Image(systemName: model.waiting.isEmpty ? (model.activeLeases.isEmpty ? "key" : "key.fill") : "key.radiowaves.forward.fill")
                 .task { model.start() }
         }
         .menuBarExtraStyle(.window)
@@ -37,7 +40,9 @@ enum Snapshot {
         // `--pair HUB` also starts a pairing, so the code screen can be checked: the code's text goes to PATH.code.
         let pairHub = CommandLine.arguments.firstIndex(of: "--pair").flatMap { CommandLine.arguments.count > $0 + 1 ? CommandLine.arguments[$0 + 1] : nil }
         if let pairHub {
-            model.showPairCode(hub: pairHub, name: "Snapshot Mac")
+            model.pairingHub = pairHub
+            model.pairingName = "Snapshot Mac"
+            model.showPairCode()
             RunLoop.main.run(until: Date().addingTimeInterval(2))
             try? model.pairCode.write(toFile: path + ".code", atomically: true, encoding: .utf8)
         }
