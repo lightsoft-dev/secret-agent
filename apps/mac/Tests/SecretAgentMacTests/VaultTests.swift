@@ -47,8 +47,13 @@ final class VaultTests: XCTestCase {
         try await settled(vault)
         XCTAssertTrue(vault.unlocked)
         XCTAssertFalse(vault.enabled)
+        XCTAssertEqual(vault.remaining(at: Date().addingTimeInterval(-1)), 120)
         XCTAssertEqual(vault.keys.map(\.id), ["build.token", "reports.staging"])
+        XCTAssertEqual(vault.keys.filter { $0.matches("  BUILD  ") }.map(\.id), ["build.token"])
+        XCTAssertEqual(vault.keys.filter { $0.matches("Example.COM") }.map(\.id), ["reports.staging"])
+        XCTAssertFalse(vault.keys.contains { $0.matches("unknown") })
         vault.tick(Date().addingTimeInterval(121))
+        XCTAssertEqual(vault.remaining(at: Date()), 0)
         XCTAssertTrue(vault.keys.isEmpty)
         XCTAssertFalse(vault.unlocked)
         vault.unlock()
@@ -56,5 +61,26 @@ final class VaultTests: XCTestCase {
         vault.sync(["ok": false])
         XCTAssertTrue(vault.keys.isEmpty)
         XCTAssertFalse(vault.unlocked)
+    }
+
+    func testPendingRequestAloneCannotEnableMacApproval() async throws {
+        let vault = MacVault()
+        let item = Waiting(id: String(repeating: "a", count: 24), secret: "reports.staging", mode: "http",
+                           target: "reports.example.com", session: "sample", asksFor: "One use")
+        var row: [String: Any] = ["id": item.id, "secret": item.secret, "mode": item.mode,
+                                  "target": item.target, "session": item.session, "reason": "Sample reason"]
+        var status = paired
+        status["waiting"] = [row]
+        vault.sync(status)
+        XCTAssertTrue(vault.requests.isEmpty)
+        row["mac_nonce"] = String(repeating: "b", count: 24)
+        status["waiting"] = [row]
+        vault.sync(status)
+        let request = try XCTUnwrap(vault.requests.first)
+        XCTAssertEqual(request.target, item.target)
+        XCTAssertEqual(request.reason, "Sample reason")
+        XCTAssertNil(vault.localRequest(for: item))
+        vault.sync(paired)
+        XCTAssertTrue(vault.requests.isEmpty)
     }
 }
