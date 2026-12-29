@@ -215,16 +215,17 @@ private struct LockIllustration: View {
 /// Size the live menu bar window to its contents, with scrolling for long lists
 /// and the expanded form. A snapshot still measures the entire PopoverView.
 struct MenuBarPopover: View {
-    let model: Model
+    @ObservedObject var model: Model
     @State private var height: CGFloat = 380
 
     var body: some View {
         let available = NSScreen.main?.visibleFrame.height ?? 800
+        let content = PopoverView(model: model)
         ScrollView {
-            PopoverView(model: model)
+            content
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
         }
-        .frame(width: 380, height: min(height, available - 40))
+        .frame(width: content.width, height: min(height, available - 40))
         .background(Color.ground)
     }
 }
@@ -232,6 +233,12 @@ struct MenuBarPopover: View {
 struct PopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: Model
+
+    private let inset: CGFloat = 16
+    var width: CGFloat {
+        model.enrollment == .notEnrolled && !model.pairCode.isEmpty
+            ? CodeImage.pairingSize + 2 * inset : 380
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -257,8 +264,8 @@ struct PopoverView: View {
             }
             footer
         }
-        .padding(16)
-        .frame(width: 380)
+        .padding(inset)
+        .frame(width: width)
         .background(Color.ground)
         .foregroundStyle(Color.ink)
     }
@@ -435,20 +442,21 @@ struct LeaseRow: View {
 /// A QR code drawn by Core Image, always dark on white so any phone camera reads it.
 struct CodeImage: View {
     private static let context = CIContext()
-    private static let size: CGFloat = 288
+    static let pairingSize: CGFloat = 480
     @Environment(\.displayScale) private var displayScale
     let text: String
+    var size: CGFloat = 288
 
     var body: some View {
-        if let image = Self.make(text, displayScale: displayScale) {
+        if let image = Self.make(text, size: size, displayScale: displayScale) {
             Image(image, scale: displayScale, label: Text("Pairing code")).interpolation(.none)
-                .frame(width: Self.size, height: Self.size)
+                .frame(width: size, height: size)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.line))
         }
     }
 
-    static func make(_ text: String, displayScale: CGFloat) -> CGImage? {
+    static func make(_ text: String, size: CGFloat, displayScale: CGFloat) -> CGImage? {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(Data(text.utf8), forKey: "inputMessage")
         filter.setValue("L", forKey: "inputCorrectionLevel")
@@ -479,14 +487,17 @@ struct JoinView: View {
                 Text("It can no longer ask for keys. To pair again, delete ~/.secret-agent/device.json, then reopen this window.")
                     .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
             } else if !model.pairCode.isEmpty {
-                Legend("Waiting to be scanned", color: .accent)
-                Text("Scan this with your phone").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
-                CodeImage(text: model.pairCode).frame(maxWidth: .infinity)
-                    .padding(.vertical, 8).background(Color.actionTint, in: RoundedRectangle(cornerRadius: 16))
-                Text("In the phone app, open Device roster and choose Scan a computer’s code. The code works for 10 minutes and for one phone.")
+                HStack {
+                    Text("Scan this with your phone").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
+                    Spacer()
+                    Button("Stop showing the code") { model.cancelPairing() }
+                        .buttonStyle(LinkButton(color: .danger))
+                }
+                Text("In the phone app, open **Device roster** and choose **Scan a computer’s code**.")
                     .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-                Button("Stop showing the code") { model.cancelPairing() }
-                    .buttonStyle(LinkButton(color: .danger, outlined: true))
+                CodeImage(text: model.pairCode, size: CodeImage.pairingSize)
+                Legend("Valid for 10 minutes · One phone only", color: .action)
+                    .frame(maxWidth: .infinity)
             } else {
                 Legend("Pair this computer", color: .action)
                 Text("Show a code to your phone").font(.system(size: 20, weight: .semibold)).kerning(-0.6)
