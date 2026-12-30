@@ -494,7 +494,18 @@ fn main() {
         }
         "http" => http(args),
         "run" => {
-            let names: Vec<String> = args.option("--need").unwrap_or_else(|| die(64, "run needs --need NAME[,NAME]")).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            // `--need A,B` and `--need A --need B` mean the same.
+            let mut names: Vec<String> = Vec::new();
+            while let Some(list) = args.option("--need") {
+                for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                    if !names.iter().any(|n| n == name) {
+                        names.push(name.to_string());
+                    }
+                }
+            }
+            if names.is_empty() {
+                die(64, "run needs --need NAME[,NAME]");
+            }
             let reason = args.option("--reason").unwrap_or_else(|| die(64, "run needs --reason \"why\": the phone shows it"));
             let (secs, temp_files) = (args.secs(), args.flag("--temp-files"));
             let argv = rest.filter(|r| !r.is_empty()).unwrap_or_else(|| die(64, "run needs a command after --"));
