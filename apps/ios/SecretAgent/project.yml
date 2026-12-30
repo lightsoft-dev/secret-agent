@@ -23,6 +23,10 @@ targets:
         DEVELOPMENT_TEAM: "$(SA_TEAM)"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+    entitlements:
+      path: SecretAgent.entitlements
+      properties:
+        aps-environment: development
     info:
       path: Info.plist
       properties:

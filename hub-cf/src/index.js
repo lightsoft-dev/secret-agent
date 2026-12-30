@@ -6,6 +6,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import * as push from "./push.js";
+import * as apns from "./apns.js";
 
 const MAX_BODY = 256 * 1024;
 const MAX_AGE_SECS = 120;
@@ -132,7 +133,7 @@ export default {
     const accounts = env.REQUIRE_ACCOUNT === "1";
 
     // What a client needs to know before it has a key here.
-    if (request.method === "GET" && url.pathname === "/v1/info") return json(200, { account_required: accounts, vaults_per_account: LIMITS.vaultsPerAccount, push_key: push.vapidFrom(env)?.publicKey ?? null });
+    if (request.method === "GET" && url.pathname === "/v1/info") return json(200, { account_required: accounts, vaults_per_account: LIMITS.vaultsPerAccount, push_key: push.vapidFrom(env)?.publicKey ?? null, apns: !!apns.apnsFrom(env) });
     if (request.method === "POST" && url.pathname === "/v1/account/start") {
       let email;
       try { email = String(JSON.parse(body).email || "").trim().toLowerCase(); } catch { return err(400, "bad json"); }
@@ -338,13 +339,17 @@ export class Vault extends DurableObject {
     if (text) this.ctx.waitUntil(this.notify({ type, ...text }));
   }
 
-  /** Tells the vault's phones that something is waiting. The push service sees only ciphertext. */
+  /** Tells the vault's phones that something is waiting. A browser's push service sees only
+   *  ciphertext; Apple, for the iPhone app, sees only the kind of thing that waits. */
   async notify(message) {
     const vapid = push.vapidFrom(this.env);
-    if (!vapid) return;
+    const apple = apns.apnsFrom(this.env);
     for (const sub of this.list("push")) {
-      const outcome = await push.send(sub.subscription, message, vapid).catch((e) => `failed ${e.message}`);
+      const sending = sub.apns ? apple && apns.send(sub.apns, message.type, apple) : vapid && push.send(sub.subscription, message, vapid);
+      if (!sending) continue;
+      const outcome = await sending.catch((e) => `failed ${e.message}`);
       if (outcome === "gone") this.del("push", sub.id);
+      else if (outcome !== "sent") console.warn(`${sub.apns ? "apns" : "web push"}: ${outcome}`);
     }
   }
   eventsAfter(after) {
@@ -507,6 +512,13 @@ export class Vault extends DurableObject {
         const refused = phoneOnly(); if (refused) return refused;
         if (a === "unsubscribe") { this.del("push", caller.id); return ok(); }
         if (a !== "subscribe") return fail(404, "no such endpoint");
+        if (body.apns) {
+          const device = apns.registration(body.apns);
+          if (!device) return fail(400, "a device token is required");
+          if (!apns.apnsFrom(this.env)) return fail(503, "this hub is not set up to send notifications to the iPhone app");
+          this.put("push", caller.id, { id: caller.id, apns: device, created: now() });
+          return ok();
+        }
         const sub = body.subscription;
         if (!sub || typeof sub.endpoint !== "string" || typeof sub.keys?.p256dh !== "string" || typeof sub.keys?.auth !== "string") return fail(400, "a push subscription is required");
         if (!push.allowedEndpoint(sub.endpoint, this.env.DEV_SHOW_CODES === "1")) return fail(400, "that is not a push service this hub sends to");

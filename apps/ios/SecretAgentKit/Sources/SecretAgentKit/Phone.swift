@@ -290,6 +290,16 @@ public final class Phone {
         return value
     }
 
+    /// Asks the hub to notify this phone through Apple. `sandbox` is true for an app signed for development.
+    public func subscribePush(token: Data, sandbox: Bool) async throws {
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        _ = try await call("POST", "/v1/push/subscribe", ["apns": ["token": hex, "sandbox": sandbox] as JSON])
+    }
+
+    public func unsubscribePush() async throws {
+        _ = try await call("POST", "/v1/push/unsubscribe", [:])
+    }
+
     /// The use that waits on a key the same computer has just sent.
     public static func pendingUse(of deposit: JSON, in requests: [JSON]) -> JSON? {
         let time = { (row: JSON) in (row["created"] as? NSNumber)?.intValue ?? 0 }

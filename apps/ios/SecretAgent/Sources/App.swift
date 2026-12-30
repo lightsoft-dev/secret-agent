@@ -2,11 +2,16 @@ import SwiftUI
 
 @main
 struct SecretAgentApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
+    @ObservedObject private var alerts = Alerts.shared
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(model).tint(Palette.action).onAppear { model.start() }
+                .onChange(of: alerts.tapped, initial: true) { _, tapped in if tapped { model.openFromAlert() } }
+                .onChange(of: phase) { _, phase in if phase == .active { Task { await alerts.resume(model.phone) } } }
         }
     }
 }

@@ -13,14 +13,14 @@ Status: early. The hub, the computer side and the phone app (a PWA) work end to 
 | `hub/` | `secret-agent-hub`: self-hosted hub (SQLite). Stores ciphertext, relays requests | works |
 | `agent/` | `secret-agent`: daemon, CLI and MCP server for macOS and Linux | works on macOS; Linux not yet tested |
 | `pwa/` | The phone app, as a PWA for iPhone and Android | works; tested in Chrome with a virtual authenticator, not yet on a real phone |
-| `hub-cf/` | The hub on Cloudflare Workers and Durable Objects, with accounts (email code) and Web Push. Runs `secret-agent.dev` | works, deployed; mail sending not set up yet |
+| `hub-cf/` | The hub on Cloudflare Workers and Durable Objects, with accounts (email code), Web Push, and Apple push for the iPhone app (secrets `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`). Runs `secret-agent.dev` | works, deployed; mail sending not set up yet |
 | `site/` | The website at `secret-agent.dev` (English at `/`, Korean at `/ko/`; pricing, terms, refund and privacy pages at `/pricing`, `/terms`, `/refund`, `/privacy`; `robots.txt` and `sitemap.xml`) and the CLI installer `install.sh`, served by `hub-cf/` | deployed; in Google Search Console |
 | `apps/ios/` | Native iPhone app (Swift): keys in the Secure Enclave | builds, protocol tested; little run on a real phone yet |
 | `apps/mac/` | Menu bar app with a searchable key inventory and optional local approvals | works; ad-hoc signed builds only |
 | `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |
 | `design/` | UI mockups (open `design/index.html`) | mockups |
 
-Not built yet: push for the native iPhone app and the self-hosted hub, an Android app, a browser-fill mode, typing an SSH key or a file into the iPhone app itself (it can approve and store one that a computer sends), shared vaults and two-person approval, encrypted secret names.
+Not built yet: push for the self-hosted hub, an Android app, a browser-fill mode, typing an SSH key or a file into the iPhone app itself (it can approve and store one that a computer sends), shared vaults and two-person approval, encrypted secret names.
 
 ## Try it
 
