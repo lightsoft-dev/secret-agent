@@ -15,6 +15,9 @@ const SECRET_LABEL = "secret-agent/secret/v1\n";
 const DELIVERY_LABEL = "secret-agent/delivery/v1\n";
 const DEPOSIT_LABEL = "secret-agent/deposit/v1\n";
 
+/** The largest value an SSH key or a file item holds. */
+export const MAX_ITEM_BYTES = 64 * 1024;
+
 export class HubError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -269,7 +272,7 @@ export class Phone {
   // -------------------------------------------------------------- secrets
 
   /** The secret's metadata. It is bound into the ciphertext, so stored policy cannot be loosened. */
-  static meta(name, policy = {}) {
+  static meta(name, policy = {}, value) {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(name)) throw new Error("A name is 1 to 64 letters, digits, dots, dashes or underscores.");
     const hosts = (policy.hosts || []).map((h) => h.trim().toLowerCase()).filter(Boolean);
     let modes = (policy.modes || []).filter(Boolean);
@@ -277,12 +280,17 @@ export class Phone {
     if (!modes.length) modes = ["http"];
     for (const m of modes) if (!["http", "run", "ssh", "fill"].includes(m)) throw new Error(`Unknown mode ${m}.`);
     const header = policy.header || "Authorization: Bearer {}";
+    if (policy.type) {
+      // The type decides the use, whatever was suggested. A command has no host to check.
+      return c.canonicalJson({ name, type: policy.type, fields: itemFields(policy.type, policy.fields, value), modes: [itemMode(policy.type)], hosts: [],
+        header: "Authorization: Bearer {}", max_lease_secs: Math.max(1, Math.floor(policy.maxSecs || 3600)) });
+    }
     if (!header.includes("{}") || !header.includes(":")) throw new Error("The header looks like “Authorization: Bearer {}”.");
     return c.canonicalJson({ name, modes, hosts, header, max_lease_secs: Math.max(1, Math.floor(policy.maxSecs || 3600)) });
   }
 
   async addSecret(name, policy, value) {
-    const meta = Phone.meta(name, policy);
+    const meta = Phone.meta(name, policy, value);
     const ck = await this.vaultKey(await this.remote());
     try {
       await this.call("POST", "/v1/secrets", { id: name, meta, box: await c.aeadSeal(ck, SECRET_LABEL + meta, value) });
@@ -324,7 +332,7 @@ export class Phone {
     if (!meta) return "The secret no longer exists.";
     if (!meta.modes.includes(request.mode)) return `This secret's policy does not allow ${request.mode}.`;
     // An empty host list is a key with no destination limit.
-    if (request.mode !== "run" && meta.hosts.length && !meta.hosts.includes(request.target)) return `This secret's policy does not allow ${request.target}.`;
+    if (!["run", "ssh"].includes(request.mode) && meta.hosts.length && !meta.hosts.includes(request.target)) return `This secret's policy does not allow ${request.target}.`;
     if (!pinned) return "This computer was not approved on this phone.";
     return null;
   }
@@ -354,6 +362,8 @@ export class Phone {
       issued_at: issued, expires_at: issued + secs, max_uses: choice.once ? 1 : null,
       header: request.mode === "http" ? meta.header : null,
     };
+    // Signed with the lease, so the computer takes the host and user from here and not from the hub.
+    if (meta.type) lease.item = { type: meta.type, fields: meta.fields };
     const ck = await this.vaultKey(remote);
     let value;
     try {
@@ -372,6 +382,97 @@ export class Phone {
     await this.call("POST", path, { approve: true, delivery: { lease, sealed, signature } });
     return lease;
   }
+}
+
+// ----------------------------------------------------------- typed items
+// The same rules as core/src/item.rs.
+
+function itemMode(type) {
+  if (type === "ssh") return "ssh";
+  if (type === "file") return "run";
+  throw new Error("This item type is not supported.");
+}
+
+/** The public key inside an OpenSSH private key file, as "type base64". */
+export function sshPublicKey(value) {
+  const bad = () => new Error("Paste an OpenSSH private key. For another format, send the file from a computer.");
+  const m = /^-----BEGIN OPENSSH PRIVATE KEY-----([A-Za-z0-9+/=\s]+)-----END OPENSSH PRIVATE KEY-----$/.exec(c.text(value).trim());
+  if (!m) throw bad();
+  let blob;
+  try { blob = Uint8Array.from(atob(m[1].replace(/\s+/g, "")), (ch) => ch.charCodeAt(0)); } catch { throw bad(); }
+  const magic = "openssh-key-v1\0";
+  if (c.text(blob.slice(0, magic.length)) !== magic) throw bad();
+  let at = magic.length;
+  const view = new DataView(blob.buffer);
+  const number = () => {
+    if (at + 4 > blob.length) throw bad();
+    at += 4;
+    return view.getUint32(at - 4);
+  };
+  const take = () => {
+    const n = number();
+    if (at + n > blob.length) throw bad();
+    at += n;
+    return blob.slice(at - n, at);
+  };
+  try {
+    if (c.text(take()) !== "none") throw new Error("This SSH key has a passphrase. Remove it from a copy of the key first.");
+    take(); take();
+    if (number() !== 1) throw bad();
+    const key = take();
+    if (key.length < 4) throw bad();
+    const n = new DataView(key.buffer).getUint32(0);
+    const type = c.text(key.slice(4, 4 + n));
+    if (4 + n > key.length || !/^[A-Za-z0-9@.-]+$/.test(type)) throw bad();
+    return `${type} ${btoa(String.fromCharCode(...key))}`;
+  } finally {
+    blob.fill(0);
+  }
+}
+
+/** Checks the visible fields. The public key always comes from the key itself. */
+function itemFields(type, given = {}, value) {
+  itemMode(type);
+  if (!value?.length || value.length > MAX_ITEM_BYTES) throw new Error("An SSH key or a file can be up to 64 KiB, and not empty.");
+  const get = (k) => (typeof given[k] === "string" ? given[k].trim() : "");
+  if (type === "file") {
+    const filename = get("filename");
+    if (!/^(?!-)[A-Za-z0-9._ -]{1,128}$/.test(filename) || filename === "." || filename === "..") {
+      throw new Error("A file name is letters, digits, spaces, dots, dashes and underscores.");
+    }
+    return { filename };
+  }
+  const fields = { public_key: sshPublicKey(value) };
+  const [host, port, username] = [get("host"), get("port"), get("username")];
+  if (host && !/^(?!-)[A-Za-z0-9.:[\]-]{1,253}$/.test(host)) throw new Error("Enter the host as a name or an address only.");
+  if (port && !(/^[0-9]+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) throw new Error("A port is a number from 1 to 65535.");
+  if (username && !/^(?!-)[A-Za-z0-9._-]{1,64}$/.test(username)) throw new Error("A user name is letters, digits, dots, dashes and underscores.");
+  if (host) fields.host = host;
+  if (port) fields.port = port;
+  if (username) fields.username = username;
+  return fields;
+}
+
+/** What to compare before storing an item: an SSH key's fingerprint as
+ *  `ssh-keygen -l` prints it, or a file's size and the start of its SHA-256. */
+export async function itemHint(type, bytes) {
+  if (type === "ssh") {
+    const [name, blob] = sshPublicKey(bytes).split(" ");
+    const digest = await c.sha256(Uint8Array.from(atob(blob), (ch) => ch.charCodeAt(0)));
+    return `${name} SHA256:${btoa(String.fromCharCode(...digest)).replace(/=+$/, "")}`;
+  }
+  const digest = [...(await c.sha256(bytes)).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${bytes.length} bytes, SHA-256 ${digest}`;
+}
+
+/** An item in a few words: "SSH key · git@example.com:22", "File · sa.json". Null for a plain value. */
+export function itemLabel(meta) {
+  const f = meta?.fields || {};
+  if (meta?.type === "ssh") {
+    const where = [f.username, f.host].filter(Boolean).join("@") + (f.host && f.port ? ":" + f.port : "");
+    return "SSH key" + (where ? " · " + where : "");
+  }
+  return meta?.type === "file" ? "File · " + f.filename : null;
 }
 
 /** A short description of a secret's value for the user to compare: never the value. */

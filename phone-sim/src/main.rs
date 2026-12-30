@@ -16,6 +16,7 @@ use std::{
 use secret_agent_client::{delivery::Profile, now, Hub, HubError};
 use secret_agent_core::{
     encoding::{b64u, canonical_json, random_id, unb64u},
+    item,
     keys::{fingerprint, EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
     lease::{Lease, Mode},
     recovery::RecoveryCode,
@@ -45,6 +46,8 @@ const USAGE: &str = "secret-agent-phone: the phone's role, in a terminal
   log [--follow]
   delete-vault --yes               erase the vault on the hub, then this phone's keys
 
+  An SSH key or a file: --type ssh [--host H --port N --username U], --type file --filename F
+  (an OpenSSH private key without a passphrase; up to 64 KiB)
   policy: --modes http,run,ssh,fill  --hosts api.example.com,… (none: any host)  --header 'Authorization: Bearer {}'
           --max-secs 3600";
 
@@ -160,7 +163,18 @@ fn list_of(value: Option<String>) -> Vec<String> {
 }
 
 /// The secret's metadata: bound into its ciphertext, so the hub cannot loosen it.
-fn meta_from(name: &str, args: &mut Args, suggested: &Value) -> String {
+fn meta_from(name: &str, args: &mut Args, suggested: &Value, value: &[u8]) -> String {
+    if let Some(kind) = args.option("--type").or_else(|| suggested["type"].as_str().map(String::from)) {
+        // The type decides the use, and the fields are checked against the value here.
+        let mode = item::mode_of(&kind).unwrap_or_else(|e| die(64, e.to_string()));
+        let mut given = json!({});
+        for field in ["host", "port", "username", "filename"] {
+            given[field] = json!(args.option(&format!("--{field}")).or_else(|| suggested["fields"][field].as_str().map(String::from)).unwrap_or_default());
+        }
+        let fields = item::fields(&kind, &given, value).unwrap_or_else(|e| die(65, e.to_string()));
+        let max_secs: u64 = args.option("--max-secs").map(|v| v.parse().unwrap_or_else(|_| die(64, "--max-secs needs a number"))).unwrap_or(3600);
+        return canonical_json(&json!({ "name": name, "type": kind, "fields": fields, "modes": [mode], "hosts": [], "header": "Authorization: Bearer {}", "max_lease_secs": max_secs })).unwrap();
+    }
     let suggested_list = |key: &str| suggested[key].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
     let mut modes = list_of(args.option("--modes"));
     if modes.is_empty() {
@@ -213,7 +227,7 @@ fn device_name(phone: &Phone, id: &str) -> String {
 fn describe(phone: &Phone, request: &Value) -> String {
     let what = match request["mode"].as_str().unwrap_or_default() {
         "http" => format!("HTTP request to {}", request["target"].as_str().unwrap_or("?")),
-        "ssh" => format!("SSH to {}", request["target"].as_str().unwrap_or("?")),
+        "ssh" => format!("sign in over SSH, for: {}", request["target"].as_str().unwrap_or("?")),
         "fill" => format!("fill a password on {}", request["target"].as_str().unwrap_or("?")),
         _ => format!("run: {}", request["target"].as_str().unwrap_or("?")),
     };
@@ -242,7 +256,7 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
     }
     let target = request["target"].as_str().unwrap_or_default();
     // An empty host list is a key with no destination limit.
-    if mode != Mode::Run && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
+    if !matches!(mode, Mode::Run | Mode::Ssh) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
         return Err(format!("this secret's policy does not allow {target}"));
     }
     // The computer's key is the one pinned when it was approved here, not
@@ -268,6 +282,7 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
         expires_at: issued_at + secs,
         max_uses: once.then_some(1),
         header: (mode == Mode::Http).then(|| meta["header"].as_str().unwrap_or("Authorization: Bearer {}").to_string()),
+        item: meta["type"].is_string().then(|| json!({ "type": meta["type"], "fields": meta["fields"] })),
     };
     let ck = phone.vault_key(remote);
     let boxed = serde_json::from_value(secret["box"].clone()).map_err(|_| "the stored secret is unreadable")?;
@@ -324,6 +339,13 @@ fn value_hint(value: &[u8]) -> String {
     let text = String::from_utf8_lossy(value);
     let tail: String = text.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
     format!("{} characters, ends in {}", text.chars().count(), if text.chars().count() > 8 { tail } else { "····".into() })
+}
+
+fn deposit_hint(deposit: &Value, value: &[u8]) -> String {
+    match deposit["suggested"]["type"].as_str() {
+        Some(kind) => item::hint(kind, value).unwrap_or_else(|e| e.to_string()),
+        None => value_hint(value),
+    }
 }
 
 fn ask(prompt: &str) -> String {
@@ -413,7 +435,7 @@ fn main() {
             }
             for d in remote["deposits"].as_array().into_iter().flatten() {
                 any = true;
-                println!("deposit  {}  {} · {}", d["id"].as_str().unwrap_or(""), d["name"].as_str().unwrap_or(""), value_hint(&open_deposit(&phone, d)));
+                println!("deposit  {}  {} · {}", d["id"].as_str().unwrap_or(""), d["name"].as_str().unwrap_or(""), deposit_hint(d, &open_deposit(&phone, d)));
             }
             for r in remote["requests"].as_array().into_iter().flatten() {
                 any = true;
@@ -475,15 +497,16 @@ fn main() {
             let phone = Phone::load();
             let name = args.positional("the secret's name");
             check_name(&name);
-            let meta = meta_from(&name, &mut args, &Value::Null);
+            let typed = args.0.iter().any(|a| a == "--type");
             let mut value = Vec::new();
             io::stdin().read_to_end(&mut value).ok();
-            while value.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+            while !typed && value.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
                 value.pop();
             }
             if value.is_empty() {
                 die(65, "the value on stdin is empty");
             }
+            let meta = meta_from(&name, &mut args, &Value::Null, &value);
             store_secret(&phone, &name, &meta, &value);
             println!("Stored {name}.");
         }
@@ -495,10 +518,10 @@ fn main() {
             let name = deposit["name"].as_str().unwrap_or_default().to_string();
             check_name(&name);
             let value = open_deposit(&phone, &deposit);
-            let meta = meta_from(&name, &mut args, &deposit["suggested"]);
+            let meta = meta_from(&name, &mut args, &deposit["suggested"], &value);
             store_secret(&phone, &name, &meta, &value);
             phone.hub.post(&format!("/v1/deposits/{}/done", deposit["id"].as_str().unwrap_or_default()), &json!({})).ok();
-            println!("Stored {name} ({}).", value_hint(&value));
+            println!("Stored {name} ({}).", deposit_hint(&deposit, &value));
         }
         "ls" => {
             let phone = Phone::load();
@@ -577,10 +600,10 @@ fn main() {
                     if seen.insert(id.clone()) {
                         let value = open_deposit(&phone, &d);
                         let name = d["name"].as_str().unwrap_or_default().to_string();
-                        println!("\n{} sent a new key: {name}\n  value     {}\n  suggested {}", device_name(&phone, d["computer"].as_str().unwrap_or_default()), value_hint(&value), d["suggested"]);
+                        println!("\n{} sent a new key: {name}\n  value     {}\n  suggested {}", device_name(&phone, d["computer"].as_str().unwrap_or_default()), deposit_hint(&d, &value), d["suggested"]);
                         if ask("Store it with the suggested policy? [y/N] ").eq_ignore_ascii_case("y") {
                             check_name(&name);
-                            let meta = meta_from(&name, &mut Args(vec![]), &d["suggested"]);
+                            let meta = meta_from(&name, &mut Args(vec![]), &d["suggested"], &value);
                             store_secret(&phone, &name, &meta, &value);
                             println!("Stored {name}.");
                         } else {

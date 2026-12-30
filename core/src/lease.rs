@@ -31,7 +31,7 @@ pub const CLOCK_SKEW_SECS: u64 = 60;
 pub enum Mode {
     /// The daemon makes the HTTP request; the agent never sees the value.
     Http,
-    /// The daemon signs through an SSH agent socket.
+    /// The daemon signs through an SSH agent socket that one command gets.
     Ssh,
     /// The browser extension fills a password field.
     Fill,
@@ -50,8 +50,8 @@ pub struct Lease {
     /// The agent session it is bound to; the daemon ends the lease with it.
     pub session_id: String,
     pub mode: Mode,
-    /// What the mode acts on: an HTTP host, an SSH host, a site origin, or
-    /// a command line.
+    /// What the mode acts on: an HTTP host, a site origin, or (ssh and run) a
+    /// command line.
     pub target: String,
     pub issued_at: u64,
     pub expires_at: u64,
@@ -62,6 +62,11 @@ pub struct Lease {
     /// hub cannot redirect the value into another header.
     #[serde(default)]
     pub header: Option<String>,
+    /// A typed item's `{"type", "fields"}`, copied by the phone from the
+    /// metadata bound to the secret. Absent for a plain value, so those leases
+    /// keep the bytes they always had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<serde_json::Value>,
 }
 
 /// What travels phone → hub → computer.

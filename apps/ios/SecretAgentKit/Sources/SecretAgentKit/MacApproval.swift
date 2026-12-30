@@ -113,12 +113,13 @@ public struct MacRequest: Equatable, Sendable {
         var value = try aeadOpen(ck, aad: "secret-agent/secret/v1\n" + policy, box)
         defer { value.resetBytes(in: 0..<value.count) }
         let issued = Int(Date().timeIntervalSince1970)
-        let lease: JSON = [
+        var lease: JSON = [
             "lease_id": nonce, "vault_id": vault, "secret_id": secret, "computer_id": computer,
             "session_id": session, "mode": mode, "target": target,
             "issued_at": issued, "expires_at": issued + min(60, limit), "max_uses": 1,
             "header": mode == "http" ? header as Any : NSNull(),
         ]
+        if let item = leaseItem(meta) { lease["item"] = item }
         return try signedDelivery(lease, value: value, recipient: recipient, signing: signing)
     }
 

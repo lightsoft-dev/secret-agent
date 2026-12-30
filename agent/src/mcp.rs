@@ -11,7 +11,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "list_secrets",
-            "description": "List the secrets in the vault: names, allowed modes and hosts. Never values. Call this before asking the user for a credential.",
+            "description": "List the secrets in the vault: names, allowed modes and hosts, and for an SSH key or a file its type and visible fields. Never values. Call this before asking the user for a credential.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -33,14 +33,15 @@ fn tools() -> Value {
         },
         {
             "name": "run_command",
-            "description": "Run a shell command with vault secrets in its environment as $NAME (uppercased, punctuation as _). Their values are masked in the output. Use only when a command itself needs the value; prefer http_request for API calls.",
+            "description": "Run a shell command with vault secrets in its environment as $NAME (uppercased, punctuation as _). Their values are masked in the output. An SSH key signs in through SSH_AUTH_SOCK, so ssh, git, scp and rsync work as they are ($NAME_IDENTITY is its public key file for `ssh -i`, with $NAME_HOST, $NAME_PORT and $NAME_USERNAME where set). A file is at $NAME_FILE, readable once unless temp_files is true. Never give a file to a command that saves it for later. Use only when a command itself needs the value; prefer http_request for API calls.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "secrets": { "type": "array", "items": { "type": "string" } },
                     "command": { "type": "string" },
                     "reason": { "type": "string" },
-                    "lease_minutes": { "type": "number" }
+                    "lease_minutes": { "type": "number" },
+                    "temp_files": { "type": "boolean", "description": "Hand files over as private temporary files, for a tool that reads a file more than once" }
                 },
                 "required": ["secrets", "command", "reason"]
             }
@@ -76,7 +77,7 @@ fn call_tool(name: &str, args: &Value) -> Result<String, String> {
             let command = args["command"].as_str().ok_or("command is required")?;
             let argv = vec!["sh".to_string(), "-c".to_string(), command.to_string()];
             let mut out = Vec::new();
-            let code = run_with_secrets(&names, &argv, args["reason"].as_str().unwrap_or(""), secs, Some(&mut out)).map_err(|(_, e)| e)?;
+            let code = run_with_secrets(&names, &argv, args["reason"].as_str().unwrap_or(""), secs, args["temp_files"] == true, Some(&mut out)).map_err(|(_, e)| e)?;
             Ok(format!("exit {code}\n{}", String::from_utf8_lossy(&out)))
         }
         _ => Err(format!("unknown tool {name}")),

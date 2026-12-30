@@ -174,6 +174,7 @@ mod tests {
             expires_at: NOW + 60,
             max_uses: Some(1),
             header: None,
+            item: None,
         };
         let delivery = recipient.grant(phone, &device.public(), lease, b"synthetic").unwrap();
         assert_eq!(unb64u(&delivery.kem_ct).unwrap().len(), 1088);

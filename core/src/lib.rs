@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod encoding;
+pub mod item;
 pub mod keys;
 pub mod lease;
 pub mod recovery;

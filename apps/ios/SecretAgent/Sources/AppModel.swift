@@ -74,7 +74,13 @@ final class AppModel: ObservableObject {
             switch next.route {
             case .pairing(let id): if let d = pendingDevices.first(where: { $0["id"] as? String == id }) { try? await phone.approveDevice(d) }
             case .access(let id): if let r = list("requests").first(where: { $0["id"] as? String == id }) { _ = try? await phone.decide(r, .seconds(900)) }
-            case .incoming(let id): if let d = list("deposits").first(where: { $0["id"] as? String == id }) { try? await phone.storeDeposit(d, policy: Policy(hosts: (d["suggested"] as? JSON)?["hosts"] as? [String] ?? [])) }
+            case .incoming(let id):
+                if let d = list("deposits").first(where: { $0["id"] as? String == id }) {
+                    let suggested = d["suggested"] as? JSON ?? [:]
+                    let policy = (suggested["type"] as? String).map { Policy(type: $0, fields: suggested["fields"] as? [String: String] ?? [:]) }
+                        ?? Policy(hosts: suggested["hosts"] as? [String] ?? [])
+                    try? await phone.storeDeposit(d, policy: policy)
+                }
             default: break
             }
             await refresh()

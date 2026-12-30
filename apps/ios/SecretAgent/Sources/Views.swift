@@ -15,7 +15,7 @@ private func duration(_ secs: Int) -> String {
     secs % 3600 == 0 ? "\(secs / 3600) h" : secs >= 60 ? "\(secs / 60) min" : "\(secs) s"
 }
 
-private let modeLabels = ["http": "Send an HTTP header", "ssh": "Connect over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
+private let modeLabels = ["http": "Send an HTTP header", "ssh": "Sign in over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
 
 /// JSON values cross to the background task that talks to the hub.
 struct SendableJSON: @unchecked Sendable {
@@ -763,7 +763,9 @@ struct AccessReview: View {
                 Legend(modeLabels[mode] ?? mode)
                 Text(oneLine(request.s("target"))).font(mono)
             }
-            if mode != "run", (meta?["hosts"] as? [String])?.isEmpty == true {
+            if let label = itemLabel(meta) { Note(label) }
+            if mode == "ssh" { Note("The command above decides where it signs in. Check the destination yourself.") }
+            if !["run", "ssh"].contains(mode), (meta?["hosts"] as? [String])?.isEmpty == true {
                 Text("This key has no host limit. Check the destination yourself.").font(.footnote).foregroundStyle(Palette.danger)
             }
             Note("Requested duration · \(once ? "one use" : duration(request.i("secs")))")
@@ -833,6 +835,8 @@ struct IncomingReview: View {
     @State private var header = "Authorization: Bearer {}"
     @State private var maxSecs = 3600
     @State private var allowRun = false
+    /// Set when the computer sent an SSH key or a file.
+    @State private var item: Policy?
     @State private var hint: String?
     @State private var problem: String?
 
@@ -853,10 +857,15 @@ struct IncomingReview: View {
                 } else if hint != nil {
                     Text("Storage policy").sectionTitle()
                     Note("Review the computer’s suggested settings before saving.")
-                    PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
+                    if let item {
+                        Text(itemLabel(["type": item.type ?? "", "fields": item.fields]) ?? "Unsupported item").font(mono)
+                        Note(item.type == "ssh" ? "The computer signs in with this key for one approved command. The key never reaches the agent." : "The whole file is passed to the approved command.")
+                    } else {
+                        PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
+                    }
                     if exists { Text("Saving replaces the existing key with this name.").foregroundStyle(Palette.danger) }
                     Button(exists ? "Replace stored key" : "Accept and save key") {
-                        let (deposit, policy) = (SendableJSON(deposit), Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
+                        let (deposit, policy) = (SendableJSON(deposit), item ?? Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
                         model.act(done: "Incoming key saved.", then: .post) { try await $0?.storeDeposit(deposit.value, policy: policy) }
                     }.buttonStyle(exists ? SolidButton(fill: Palette.danger, ink: Palette.ground) : SolidButton()).disabled(model.busy).accessibilityIdentifier("accept-key")
                 }
@@ -874,10 +883,15 @@ struct IncomingReview: View {
         allowRun = (suggested["modes"] as? [String] ?? []).contains("run")
         if let h = suggested["header"] as? String { header = h }
         if let m = (suggested["max_lease_secs"] as? NSNumber)?.intValue, [900, 3600, 28800].contains(m) { maxSecs = m }
+        let type = suggested["type"] as? String
+        if let type { item = Policy(type: type, fields: suggested["fields"] as? [String: String] ?? [:]) }
         let (deposit, phone) = (SendableJSON(deposit), model.phone)
         Task.detached {
-            let text = (try? phone?.openDeposit(deposit.value)).map { valueHint($0) }
-            await MainActor.run { if let text { hint = text } else { problem = "This was not sealed for this phone." } }
+            let value = try? phone?.openDeposit(deposit.value)
+            let text = value.flatMap { value in type.map { try? itemHint($0, value) } ?? valueHint(value) }
+            await MainActor.run {
+                if let text { hint = text } else { problem = value == nil ? "This was not sealed for this phone." : "This does not read as the kind of item the computer named." }
+            }
         }
     }
 }
@@ -893,7 +907,7 @@ struct KeyInventory: View {
             if secrets.isEmpty { EmptyRow(text: "The vault has no keys. Save one here or send one from a paired computer.") }
             ForEach(secrets, id: \.rowId) { secret in
                 let meta = ((try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON) ?? [:]
-                let parts = [(meta["modes"] as? [String] ?? []).joined(separator: " / "), (meta["hosts"] as? [String]).map { $0.isEmpty ? "any host" : $0.joined(separator: ", ") } ?? "", "Limit " + duration(max(1, meta.i("max_lease_secs")))]
+                let parts = meta["type"] != nil ? [itemLabel(meta) ?? "Unsupported item", "Limit " + duration(max(1, meta.i("max_lease_secs")))] : [(meta["modes"] as? [String] ?? []).joined(separator: " / "), (meta["hosts"] as? [String]).map { $0.isEmpty ? "any host" : $0.joined(separator: ", ") } ?? "", "Limit " + duration(max(1, meta.i("max_lease_secs")))]
                 Entry {
                     HStack(spacing: 10) {
                         Image(systemName: "key").foregroundStyle(Palette.action).accessibilityHidden(true)
