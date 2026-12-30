@@ -49,7 +49,7 @@ public struct Policy {
     }
 }
 
-public enum Choice {
+public enum Choice: Sendable {
     case deny
     case once
     case seconds(Int)
@@ -169,10 +169,10 @@ public final class Phone {
     public func revoke(_ what: JSON) async throws { _ = try await call("POST", "/v1/revoke", what) }
 
     /// Opens the key hierarchy. With a Secure Enclave key this asks for the device unlock.
-    func vaultKey(_ remote: JSON) throws -> Data {
+    func vaultKey(_ remote: JSON, using key: EncKey? = nil) throws -> Data {
         let vault = remote["vault"] as? JSON ?? [:]
         guard let wrap = (vault["umk_wraps"] as? JSON)?[state.deviceId] as? Sealed else { throw KitError.message("The hub has no key for this phone.") }
-        guard let innerData = try? hpkeOpen(encKey, info: umkLabel, wrap),
+        guard let innerData = try? hpkeOpen(key ?? encKey, info: umkLabel, wrap),
               let inner = try? JSONSerialization.jsonObject(with: innerData) as? JSON,
               let umk = unb64u(inner["umk"] as? String ?? "") else {
             throw KitError.message("This phone's key does not open the vault. Restore with the recovery code.")
@@ -283,20 +283,52 @@ public final class Phone {
     }
 
     /// A key a computer sealed for this phone.
-    public func openDeposit(_ deposit: JSON) throws -> Data {
-        guard let sealed = deposit["sealed"] as? Sealed, let value = try? hpkeOpen(encKey, info: depositLabel + (deposit["name"] as? String ?? ""), sealed) else {
+    public func openDeposit(_ deposit: JSON, using key: EncKey? = nil) throws -> Data {
+        guard let sealed = deposit["sealed"] as? Sealed, let value = try? hpkeOpen(key ?? encKey, info: depositLabel + (deposit["name"] as? String ?? ""), sealed) else {
             throw KitError.message("This was not sealed for this phone.")
         }
         return value
     }
 
-    public func storeDeposit(_ deposit: JSON, policy: Policy) async throws {
-        try await addSecret(name: deposit["name"] as? String ?? "", policy: policy, value: try openDeposit(deposit))
-        _ = try await call("POST", "/v1/deposits/\(deposit["id"] as? String ?? "")/done", [:])
+    /// The use that waits on a key the same computer has just sent.
+    public static func pendingUse(of deposit: JSON, in requests: [JSON]) -> JSON? {
+        let time = { (row: JSON) in (row["created"] as? NSNumber)?.intValue ?? 0 }
+        return requests.filter {
+            $0["computer"] as? String == deposit["computer"] as? String && $0["secret_id"] as? String == deposit["name"] as? String && time($0) >= time(deposit)
+        }.min { time($0) < time($1) }
     }
 
-    public func rejectDeposit(_ deposit: JSON) async throws {
+    /// Stores a key a computer sent. `use` is a use of this key that was approved on the same
+    /// screen, granted under the same device unlock.
+    public func storeDeposit(_ deposit: JSON, policy: Policy, granting use: (request: JSON, choice: Choice)? = nil, using key: EncKey? = nil) async throws {
+        let key = key ?? encKey.session(), name = deposit["name"] as? String ?? ""
+        let value = try openDeposit(deposit, using: key)
+        let metaText = try Phone.meta(name: name, policy: policy, value: value)
+        if let use {
+            // Checked before anything is stored.
+            guard use.request["secret_id"] as? String == name, use.request["computer"] as? String == deposit["computer"] as? String else {
+                throw KitError.message("That use is for another key.")
+            }
+            if let why = refusal(use.request, meta: (try? JSONSerialization.jsonObject(with: Data(metaText.utf8))) as? JSON) { throw KitError.message(why) }
+        }
+        let ck = try vaultKey(try await remote(), using: key)
+        let secret: JSON = ["id": name, "meta": metaText, "box": try aeadSeal(ck, aad: secretLabel + metaText, value)]
+        _ = try await call("POST", "/v1/secrets", secret)
         _ = try await call("POST", "/v1/deposits/\(deposit["id"] as? String ?? "")/done", [:])
+        guard let use else { return }
+        do {
+            _ = try await grant(use.request, use.choice, secret: secret, ck: ck)
+        } catch {
+            throw KitError.message("The key was saved, but this use was not allowed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Discards a key a computer sent. `request` is a use that cannot go on without it.
+    public func rejectDeposit(_ deposit: JSON, refusing request: JSON? = nil) async throws {
+        _ = try await call("POST", "/v1/deposits/\(deposit["id"] as? String ?? "")/done", [:])
+        if let request {
+            _ = try await call("POST", "/v1/requests/\(request["id"] as? String ?? "")/decide", ["approve": false, "note": "The key was not accepted on the phone."])
+        }
     }
 
     // MARK: requests
@@ -331,8 +363,15 @@ public final class Phone {
             _ = try? await call("POST", path, ["approve": false, "note": why])
             throw KitError.message(why)
         }
+        return try await grant(request, choice, secret: secret!, ck: try vaultKey(remote))
+    }
+
+    /// Signs and sends the lease for a request that policy allows.
+    private func grant(_ request: JSON, _ choice: Choice, secret: JSON, ck: Data) async throws -> Int {
+        let metaText = secret["meta"] as? String ?? "", secretId = request["secret_id"] as? String ?? ""
+        let meta = (try? JSONSerialization.jsonObject(with: Data(metaText.utf8))) as? JSON
         let computer = request["computer"] as? String ?? "", mode = request["mode"] as? String ?? ""
-        let pinned = state.computers[computer]!
+        guard let pinned = state.computers[computer] else { throw KitError.message("This computer was not approved on this phone.") }
         let maxSecs = (meta?["max_lease_secs"] as? NSNumber)?.intValue ?? 900
         var once = false, wanted = 300
         if case .once = choice { once = true }
@@ -346,13 +385,12 @@ public final class Phone {
         ]
         // Signed with the lease, so the computer takes the host and user from here and not from the hub.
         if let item = leaseItem(meta) { lease["item"] = item }
-        let ck = try vaultKey(remote)
-        guard let box = secret?["box"] as? Boxed, let value = try? aeadOpen(ck, aad: secretLabel + metaText, box) else {
+        guard let box = secret["box"] as? Boxed, let value = try? aeadOpen(ck, aad: secretLabel + metaText, box) else {
             throw KitError.message("The stored secret does not open: its policy was changed outside this phone.")
         }
         // Sealed to the key pinned when the computer was approved, with the lease bound in, then signed.
         let delivery = try signedDelivery(lease, value: value, recipient: pinned.encPub, signing: signKey)
-        _ = try await call("POST", path, ["approve": true, "delivery": delivery])
+        _ = try await call("POST", "/v1/requests/\(request["id"] as? String ?? "")/decide", ["approve": true, "delivery": delivery])
         return issued + secs
     }
 }

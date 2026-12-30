@@ -246,6 +246,23 @@ final class InteropTests: XCTestCase {
         _ = try await answer(phone, .once)
         let (_, size) = await reading
         XCTAssertEqual(size.trimmingCharacters(in: .whitespacesAndNewlines), "9")
+        // A key sent and used right away: stored and allowed together, under one unlock.
+        let (sentFresh, _) = await agent(["add", "fresh.sa", "--type", "file", "--filename", "sa.json"], input: "{\"b\": 2}\n")
+        XCTAssertEqual(sentFresh, 0)
+        async let firstUse = agent(["run", "--need", "fresh.sa", "--reason", "now", "--", "sh", "-c", "wc -c < $FRESH_SA_FILE"])
+        var both: (JSON, JSON)?
+        for _ in 0..<80 where both == nil {
+            let state = try await phone.remote()
+            if let d = (state["deposits"] as? [JSON])?.first, let use = Phone.pendingUse(of: d, in: state["requests"] as? [JSON] ?? []) { both = (d, use) }
+            else { try await Task.sleep(nanoseconds: 75_000_000) }
+        }
+        let (fresh, use) = try XCTUnwrap(both)
+        let unlocked = CountingEncKey(phone.encKey)
+        _ = try phone.openDeposit(fresh, using: unlocked)
+        try await phone.storeDeposit(fresh, policy: Policy(type: "file", fields: ["filename": "sa.json"], maxSecs: 600), granting: (use, .once), using: unlocked)
+        XCTAssertEqual(unlocked.uses, 3, "every step uses the key that was unlocked once")
+        let (_, freshSize) = await firstUse
+        XCTAssertEqual(freshSize.trimmingCharacters(in: .whitespacesAndNewlines), "9")
         XCTAssertThrowsError(try Phone.meta(name: "x", policy: Policy(type: "ssh", fields: ["host": "-oProxyCommand=x"]), value: Data(key.utf8)))
         XCTAssertThrowsError(try Phone.meta(name: "x", policy: Policy(type: "file", fields: ["filename": "../x"]), value: Data("x".utf8)))
 
@@ -273,7 +290,7 @@ final class InteropTests: XCTestCase {
 
         let phone2 = try await Phone.restore(hub: hubURL, name: "New iPhone", recovery: recovery, signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { _ in })
         let remote = try await phone2.remote()
-        XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["deploy.key", "gcp.sa", "github.token", "test.api"])
+        XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["deploy.key", "fresh.sa", "gcp.sa", "github.token", "test.api"])
         XCTAssertEqual(try phone2.vaultKey(remote).count, 32)
 
         // The vault is deleted: the hub no longer answers this phone, and the recovery code opens nothing.
@@ -284,4 +301,13 @@ final class InteropTests: XCTestCase {
             XCTFail("the recovery code still opens a deleted vault")
         } catch {}
     }
+}
+
+/// Counts how often a key is used.
+private final class CountingEncKey: EncKey {
+    private let key: EncKey
+    private(set) var uses = 0
+    init(_ key: EncKey) { self.key = key }
+    var publicRaw: Data { key.publicRaw }
+    func dh(_ peer: Data) throws -> Data { uses += 1; return try key.dh(peer) }
 }

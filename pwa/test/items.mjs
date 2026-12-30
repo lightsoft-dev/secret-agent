@@ -1,7 +1,7 @@
 // SSH keys and files, end to end: the phone app's code, a real hub, a real
 // daemon, and OpenSSH's own sshd, ssh and ssh-keygen. Run from the repository
 // root after `cargo build`:
-//   node pwa/test/items.mjs
+//   node pwa/test/items.mjs            (HUB_URL=… for a hub that is already running)
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -12,7 +12,7 @@ import * as c from "../crypto.js";
 
 const BIN = join(process.cwd(), "target/debug");
 const dir = mkdtempSync("/tmp/sai-"); // Short enough for a Unix socket.
-const HUB = "http://127.0.0.1:18841", SSH_PORT = "18842";
+const HUB = process.env.HUB_URL || "http://127.0.0.1:18841", SSH_PORT = "18842";
 const env = { ...process.env, SECRET_AGENT_HOME: join(dir, "pc"), SECRET_AGENT_SESSION: `test:${process.pid}` };
 delete env.SSH_AUTH_SOCK;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30,12 +30,13 @@ const keygen = (name, ...args) => { execFileSync("ssh-keygen", ["-q", "-N", "", 
 const fingerprint = (name) => execFileSync("ssh-keygen", ["-lf", join(dir, name + ".pub")], { encoding: "utf8" }).split(" ")[1];
 
 const children = [];
+let unlocks = 0; // how often the phone asked for the device unlock
 let failed = false;
 try {
-  children.push(spawn(join(BIN, "secret-agent-hub"), ["--listen", "127.0.0.1:18841", "--db", join(dir, "hub.db")], { stdio: ["ignore", "ignore", "inherit"] }));
+  if (!process.env.HUB_URL) children.push(spawn(join(BIN, "secret-agent-hub"), ["--listen", "127.0.0.1:18841", "--db", join(dir, "hub.db")], { stdio: ["ignore", "ignore", "inherit"] }));
   for (let i = 0; i < 50 && !(await fetch(HUB + "/v1/me").then(() => true, () => false)); i++) await sleep(100);
 
-  const { phone } = await Phone.create({ hub: HUB, name: "Test phone", store: memory(), gate: { kek: async () => null } });
+  const { phone } = await Phone.create({ hub: HUB, name: "Test phone", store: memory(), gate: { kek: async () => { unlocks++; return new Uint8Array(32).fill(7); } } });
   assert.equal((await agent(["join", await phone.invite(), "--name", "atlas"])).code, 0);
   await phone.approveDevice((await phone.remote()).devices.find((d) => d.status === "pending"));
 
@@ -193,6 +194,41 @@ try {
   }
   assert.deepEqual(readdirSync(tmp), []);
   console.log("ok  files arrive byte for byte, once through a pipe or as private temporary files that are deleted");
+
+  // A key sent and used right away: stored and allowed together, under one device unlock.
+  const waitFor = async (what) => { for (let i = 0; i < 80; i++) { const got = what(await phone.remote()); if (got) return got; await sleep(75); } throw new Error("nothing arrived"); };
+  const useOf = (name) => (s) => { const d = s.deposits.find((d) => d.name === name); const u = d && Phone.pendingUse(d, s.requests); return u && [d, u]; };
+  assert.equal((await agent(["add", "new.key", "--type", "ssh", "--host", "127.0.0.1", "--port", SSH_PORT, "--username", me], ed)).code, 0);
+  let first = agent(["run", "--need", "new.key", "--reason", "deploy", "--", "sh", "-c", `ssh ${opts} -i "$NEW_KEY_IDENTITY" -p "$NEW_KEY_PORT" "$NEW_KEY_USERNAME@$NEW_KEY_HOST" echo first-use`]);
+  let [sent, use] = await waitFor(useOf("new.key"));
+  assert.equal(use.mode, "ssh");
+  const policyOf = (d) => ({ type: d.suggested.type, fields: d.suggested.fields, maxSecs: 600 });
+  unlocks = 0;
+  const lease = await phone.storeDeposit(sent, policyOf(sent), { request: use, choice: { once: true } });
+  assert.equal(unlocks, 1, "one unlock stores the key and allows the use");
+  assert.deepEqual([lease.max_uses, lease.target], [1, use.target]);
+  assert.equal((await first).stdout.trim(), "first-use");
+  assert.deepEqual((await phone.remote()).deposits, []);
+
+  // Only that one use: the next one asks again.
+  r = await run("new.key", "true");
+  assert.equal(unlocks, 2);
+
+  // A use that the chosen policy forbids stores nothing.
+  assert.equal((await agent(["add", "api.key", "--hosts", "api.example.com"], "value-123456789")).code, 0);
+  assert.equal((await agent(["run", "--need", "api.key", "--reason", "x", "--", "true"])).code, 77, "a value for HTTP is not handed to a command");
+  first = agent(["http", "--secret", "api.key", "--reason", "x", "https://api.example.com/"]);
+  [sent, use] = await waitFor(useOf("api.key"));
+  await assert.rejects(phone.storeDeposit(sent, { hosts: ["other.example"] }, { request: use, choice: { once: true } }), /does not allow api\.example\.com/);
+  await assert.rejects(phone.storeDeposit({ ...sent, computer: "another" }, { hosts: [] }, { request: use, choice: { once: true } }), /another key/);
+  assert.ok(!(await phone.remote()).secrets.some((s) => s.id === "api.key"));
+  // Discarding the key answers the waiting use, and the name is unknown again.
+  await phone.rejectDeposit(sent, use);
+  r = await first;
+  assert.equal(r.code, 77); assert.match(r.stderr, /not accepted/);
+  assert.notEqual((await agent(["run", "--need", "api.key", "--reason", "x", "--", "true"])).code, 0);
+  assert.equal((await agent(["run", "--need", "never.sent", "--reason", "x", "--", "true"])).code, 66);
+  console.log("ok  a key sent and used right away: stored and allowed with one unlock, or refused together");
 } catch (e) {
   failed = true;
   console.error("FAILED", e);

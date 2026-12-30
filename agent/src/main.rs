@@ -547,6 +547,7 @@ fn main() {
             }
             daemon_or_die(json!({ "op": "deposit", "name": name, "value": b64u(&value), "suggested": suggested }));
             println!("{name} is sealed and waiting on the phone. It is stored when you confirm it there.");
+            println!("If you need it now, use it right away: the phone can store it and allow that use in one step.");
         }
         "ls" => {
             for s in daemon_or_die(json!({ "op": "ls" }))["secrets"].as_array().into_iter().flatten() {

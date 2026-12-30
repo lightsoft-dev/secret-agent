@@ -169,6 +169,21 @@ try {
     await tap("grant");
     assert.ok((await push).stdout.includes(shown.split(" ")[1]));
     await screen("home");
+    // Sent and used right away: one screen shows both, and one tap decides both.
+    assert.equal((await agent(["add", "fresh.key", "--type", "ssh", "--host", "example.com", "--username", "git"], key)).code, 0);
+    const fresh = agent(["run", "--need", "fresh.key", "--reason", "First deploy", "--", "ssh-add", "-l"]);
+    await until(`document.getElementById("waiting-count")?.textContent === "01" && ${sees("fresh.key")}`, "one item for the key and its use");
+    await sleep(1500);
+    await has("review-next"); await tap("review-next");
+    await until(`!!document.getElementById("accept-and-grant") || !!document.getElementById("add-use")`, "the use on the key's screen");
+    if (await js(`!!document.getElementById("add-use")`)) await tap("add-use");
+    await has("accept-and-grant");
+    assert.ok(await js(sees("ssh-add -l"))); assert.ok(await js(sees("First deploy")));
+    await shot("5f-save-and-first-use");
+    await js(`document.getElementById("accept-and-grant").scrollIntoView({ block: "end" })`); await shot("5g-save-and-first-use-buttons");
+    await tap("accept-and-grant");
+    assert.ok((await fresh).stdout.includes(shown.split(" ")[1]));
+    await screen("home");
     console.log("ok  SSH keys and a file: from the computer, typed in the app, used for a command");
   }
 

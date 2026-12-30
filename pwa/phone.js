@@ -313,17 +313,47 @@ export class Phone {
     }
   }
 
-  async storeDeposit(deposit, policy) {
-    const value = await this.openDeposit(deposit);
-    try {
-      await this.addSecret(deposit.name, policy, value);
-    } finally {
-      value.fill(0);
-    }
-    await this.call("POST", `/v1/deposits/${deposit.id}/done`, {});
+  /** The use that waits on a key the same computer has just sent, or undefined. */
+  static pendingUse(deposit, requests) {
+    return requests.filter((r) => r.computer === deposit.computer && r.secret_id === deposit.name && r.created >= deposit.created)
+      .sort((a, b) => a.created - b.created)[0];
   }
 
-  rejectDeposit(deposit) { return this.call("POST", `/v1/deposits/${deposit.id}/done`, {}); }
+  /** Stores a key a computer sent. `use` is {request, choice}: a use of this key that was
+   *  approved on the same screen, granted under the same device unlock. */
+  async storeDeposit(deposit, policy, use) {
+    const value = await this.openDeposit(deposit);
+    let ck;
+    try {
+      const meta = Phone.meta(deposit.name, policy, value);
+      if (use) {
+        // Checked before anything is stored.
+        const { request } = use;
+        if (request.secret_id !== deposit.name || request.computer !== deposit.computer) throw new Error("That use is for another key.");
+        const refusal = Phone.refusal(request, JSON.parse(meta), this.state.computers[request.computer]);
+        if (refusal) throw new Error(refusal);
+      }
+      ck = await this.vaultKey(await this.remote());
+      const secret = { id: deposit.name, meta, box: await c.aeadSeal(ck, SECRET_LABEL + meta, value) };
+      await this.call("POST", "/v1/secrets", secret);
+      await this.call("POST", `/v1/deposits/${deposit.id}/done`, {});
+      if (!use) return null;
+      try {
+        return await this.#grant(use.request, use.choice, secret, ck);
+      } catch (e) {
+        throw new Error(`The key was saved, but this use was not allowed: ${e.message}`);
+      }
+    } finally {
+      value.fill(0);
+      ck?.fill(0);
+    }
+  }
+
+  /** Discards a key a computer sent. `request` is a use that cannot go on without it. */
+  async rejectDeposit(deposit, request) {
+    await this.call("POST", `/v1/deposits/${deposit.id}/done`, {});
+    if (request) await this.call("POST", `/v1/requests/${request.id}/decide`, { approve: false, note: "The key was not accepted on the phone." });
+  }
 
   // ------------------------------------------------------------- requests
 
@@ -354,6 +384,17 @@ export class Phone {
       await this.call("POST", path, { approve: false, note: refusal }).catch(() => {});
       throw new Error(refusal);
     }
+    const ck = await this.vaultKey(remote);
+    try {
+      return await this.#grant(request, choice, secret, ck);
+    } finally {
+      ck.fill(0);
+    }
+  }
+
+  /** Signs and sends the lease for a request that policy allows. */
+  async #grant(request, choice, secret, ck) {
+    const meta = JSON.parse(secret.meta), pinned = this.state.computers[request.computer];
     const issued = Math.floor(Date.now() / 1000);
     const secs = Math.max(1, Math.min(choice.once ? 300 : choice.secs, meta.max_lease_secs));
     const lease = {
@@ -364,14 +405,11 @@ export class Phone {
     };
     // Signed with the lease, so the computer takes the host and user from here and not from the hub.
     if (meta.type) lease.item = { type: meta.type, fields: meta.fields };
-    const ck = await this.vaultKey(remote);
     let value;
     try {
       value = await c.aeadOpen(ck, SECRET_LABEL + secret.meta, secret.box);
     } catch {
       throw new Error("The stored secret does not open: its policy was changed outside this phone.");
-    } finally {
-      ck.fill(0);
     }
     // Sealed to the key pinned when the computer was approved, with the lease bound in, then signed.
     const info = DELIVERY_LABEL + c.canonicalJson(lease);
@@ -379,7 +417,7 @@ export class Phone {
     value.fill(0);
     const digest = await c.sha256(c.utf8(`${sealed.enc}.${sealed.ct}`));
     const signature = await c.sign(this.signKey, c.concat(c.utf8(info), c.utf8("\n"), digest));
-    await this.call("POST", path, { approve: true, delivery: { lease, sealed, signature } });
+    await this.call("POST", `/v1/requests/${request.id}/decide`, { approve: true, delivery: { lease, sealed, signature } });
     return lease;
   }
 }
