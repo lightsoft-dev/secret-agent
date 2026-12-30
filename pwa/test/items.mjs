@@ -164,7 +164,7 @@ try {
   assert.deepEqual(readFileSync(join(dir, "blob")), all, r.stderr);
   // As temporary files: private, readable twice, and gone afterwards. Two secrets, one command.
   const tmp = join(dir, "pc", "tmp");
-  const both = agent(["run", "--need", "gcp.sa,blob", "--reason", "x", "--temp-files", "--", "sh", "-c", `cat "$GCP_SA_FILE" "$GCP_SA_FILE" | wc -c; ls -l "$GCP_SA_FILE"; wc -c < "$BLOB_FILE"; basename "$BLOB_FILE"`]);
+  const both = agent(["run", "--need", "gcp.sa", "--need", "blob", "--reason", "x", "--temp-files", "--", "sh", "-c", `cat "$GCP_SA_FILE" "$GCP_SA_FILE" | wc -c; ls -l "$GCP_SA_FILE"; wc -c < "$BLOB_FILE"; basename "$BLOB_FILE"`]);
   await decideNext({ once: true });
   await decideNext({ once: true });
   r = await both;
