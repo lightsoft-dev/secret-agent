@@ -168,6 +168,7 @@ mod tests {
             expires_at: 60,
             max_uses: Some(1),
             header: None,
+            item: None,
         };
         let legacy = Recipient::V1.grant(&phone, &device.public(), lease, b"synthetic").unwrap();
         assert!(Pending::V1.open(legacy.clone(), &device, "device", &phone.public(), 2).is_ok());

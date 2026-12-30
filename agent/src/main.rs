@@ -1,7 +1,9 @@
 //! secret-agent: the computer side.
 
 mod daemon;
+mod handoff;
 mod mcp;
+mod ssh;
 
 use std::{
     fs,
@@ -15,6 +17,7 @@ use std::{
 use secret_agent_client::{delivery::Profile, Hub};
 use secret_agent_core::{
     encoding::{b64u, unb64u},
+    item,
     keys::{fingerprint, EncKeyPair, SignKeyPair},
 };
 use serde_json::{json, Value};
@@ -25,19 +28,27 @@ const USAGE: &str = "secret-agent: use secrets that you approve on your phone
   secret-agent pair [--hub URL] [--name N]  show a code for the phone app to scan (the easy way to enroll)
   secret-agent status                      enrollment and live leases
   secret-agent ls                          names, modes and hosts (never values)
+  secret-agent show NAME                   one secret's policy and visible fields (never its value)
 
   secret-agent http --secret NAME --reason \"why\" [-X POST] [-H 'K: V'] [--data STR | --json STR |
                     --data-file PATH|-] [--minutes N] [-i] [--fail] URL
       The daemon makes the request and adds the credential itself: the value never reaches
       the caller. Only hosts in the secret's policy, if it names any; only over https.
 
-  secret-agent run --need A[,B] --reason \"why\" [--minutes N] -- command [args...]
+  secret-agent run --need A[,B] --reason \"why\" [--minutes N] [--temp-files] -- command [args...]
       Runs the command with each secret in its environment as $NAME (uppercased, punctuation
       as _). The values are masked in its output.
+      An SSH key: ssh, git, scp and rsync sign in with it through SSH_AUTH_SOCK, and the key
+      itself stays in the daemon. Also $NAME_IDENTITY (its public key file, for ssh -i),
+      $NAME_PUBLIC_KEY, $NAME_HOST, $NAME_PORT and $NAME_USERNAME, where the item has them.
+      A file: $NAME_FILE (a path that can be read once and is never on disk) and
+      $NAME_FILENAME. --temp-files makes it a private file, deleted when the command ends.
 
   secret-agent add NAME [--hosts a.example.com] [--modes http,run] [--header 'X-Api-Key: {}']
       Reads a value from stdin, seals it for the phone on this computer and sends it. It is
       stored only when you confirm it on the phone.
+  secret-agent add NAME --type ssh [--host H] [--port N] [--username U] < ~/.ssh/key
+  secret-agent add NAME --type file --filename sa.json < sa.json          (up to 64 KiB)
 
   secret-agent revoke [NAME]               end leases now (all of them, or one secret's)
   secret-agent mcp                         MCP server on stdio, for agents
@@ -152,6 +163,12 @@ pub fn session() -> String {
 
 /// Sends one request to the daemon, starting it if it is not running.
 pub fn call_daemon(request: &Value) -> Result<Value, (i32, String)> {
+    call_daemon_held(request).map(|(reply, _)| reply)
+}
+
+/// The same, and returns the connection: an SSH agent that the reply names
+/// runs for as long as it stays open.
+fn call_daemon_held(request: &Value) -> Result<(Value, UnixStream), (i32, String)> {
     let socket = socket_path();
     let stream = match UnixStream::connect(&socket) {
         Ok(s) => s,
@@ -182,7 +199,7 @@ pub fn call_daemon(request: &Value) -> Result<Value, (i32, String)> {
     BufReader::new(&stream).read_line(&mut line).map_err(|e| (69, e.to_string()))?;
     let reply: Value = serde_json::from_str(&line).map_err(|_| (69, "the daemon stopped answering".to_string()))?;
     if reply["ok"] == true {
-        Ok(reply)
+        Ok((reply, stream))
     } else {
         Err((reply["code"].as_i64().unwrap_or(70) as i32, reply["error"].as_str().unwrap_or("failed").to_string()))
     }
@@ -192,32 +209,79 @@ fn daemon_or_die(request: Value) -> Value {
     call_daemon(&request).unwrap_or_else(|(code, e)| die(code, e))
 }
 
+/// A typed item in a few words: `ssh git@example.com`, `file sa.json`.
+fn describe(secret: &Value) -> Option<String> {
+    let field = |k: &str| secret["fields"][k].as_str().unwrap_or("");
+    match secret["type"].as_str()? {
+        "ssh" => Some(format!("ssh {}{}{}", field("username"), if field("username").is_empty() || field("host").is_empty() { "" } else { "@" }, field("host"))),
+        "file" => Some(format!("file {}", field("filename"))),
+        other => Some(other.to_string()),
+    }
+}
+
 pub fn env_name(secret: &str) -> String {
     secret.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect()
+}
+
+/// What to mask in a command's output. Output is masked line by line, so a
+/// value of several lines is masked by its lines. Short ones are left out:
+/// masking every `}` of a JSON file would only garble the output.
+fn masks_of(value: &str) -> Vec<String> {
+    let value = value.trim_end_matches(['\r', '\n']);
+    if !value.contains('\n') {
+        return if value.len() >= 4 { vec![value.to_string()] } else { vec![] };
+    }
+    value.lines().map(str::trim).filter(|l| l.len() >= 16).map(String::from).collect()
 }
 
 /// Runs `argv` with the secrets in its environment and their values masked
 /// in its output. Output goes to this process's stdout and stderr, or all of
 /// it to `capture`.
-pub fn run_with_secrets(names: &[String], argv: &[String], reason: &str, secs: Option<u64>, capture: Option<&mut Vec<u8>>) -> Result<i32, (i32, String)> {
+pub fn run_with_secrets(names: &[String], argv: &[String], reason: &str, secs: Option<u64>, temp_files: bool, capture: Option<&mut Vec<u8>>) -> Result<i32, (i32, String)> {
     let command_line = argv.join(" ");
-    let got = call_daemon(&json!({ "op": "acquire", "secrets": names, "command": command_line, "reason": reason, "secs": secs, "session": session() }))?;
-    let mut values: Vec<(String, String)> = Vec::new();
+    // `_agent` keeps the command's SSH agent running until this function returns.
+    let (got, _agent) = call_daemon_held(&json!({ "op": "acquire", "secrets": names, "command": command_line, "reason": reason, "secs": secs, "session": session() }))?;
+    let mut env: Vec<(String, String)> = Vec::new();
+    let mut masks: Vec<String> = Vec::new();
+    let mut files = handoff::Handoff::default();
+    let failed = |e: std::io::Error| (74, format!("cannot hand over the secret: {e}"));
     for name in names {
-        let bytes = unb64u(got["values"][name].as_str().unwrap_or_default()).map_err(|_| (70, "bad value".to_string()))?;
-        values.push((env_name(name), String::from_utf8_lossy(&bytes).into_owned()));
+        let (item, var) = (&got["items"][name], env_name(name));
+        for (field, value) in item["fields"].as_object().into_iter().flatten() {
+            env.push((format!("{var}_{}", env_name(field)), value.as_str().unwrap_or_default().to_string()));
+        }
+        if item["type"] == "ssh" {
+            // Only the public key: it tells ssh which of the agent's keys to use.
+            let public = format!("{} {name}\n", item["fields"]["public_key"].as_str().unwrap_or_default());
+            env.push((format!("{var}_IDENTITY"), files.file("id.pub", public.as_bytes()).map_err(failed)?));
+            continue;
+        }
+        let bytes = item["value"].as_str().and_then(|v| unb64u(v).ok()).ok_or((70, "bad value".to_string()))?;
+        masks.extend(masks_of(&String::from_utf8_lossy(&bytes)));
+        if item["type"] == "file" {
+            let filename = item["fields"]["filename"].as_str().unwrap_or("file");
+            let path = if temp_files { files.file(filename, &bytes) } else { files.pipe(bytes) }.map_err(failed)?;
+            env.push((format!("{var}_FILE"), path));
+        } else {
+            env.push((var, String::from_utf8_lossy(&bytes).into_owned()));
+        }
     }
+    if let Some(socket) = got["ssh_auth_sock"].as_str() {
+        env.push(("SSH_AUTH_SOCK".to_string(), socket.to_string()));
+    }
+    // Longest first, so that a short match never breaks up a longer one.
+    masks.sort_by_key(|m| std::cmp::Reverse(m.len()));
     let mut child = Command::new(&argv[0])
         .args(&argv[1..])
-        .envs(values.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .envs(env)
         .stdin(if capture.is_some() { Stdio::null() } else { Stdio::inherit() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| (127, format!("cannot run {}: {e}", argv[0])))?;
+    files.started(child.id());
 
     // Mask line by line, so a value split across two reads is still caught.
-    let masks: Vec<String> = values.iter().map(|(_, v)| v.clone()).filter(|v| v.len() >= 4).collect();
     let pump = |source: Box<dyn Read + Send>, masks: Vec<String>, mut sink: Box<dyn FnMut(&[u8]) + Send>| {
         std::thread::spawn(move || {
             let mut reader = BufReader::new(source);
@@ -432,10 +496,10 @@ fn main() {
         "run" => {
             let names: Vec<String> = args.option("--need").unwrap_or_else(|| die(64, "run needs --need NAME[,NAME]")).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
             let reason = args.option("--reason").unwrap_or_else(|| die(64, "run needs --reason \"why\": the phone shows it"));
-            let secs = args.secs();
+            let (secs, temp_files) = (args.secs(), args.flag("--temp-files"));
             let argv = rest.filter(|r| !r.is_empty()).unwrap_or_else(|| die(64, "run needs a command after --"));
             eprintln!("secret-agent: waiting for approval if {} has no live lease…", names.join(", "));
-            match run_with_secrets(&names, &argv, &reason, secs, None) {
+            match run_with_secrets(&names, &argv, &reason, secs, temp_files, None) {
                 Ok(code) => exit(code),
                 Err((code, e)) => die(code, e),
             }
@@ -444,14 +508,31 @@ fn main() {
             let name = args.0.first().cloned().filter(|n| !n.starts_with('-')).unwrap_or_else(|| die(64, "add needs a name"));
             args.0.remove(0);
             let list = |v: Option<String>| v.map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()).unwrap_or_default();
-            let suggested = json!({ "hosts": list(args.option("--hosts")), "modes": list(args.option("--modes")), "header": args.option("--header") });
+            let kind = args.option("--type");
+            let mut suggested = json!({ "hosts": list(args.option("--hosts")), "modes": list(args.option("--modes")), "header": args.option("--header") });
             let mut value = Vec::new();
             std::io::stdin().read_to_end(&mut value).ok();
-            while value.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+            // A file is kept byte for byte.
+            while kind.is_none() && value.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
                 value.pop();
             }
             if value.is_empty() {
                 die(65, "the value on stdin is empty");
+            }
+            if let Some(kind) = &kind {
+                if kind == "ssh" {
+                    value = ssh::normalize(&value).unwrap_or_else(|e| die(65, e)).to_vec();
+                }
+                let mut given = json!({});
+                for field in ["host", "port", "username", "filename"] {
+                    if let Some(v) = args.option(&format!("--{field}")) {
+                        given[field] = json!(v);
+                    }
+                }
+                let mode = item::mode_of(kind).unwrap_or_else(|e| die(64, e.to_string()));
+                let fields = item::fields(kind, &given, &value).unwrap_or_else(|e| die(64, e.to_string()));
+                suggested = json!({ "type": kind, "fields": fields, "modes": [mode], "hosts": [] });
+                println!("{}", item::hint(kind, &value).unwrap_or_default());
             }
             daemon_or_die(json!({ "op": "deposit", "name": name, "value": b64u(&value), "suggested": suggested }));
             println!("{name} is sealed and waiting on the phone. It is stored when you confirm it there.");
@@ -459,8 +540,14 @@ fn main() {
         "ls" => {
             for s in daemon_or_die(json!({ "op": "ls" }))["secrets"].as_array().into_iter().flatten() {
                 let join = |k: &str| s[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default();
-                println!("{:<28} modes={:<12} max {}s  {}", s["name"].as_str().unwrap_or(""), join("modes"), s["max_lease_secs"], join("hosts"));
+                println!("{:<28} modes={:<12} max {}s  {}", s["name"].as_str().unwrap_or(""), join("modes"), s["max_lease_secs"], describe(s).unwrap_or_else(|| join("hosts")));
             }
+        }
+        "show" => {
+            let name = args.0.first().cloned().unwrap_or_else(|| die(64, "show needs a name"));
+            let all = daemon_or_die(json!({ "op": "ls" }));
+            let Some(s) = all["secrets"].as_array().and_then(|s| s.iter().find(|s| s["name"] == name.as_str())) else { die(66, format!("no secret named {name}")) };
+            println!("{}", serde_json::to_string_pretty(s).unwrap());
         }
         "status" => {
             let s = daemon_or_die(json!({ "op": "status" }));

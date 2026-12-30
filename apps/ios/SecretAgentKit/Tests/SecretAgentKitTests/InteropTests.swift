@@ -221,6 +221,34 @@ final class InteropTests: XCTestCase {
         let (_, ghBody) = await gh
         XCTAssertTrue(ghBody.contains("token [redacted]"), ghBody)
 
+        // An SSH key and a file from the computer. The type decides the use, and the
+        // daemon takes the fields from the lease this phone signed.
+        let data = Self.root.appendingPathComponent("core/tests/data")
+        let key = try String(contentsOf: data.appendingPathComponent("ed25519"), encoding: .utf8)
+        let shownKey = try String(contentsOf: data.appendingPathComponent("ed25519.fingerprint"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertThrowsError(try sshPublicKey(Data(contentsOf: data.appendingPathComponent("ed25519_passphrase"))))
+        for (args, input, type) in [(["deploy.key", "--type", "ssh", "--host", "example.com", "--username", "git"], key, "ssh"), (["gcp.sa", "--type", "file", "--filename", "sa.json"], "{\"a\": 1}\n", "file")] {
+            let (code, printed) = await agent(["add"] + args, input: input)
+            XCTAssertEqual(code, 0)
+            let waiting = try await phone.remote()["deposits"] as? [JSON]
+            let sent = try XCTUnwrap(waiting?.first)
+            let hint = try itemHint(type, phone.openDeposit(sent))
+            XCTAssertTrue(printed.contains(hint), printed)
+            if type == "ssh" { XCTAssertEqual(hint, shownKey) }
+            let fields = try XCTUnwrap((sent["suggested"] as? JSON)?["fields"] as? [String: String])
+            try await phone.storeDeposit(sent, policy: Policy(type: type, fields: fields, maxSecs: 600))
+        }
+        async let signing = agent(["run", "--need", "deploy.key", "--reason", "list", "--", "sh", "-c", "ssh-add -l; echo $DEPLOY_KEY_USERNAME@$DEPLOY_KEY_HOST"])
+        _ = try await answer(phone, .once)
+        let (_, listed) = await signing
+        XCTAssertTrue(listed.contains(shownKey.split(separator: " ")[1]) && listed.contains("git@example.com"), listed)
+        async let reading = agent(["run", "--need", "gcp.sa", "--reason", "read", "--", "sh", "-c", "wc -c < $GCP_SA_FILE"])
+        _ = try await answer(phone, .once)
+        let (_, size) = await reading
+        XCTAssertEqual(size.trimmingCharacters(in: .whitespacesAndNewlines), "9")
+        XCTAssertThrowsError(try Phone.meta(name: "x", policy: Policy(type: "ssh", fields: ["host": "-oProxyCommand=x"]), value: Data(key.utf8)))
+        XCTAssertThrowsError(try Phone.meta(name: "x", policy: Policy(type: "file", fields: ["filename": "../x"]), value: Data("x".utf8)))
+
         // A new phone takes over with the recovery code.
         // This hub asks for no account.
         // A second computer shows a code; the phone reads it and pairs, with no fingerprint to compare.
@@ -245,7 +273,7 @@ final class InteropTests: XCTestCase {
 
         let phone2 = try await Phone.restore(hub: hubURL, name: "New iPhone", recovery: recovery, signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { _ in })
         let remote = try await phone2.remote()
-        XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["github.token", "test.api"])
+        XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["deploy.key", "gcp.sa", "github.token", "test.api"])
         XCTAssertEqual(try phone2.vaultKey(remote).count, 32)
 
         // The vault is deleted: the hub no longer answers this phone, and the recovery code opens nothing.

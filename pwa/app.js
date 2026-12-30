@@ -1,6 +1,6 @@
 // The phone app's screens. The protocol is in phone.js; this file draws it.
 
-import { Phone, valueHint, liveLeases } from "./phone.js";
+import { Phone, MAX_ITEM_BYTES, itemHint, itemLabel, valueHint, liveLeases } from "./phone.js";
 import * as c from "./crypto.js";
 
 // ------------------------------------------------------------------ storage
@@ -300,20 +300,32 @@ function queue() {
 function policyDraft(suggested = {}) {
   const hosts = suggested.hosts || [];
   const modes = suggested.modes?.length ? suggested.modes : ["http"];
-  return { name: "", value: "", hosts: hosts.join(", "), modes: new Set(modes),
+  const fields = suggested.fields || {};
+  return { name: "", value: "", type: suggested.type || "", bytes: null,
+    fields: Object.fromEntries(["host", "port", "username", "filename"].map(k => [k, typeof fields[k] === "string" ? fields[k] : ""])), hosts: hosts.join(", "), modes: new Set(modes),
     header: suggested.header || "Authorization: Bearer {}", maxSecs: String(suggested.max_lease_secs || 3600) };
 }
-const modeLabels = { http: "Send an HTTP header", ssh: "Connect over SSH", fill: "Fill a password", run: "Pass the value to a command" };
+const modeLabels = { http: "Send an HTTP header", ssh: "Sign in over SSH", fill: "Fill a password", run: "Pass the value to a command" };
+const typeLabels = { "": "Single value", ssh: "SSH key", file: "File" };
 function policyFields(d) {
+  const limit = field("policy-limit", "Maximum lease in seconds", d, "maxSecs", { required: true, type: "number", min: "1", step: "1", inputmode: "numeric" });
+  if (d.type === "ssh") return [
+    field("item-host", "Host (optional)", d.fields, "host", { class: "mono", placeholder: "example.com" }),
+    field("item-username", "User name (optional)", d.fields, "username", { class: "mono", placeholder: "git" }),
+    field("item-port", "Port (optional)", d.fields, "port", { class: "mono", placeholder: "22", inputmode: "numeric" }),
+    p("The computer signs in with this key for one approved command. The key never reaches the agent. The host is a note for the command and does not limit it.", "small"), limit];
+  if (d.type === "file") return [field("item-filename", "File name", d.fields, "filename", { class: "mono", placeholder: "service-account.json" }),
+    p("The whole file is passed to the approved command.", "small"), limit];
   return [field("policy-hosts", "Limit to these hosts (optional, comma separated)", d, "hosts", { class: "mono", placeholder: "Any host" }),
-    el("fieldset", {}, el("legend", {}, "Permitted uses"), Object.entries(modeLabels).map(([mode, label]) =>
+    el("fieldset", {}, el("legend", {}, "Permitted uses"), Object.entries(modeLabels).filter(([mode]) => mode !== "ssh").map(([mode, label]) =>
       checkbox("mode-" + mode, label, d.modes.has(mode), checked => checked ? d.modes.add(mode) : d.modes.delete(mode)))),
     field("policy-header", "HTTP header template", d, "header", { class: "mono" }),
-    field("policy-limit", "Maximum lease in seconds", d, "maxSecs", { required: true, type: "number", min: "1", step: "1", inputmode: "numeric" })];
+    limit];
 }
 function policy(d) {
   const maxSecs = Number(d.maxSecs);
   if (!Number.isSafeInteger(maxSecs) || maxSecs < 1) throw new Error("Enter a positive whole number of seconds.");
+  if (d.type) return { type: d.type, fields: d.fields, maxSecs };
   if (!d.modes.size) throw new Error("Choose at least one permitted use.");
   return { hosts: d.hosts.split(",").map(host => host.trim()).filter(Boolean), modes: [...d.modes], header: d.header, maxSecs };
 }
@@ -327,8 +339,8 @@ function beginReview(item) {
   if (kind === "deposit") review.policy = policyDraft(row.suggested);
   render(true);
   if (kind === "request") return;
-  const read = kind === "computer" ? c.fingerprint(row.sign_pub, row.enc_pub) : S.phone.openDeposit(row).then(bytes => {
-    try { return valueHint(bytes); } finally { bytes.fill(0); }
+  const read = kind === "computer" ? c.fingerprint(row.sign_pub, row.enc_pub) : S.phone.openDeposit(row).then(async bytes => {
+    try { return await (row.suggested?.type ? itemHint(row.suggested.type, bytes) : valueHint(bytes)); } finally { bytes.fill(0); }
   });
   read.then(text => { review.proof = text; }, err => { review.problem = errorText(err); })
     .then(() => { if (S.review === review) render(); });
@@ -358,7 +370,7 @@ function reviewPage() {
     button("refuse-pair", "Refuse pairing", () => finishReview(() => S.phone.removeDevice(r.id), "Pairing refused."), "danger-link wide"));
   const d = S.review.policy;
   const exists = S.remote.secrets.some(s => s.id === r.name);
-  return sheet(back(), legend("Incoming key"), title(r.name, "mono"),
+  return sheet(back(), legend(d.type ? "Incoming " + (typeLabels[d.type] || "item") : "Incoming key"), title(r.name, "mono"),
     p("Submitted by " + S.phone.computerName(r.computer) + ". Compare this hint with the original value."),
     receipt("Opened on this phone", el("strong", { id: "value-hint", class: "mono" }, S.review.proof || S.review.problem || "Opening key…")),
     el("h2", {}, "Storage policy"), p("Review the computer’s suggested settings before saving.", "small"),
@@ -390,7 +402,9 @@ function requestPage(r) {
       el("strong", {}, S.phone.computerName(r.computer)),
       p(["Session", r.session || "unspecified"].join(" · "), "small mono literal")),
     legend(modeLabels[r.mode] || r.mode), code(r.target),
-    r.mode !== "run" && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
+    itemLabel(meta) && p(itemLabel(meta), "small mono literal"),
+    r.mode === "ssh" && p("The command above decides where it signs in. Check the destination yourself.", "small"),
+    !["run", "ssh"].includes(r.mode) && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
     p("Requested duration · " + (r.once ? "one use" : duration(r.secs)), "small"),
     div("quote", legend("Agent’s words"), el("blockquote", { id: "agent-reason", class: "literal", dir: "auto" }, r.reason || "(No reason supplied)")),
     refusal ? p(refusal, "notice error") : [
@@ -463,22 +477,41 @@ function keysPage() {
       const meta = readMeta(key);
       return el("article", { class: "group", "data-key": key.id },
         el("h2", { class: "mono" }, key.id),
-        p(meta ? [meta.modes?.join(" / "), meta.hosts?.length ? meta.hosts.join(", ") : "any host", "Limit " + duration(meta.max_lease_secs)].filter(Boolean).join(" · ") : "Unreadable policy", "small mono"),
+        p(meta?.type ? [itemLabel(meta) || meta.type, "Limit " + duration(meta.max_lease_secs)].join(" · ") : meta ? [meta.modes?.join(" / "), meta.hosts?.length ? meta.hosts.join(", ") : "any host", "Limit " + duration(meta.max_lease_secs)].filter(Boolean).join(" · ") : "Unreadable policy", "small mono"),
         button("delete-" + key.id, "Delete key", () => confirmAction("keys", "Delete this key?", key.id + " will be erased. Its open leases will be revoked.",
           "Permanently delete key", () => S.phone.deleteSecret(key.id), "Key erased."), "danger-link"));
     }) : p("The vault has no keys. Save one here or send one from a paired computer."),
     button("new-key", "Enter a new key", () => { goTo("add"); S.add = policyDraft({ modes: ["http"] }); S.message = ""; render(true); }, "primary"));
 }
+async function readFile(d, file) {
+  d.bytes = null;
+  S.message = "";
+  if (file && file.size <= MAX_ITEM_BYTES) {
+    d.bytes = new Uint8Array(await file.arrayBuffer());
+    d.fields.filename = file.name;
+  } else if (file) {
+    S.message = "That file is larger than 64 KiB.";
+    S.error = true;
+  }
+  render();
+}
 function addPage() {
   const d = S.add;
   const save = async () => {
-    if (!d.value) throw new Error("Enter the value to save.");
-    const bytes = c.utf8(d.value);
-    try { await S.phone.addSecret(d.name.trim(), policy(d), bytes); } finally { bytes.fill(0); }
-    d.value = ""; goTo("keys");
+    if (d.type === "file" ? !d.bytes : !d.value) throw new Error(d.type === "file" ? "Choose the file to save." : "Enter the value to save.");
+    const bytes = d.type === "file" ? d.bytes : c.utf8(d.value);
+    await S.phone.addSecret(d.name.trim(), policy(d), bytes);
+    bytes.fill(0);
+    d.value = ""; d.bytes = null; goTo("keys");
   };
   return sheet(back("keys", "Back to inventory"), title("New vault key"),
     field("key-name", "Key identifier", d, "name", { class: "mono", placeholder: "stripe.prod", maxlength: "64" }),
+    el("fieldset", {}, el("legend", {}, "Kind"), div("choices", Object.entries(typeLabels).map(([type, label]) =>
+      button("type-" + (type || "value"), label, () => { d.type = type; d.value = ""; d.bytes = null; render(); }, "", { "aria-pressed": String(d.type === type) })))),
+    d.type === "ssh" ? field("key-value", "Private key (OpenSSH format, no passphrase)", d, "value", { class: "mono", placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----" }, "textarea") :
+    d.type === "file" ? [el("label", { class: "field", for: "key-file" }, el("span", {}, "File, up to 64 KiB"),
+      el("input", { id: "key-file", type: "file", disabled: S.busy, onchange: e => readFile(d, e.target.files[0]) })),
+      d.bytes && p(d.fields.filename + " · " + d.bytes.length + " bytes", "small mono")] :
     field("key-value", "Secret value", d, "value", { type: "password", autocomplete: "new-password" }),
     policyFields(d), button("save-key", "Save new key", () => {
       const name = d.name.trim();

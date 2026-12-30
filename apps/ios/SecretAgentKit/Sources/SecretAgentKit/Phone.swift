@@ -37,6 +37,13 @@ public struct Policy {
     public var allowRun: Bool
     public var header: String
     public var maxSecs: Int
+    /// "ssh" or "file" for a typed item, with its visible fields. The type then decides the use.
+    public var type: String?
+    public var fields: [String: String] = [:]
+    public init(type: String, fields: [String: String], maxSecs: Int = 3600) {
+        self.init(maxSecs: maxSecs)
+        self.type = type; self.fields = fields
+    }
     public init(hosts: [String] = [], allowRun: Bool = false, header: String = "Authorization: Bearer {}", maxSecs: Int = 3600) {
         self.hosts = hosts; self.allowRun = allowRun; self.header = header; self.maxSecs = maxSecs
     }
@@ -249,9 +256,13 @@ public final class Phone {
 
     // MARK: secrets
 
-    public static func meta(name: String, policy: Policy) throws -> String {
+    public static func meta(name: String, policy: Policy, value: Data = Data()) throws -> String {
         guard name.range(of: "^[A-Za-z0-9._-]{1,64}$", options: .regularExpression) != nil else {
             throw KitError.message("A name is 1 to 64 letters, digits, dots, dashes or underscores.")
+        }
+        if let type = policy.type {
+            return canonicalJson(["name": name, "type": type, "fields": try itemFields(type, policy.fields, value: value), "modes": [try itemMode(type)], "hosts": [String](),
+                                  "header": "Authorization: Bearer {}", "max_lease_secs": max(1, policy.maxSecs)] as JSON)
         }
         let hosts = policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
         // The default keeps the value away from the agent: the daemon sends it, the agent never holds it.
@@ -261,7 +272,7 @@ public final class Phone {
     }
 
     public func addSecret(name: String, policy: Policy, value: Data) async throws {
-        let meta = try Phone.meta(name: name, policy: policy)
+        let meta = try Phone.meta(name: name, policy: policy, value: value)
         let ck = try vaultKey(try await remote())
         _ = try await call("POST", "/v1/secrets", ["id": name, "meta": meta, "box": try aeadSeal(ck, aad: secretLabel + meta, value)])
     }
@@ -297,7 +308,7 @@ public final class Phone {
         if !(meta["modes"] as? [String] ?? []).contains(mode) { return "This secret's policy does not allow \(mode)." }
         // An empty host list is a key with no destination limit.
         let hosts = meta["hosts"] as? [String] ?? []
-        if mode != "run", !hosts.isEmpty, !hosts.contains(target) { return "This secret's policy does not allow \(target)." }
+        if !["run", "ssh"].contains(mode), !hosts.isEmpty, !hosts.contains(target) { return "This secret's policy does not allow \(target)." }
         if state.computers[request["computer"] as? String ?? ""] == nil { return "This computer was not approved on this phone." }
         return nil
     }
@@ -327,12 +338,14 @@ public final class Phone {
         if case .once = choice { once = true }
         if case .seconds(let s) = choice { wanted = s }
         let issued = Int(Date().timeIntervalSince1970), secs = max(1, min(wanted, maxSecs))
-        let lease: JSON = [
+        var lease: JSON = [
             "lease_id": randomId(), "vault_id": state.vaultLabel, "secret_id": secretId, "computer_id": computer,
             "session_id": request["session"] as? String ?? "", "mode": mode, "target": request["target"] as? String ?? "",
             "issued_at": issued, "expires_at": issued + secs, "max_uses": once ? 1 : NSNull(),
             "header": mode == "http" ? (meta?["header"] as? String ?? "Authorization: Bearer {}") : NSNull(),
         ]
+        // Signed with the lease, so the computer takes the host and user from here and not from the hub.
+        if let item = leaseItem(meta) { lease["item"] = item }
         let ck = try vaultKey(remote)
         guard let box = secret?["box"] as? Boxed, let value = try? aeadOpen(ck, aad: secretLabel + metaText, box) else {
             throw KitError.message("The stored secret does not open: its policy was changed outside this phone.")

@@ -27,6 +27,7 @@ fn lease(computer: &str, minutes: u64, max_uses: Option<u32>) -> Lease {
         expires_at: NOW + minutes * 60,
         max_uses,
         header: None,
+        item: None,
     }
 }
 
@@ -148,4 +149,24 @@ fn a_new_phone_enrolls_with_the_recovery_code() {
     let umk = UserMasterKey::unwrap_with_phone(&new_phone, &new_wrap).unwrap();
     let ck = VaultKey::unwrap_as_owner(&umk, "personal", &w.ck_wrap).unwrap();
     assert_eq!(&**ck.open_secret(&w.meta, &w.secret_box).unwrap(), b"sk_live_123");
+}
+
+#[test]
+fn a_typed_item_is_signed_and_a_plain_lease_keeps_its_bytes() {
+    let w = setup();
+    assert!(!canonical_json(&lease("atlas", 15, None)).unwrap().contains("item"));
+
+    let mut typed = lease("atlas", 15, None);
+    typed.mode = Mode::Ssh;
+    typed.item = Some(serde_json::json!({"type": "ssh", "fields": {"host": "example.com"}}));
+    let delivery = approve(&w, typed);
+    assert!(delivery.open(&w.device, "atlas", &w.phone_sign.public(), NOW).is_ok());
+
+    // A hub cannot point the key at another host, or drop the type.
+    let mut moved = delivery.clone();
+    moved.lease.item = Some(serde_json::json!({"type": "ssh", "fields": {"host": "evil.example"}}));
+    assert_eq!(moved.open(&w.device, "atlas", &w.phone_sign.public(), NOW).err(), Some(Error::Signature));
+    let mut untyped = delivery;
+    untyped.lease.item = None;
+    assert_eq!(untyped.open(&w.device, "atlas", &w.phone_sign.public(), NOW).err(), Some(Error::Signature));
 }

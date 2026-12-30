@@ -20,7 +20,7 @@ Status: early. The hub, the computer side and the phone app (a PWA) work end to 
 | `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |
 | `design/` | UI mockups (open `design/index.html`) | mockups |
 
-Not built yet: push for the native iPhone app and the self-hosted hub, an Android app, SSH and browser-fill modes, shared vaults and two-person approval, encrypted secret names.
+Not built yet: push for the native iPhone app and the self-hosted hub, an Android app, a browser-fill mode, typing an SSH key or a file into the iPhone app itself (it can approve and store one that a computer sends), shared vaults and two-person approval, encrypted secret names.
 
 ## Try it
 
@@ -54,6 +54,29 @@ $B/secret-agent status
 $B/secret-agent revoke
 ```
 
+### SSH keys and files
+
+```
+# Store: the key or file is read from standard input and sealed for the phone.
+# The command prints the key's fingerprint (or the file's size) to compare on the phone.
+$B/secret-agent add deploy.key --type ssh --host example.com --username git < ~/.ssh/id_ed25519
+$B/secret-agent add gcp.sa --type file --filename sa.json < sa.json
+
+# Use an SSH key: ssh, scp, git and rsync find it through SSH_AUTH_SOCK
+$B/secret-agent run --need deploy.key --reason "Push the release tag" -- git push origin v1.2.0
+
+# Use a file: its path is in $NAME_FILE
+$B/secret-agent run --need gcp.sa --reason "List the buckets" --temp-files -- \
+  sh -c 'GOOGLE_APPLICATION_CREDENTIALS="$GCP_SA_FILE" node list-buckets.mjs'
+$B/secret-agent show deploy.key
+```
+
+- An SSH key stays in the daemon. The approved command gets a socket that signs SSH sign-ins and nothing else: no git commit signing, no `ssh-keygen -Y sign`. The socket closes when the command ends, when the lease ends, or when you revoke it. Ed25519, RSA and ECDSA keys work. Remove the passphrase from a copy of the key first.
+- The host and user name of an SSH key are notes for the agent, in `$NAME_HOST`, `$NAME_USERNAME` and `$NAME_PORT`. **They do not limit where the key signs in.** Read the command on the phone before you approve it.
+- An approval for one use lasts at most 5 minutes. Ask for `--minutes` when a command signs in later than that. Revoking a lease does not cut an SSH connection that is already open.
+- A file is passed through a pipe that can be read once, so it never touches the disk. Programs that need a normal file take `--temp-files`: a file only you can read, removed when the command ends.
+- An SSH key or a file can be up to 64 KiB.
+
 For an agent, add the MCP server (`secret-agent mcp`), for example in Claude Code:
 
 ```
@@ -68,7 +91,7 @@ The vault key is sealed twice: to a key this browser generated and cannot export
 
 Host the app somewhere other than the hub when the secrets matter: whoever serves the app's code can change it. `--pwa` on the hub is for trying it out.
 
-Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon), `node pwa/test/admit.mjs` and `node pwa/test/browser.mjs` (the app itself in headless Chrome). Run the Node tests with Node 22: on Node 18, `e2e.mjs` fails because `globalThis.crypto` is missing.
+Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon), `node pwa/test/admit.mjs`, `node pwa/test/items.mjs` (SSH keys and files, with sign-ins to a real `sshd`) and `node pwa/test/browser.mjs` (the app itself in headless Chrome). Run the Node tests with Node 22: on Node 18, `e2e.mjs` fails because `globalThis.crypto` is missing.
 
 ## What holds today
 
@@ -83,7 +106,7 @@ Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mj
 
 - Enabling local approval extends trust to the Mac. It can open the vault content key after local authentication. Removing access cannot erase copies. The app lock hides the inventory in the window, while the daemon can list key names and policies.
 - The phone app's device key is protected by the browser, not by the phone's secure chip, and the app is as trustworthy as whoever serves it. Native apps would close both gaps.
-- The daemon runs as your user, so an agent running as you can read its key file. A separate service account is planned.
+- The daemon runs as your user, so an agent running as you can read its key file. A separate service account is planned. Until then, that an SSH key stays in the daemon protects against a leak through the command, not against a program that attacks the daemon.
 - The hub sees secret names and policy in plaintext, and speaks plain HTTP: put it behind HTTPS.
 
 ## License

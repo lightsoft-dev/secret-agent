@@ -34,6 +34,20 @@ A value sealed to a public key is `{"enc", "ct"}`. A value sealed under a symmet
 
 A secret is AES-GCM under CK with AAD `secret-agent/secret/v1\n<canonical metadata JSON>`. The metadata carries the name, type and policy, so stored policy cannot be changed without the vault key.
 
+### Typed secrets
+
+A plain value has no `type` in its metadata. A typed secret adds two entries, both visible to the hub:
+
+| `type` | `fields` (strings; `host`, `port` and `username` are optional) | Value | `modes` |
+| --- | --- | --- | --- |
+| `ssh` | `public_key`, `host`, `port`, `username` | An OpenSSH private key without a passphrase | `["ssh"]` |
+| `file` | `filename` | The file's bytes | `["run"]` |
+
+- The value is at most 64 KiB. `hosts` is empty for both types.
+- The type decides the mode. A phone refuses any other mode for a typed secret.
+- The phone derives `public_key` from the private key when it stores the secret. It never takes it from the computer.
+- A phone refuses a `host` or `username` that starts with `-`, and a `filename` with a path in it, because an agent puts them in commands.
+
 ## Recovery code
 
 32 random bytes, shown once as RFC 4648 base32 in 13 dash-separated groups of four. The KEK is `HKDF(code, info = "secret-agent/kek/recovery/v1")`. The code is entered only in a phone app.
@@ -48,6 +62,10 @@ A lease is what a phone approved:
  "target":"…","vault_id":"…"}
 ```
 
+For a typed secret the lease also has `item`: `{"type", "fields"}`, copied by the phone from the metadata it authenticated. A plain value's lease has no `item`, so its bytes are the same as before typed secrets existed. A daemon takes the type and fields from the signed lease only, never from the hub.
+
+`target` is the host for `http`, and the command line for `run` and `ssh`. The `host` of an SSH key is a note: neither the phone nor the daemon can enforce where a command connects.
+
 A delivery is `{"lease", "sealed", "signature"}`:
 
 - `sealed` = HPKE to the computer's device key, info `secret-agent/delivery/v1\n<canonical lease>`, plaintext the secret's value.
@@ -61,6 +79,13 @@ The computer's daemon, before using a delivery:
 4. opens `sealed` with its device key.
 
 It then holds the value in memory only, counts uses against `max_uses`, allows only the lease's `mode` and `target`, and wipes the value at `expires_at`, on revocation, or when the agent session ends. It does this without asking the hub.
+
+For `ssh` the daemon never hands out the value. It opens an ssh-agent socket (0600, in its own directory) for the one approved command, which:
+
+- lists the leased public keys, and signs only an SSH user authentication request (`publickey` or `publickey-hostbound-v00@openssh.com`) for one of them;
+- signs with RSA only as `rsa-sha2-256` or `rsa-sha2-512`;
+- refuses everything else, including `SSHSIG` data and adding or removing keys;
+- closes when the command's connection to the daemon closes. A key leaves it when its lease expires or is revoked. A lease for one use lasts at most 300 seconds.
 
 ## Requests to a hub
 

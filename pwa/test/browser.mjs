@@ -2,7 +2,7 @@
 // in for Face ID (with PRF), against a real hub and daemon.
 //   node pwa/test/browser.mjs [screenshot-dir]
 import { spawn, execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -134,6 +134,43 @@ try {
   await shot("5-incoming-key");
   await has("accept-key"); await tap("accept-key");
   await screen("home");
+
+  // An SSH key sent from the computer, and one pasted into the app with a file next to it.
+  {
+    const data = join(process.cwd(), "core/tests/data"), key = readFileSync(join(data, "ed25519"), "utf8");
+    const shown = readFileSync(join(data, "ed25519.fingerprint"), "utf8").trim();
+    assert.equal((await agent(["add", "deploy.key", "--type", "ssh", "--host", "example.com", "--username", "git"], key)).code, 0);
+    await has("review-next"); await tap("review-next");
+    await until(`document.getElementById("value-hint")?.textContent === ${JSON.stringify(shown)}`, "the SSH key's fingerprint");
+    assert.equal(await js(`document.getElementById("item-host").value`), "example.com");
+    await shot("5a-incoming-ssh-key");
+    await tap("accept-key"); await screen("home");
+
+    const fill = (id, value) => js(`(() => { const t = document.getElementById(${JSON.stringify(id)}); t.value = ${JSON.stringify(value)}; t.dispatchEvent(new Event("input")); })()`);
+    await tap("open-keys"); await has("new-key"); await tap("new-key"); await has("type-ssh");
+    await fill("key-name", "server.key"); await tap("type-ssh"); await has("item-username");
+    await fill("key-value", key); await fill("item-username", "root");
+    await shot("5b-new-ssh-key");
+    await tap("save-key"); await screen("keys");
+    await until(`document.querySelector('[data-key="server.key"]')?.textContent.includes("SSH key · root")`, "the stored SSH key");
+
+    await tap("new-key"); await has("type-file"); await fill("key-name", "gcp.sa"); await tap("type-file"); await has("key-file");
+    await js(`(() => { const t = new DataTransfer(); t.items.add(new File(["{}\\n"], "sa.json")); const f = document.getElementById("key-file"); f.files = t.files; f.dispatchEvent(new Event("change")); })()`);
+    await until(`document.getElementById("item-filename")?.value === "sa.json"`, "the chosen file's name");
+    await shot("5c-new-file");
+    await tap("save-key"); await screen("keys");
+    await until(`document.querySelector('[data-key="gcp.sa"]')?.textContent.includes("File · sa.json")`, "the stored file");
+    await shot("5d-inventory"); await tap("back");
+
+    const push = agent(["run", "--need", "deploy.key", "--reason", "Push the release tag", "--", "ssh-add", "-l"]);
+    await has("review-next"); await tap("review-next"); await has("grant");
+    await until(sees("git@example.com"), "where the SSH key points");
+    await shot("5e-ssh-request");
+    await tap("grant");
+    assert.ok((await push).stdout.includes(shown.split(" ")[1]));
+    await screen("home");
+    console.log("ok  SSH keys and a file: from the computer, typed in the app, used for a command");
+  }
 
   // An agent asks; grant 15 minutes on the phone.
   const call = agent(["http", "--secret", "stripe.prod", "--reason", "Check the live balance before I reconcile today's payouts", "--minutes", "15", `http://${ECHO}/v1/balance`]);

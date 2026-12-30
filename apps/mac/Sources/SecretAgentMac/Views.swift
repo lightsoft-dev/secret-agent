@@ -36,7 +36,7 @@ private func clock(_ seconds: Double) -> String {
     return String(format: "%d:%02d", s / 60, s % 60)
 }
 
-private let modeLabels = ["http": "Send an HTTP header", "ssh": "Connect over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
+private let modeLabels = ["http": "Send an HTTP header", "ssh": "Sign in over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
 
 extension View {
     func surface(fill: Color = .field, border: Color = .line, radius: CGFloat = 16) -> some View {

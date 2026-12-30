@@ -5,7 +5,7 @@
 //! each way.
 
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
@@ -23,7 +23,7 @@ use secret_agent_core::{
 };
 use serde_json::{json, Value};
 
-use crate::Config;
+use crate::{ssh, Config};
 
 /// How long a request waits for the phone.
 const APPROVAL_WAIT_SECS: u64 = 300;
@@ -68,6 +68,22 @@ struct Daemon {
     leases: Mutex<Vec<Held>>,
     /// Requests waiting for an answer on the phone, for `status` to show.
     waiting: Mutex<Vec<Value>>,
+    /// SSH agents that a running command is using.
+    agents: Mutex<Vec<Arc<ssh::Agent>>>,
+}
+
+/// Keeps a command's SSH agent up. Dropped when the command's connection to
+/// the daemon ends, however it ends.
+struct Serving {
+    daemon: Arc<Daemon>,
+    agent: Arc<ssh::Agent>,
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.daemon.agents.lock().unwrap().retain(|a| !Arc::ptr_eq(a, &self.agent));
+        self.agent.close();
+    }
 }
 
 fn session_pid(session: &str) -> Option<i32> {
@@ -113,6 +129,9 @@ impl Daemon {
     }
 
     fn revoke(&self, filter: impl Fn(&Lease) -> bool) -> usize {
+        // A single-use lease is spent once its command has the agent, so an
+        // agent's keys are dropped here as well.
+        let running: usize = self.agents.lock().unwrap().iter().map(|a| a.revoke(&filter)).sum();
         let mut leases = self.leases.lock().unwrap();
         let before = leases.len();
         leases.retain_mut(|held| {
@@ -122,7 +141,7 @@ impl Daemon {
             }
             !hit
         });
-        before - leases.len()
+        (before - leases.len()).max(running)
     }
 
     /// Returns the secret's value for one use under a lease, asking the phone
@@ -151,7 +170,7 @@ impl Daemon {
                 return fail(77, format!("{secret}'s policy does not allow {}", mode_name.as_str().unwrap_or("this use")));
             }
             // An empty host list is a key with no destination limit.
-            if mode != Mode::Run && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
+            if !matches!(mode, Mode::Run | Mode::Ssh) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
                 return fail(77, format!("{secret}'s policy does not allow {target}"));
             }
         } else {
@@ -282,16 +301,65 @@ impl Daemon {
         Ok(json!({ "status": status, "content_type": content_type, "location": location, "body": body, "lease": lease_summary(&lease, None) }))
     }
 
-    fn op_acquire(&self, req: &Value) -> Result<Value, Failure> {
+    /// Everything one command needs: values for plain secrets and files, and
+    /// an SSH agent for SSH keys. A key itself is never part of the answer.
+    fn op_acquire(self: &Arc<Self>, req: &Value) -> Result<(Value, Option<Serving>), Failure> {
         let command = req["command"].as_str().unwrap_or_default();
         let session = req["session"].as_str().unwrap_or("unknown");
-        let mut values = serde_json::Map::new();
-        for name in req["secrets"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
-            let (value, lease) = self.acquire(name, Mode::Run, command, session, req["reason"].as_str().unwrap_or(""), req["secs"].as_u64())?;
-            self.report(&lease, "used", &format!("run: {}", command.chars().take(80).collect::<String>()));
-            values.insert(name.to_string(), json!(b64u(&value)));
+        let names: Vec<&str> = req["secrets"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect();
+        // The hub's copy only picks which mode to ask for. The phone checks it
+        // against the policy, and what is used below comes from the signed lease.
+        // A live lease already says, so using one never needs the hub.
+        let mut state = Value::Null;
+        let mut mode_of = |name: &str| -> Result<Mode, Failure> {
+            let t = now();
+            let live = self.leases.lock().unwrap().iter().find_map(|h| {
+                let l = h.active.lease();
+                (l.secret_id == name && l.target == command && l.session_id == session && h.active.is_live(t)).then_some(l.mode)
+            });
+            if let Some(mode @ (Mode::Run | Mode::Ssh)) = live {
+                return Ok(mode);
+            }
+            if state.is_null() {
+                state = self.hub.get("/v1/state").map_err(hub_failure)?;
+            }
+            let doc = state["secrets"].as_array().and_then(|s| s.iter().find(|s| s["id"] == name));
+            let meta: Value = doc.and_then(|d| serde_json::from_str(d["meta"].as_str()?).ok()).unwrap_or_default();
+            Ok(if meta["type"] == "ssh" { Mode::Ssh } else { Mode::Run })
+        };
+        let mut items = serde_json::Map::new();
+        let mut serving: Option<Serving> = None;
+        for name in names {
+            let mode = mode_of(name)?;
+            let (value, lease) = self.acquire(name, mode, command, session, req["reason"].as_str().unwrap_or(""), req["secs"].as_u64())?;
+            let value = zeroize::Zeroizing::new(value);
+            let kind = lease.item.as_ref().and_then(|i| i["type"].as_str()).unwrap_or("");
+            if (mode == Mode::Ssh) != (kind == "ssh") {
+                return fail(70, format!("the phone approved {name} as something else"));
+            }
+            self.report(&lease, "used", &format!("{}: {}", if mode == Mode::Ssh { "ssh" } else { "run" }, command.chars().take(80).collect::<String>()));
+            let mut item = lease.item.clone().unwrap_or_else(|| json!({}));
+            if mode == Mode::Ssh {
+                let key = ssh::Key::new(lease, &value).map_err(|e| (65, e))?;
+                // Listed before the next secret is asked for: a revocation that
+                // comes while the phone is still deciding that one counts here.
+                if serving.is_none() {
+                    let dir = crate::socket_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                    let agent = ssh::Agent::start(dir).map_err(|e| (74, format!("cannot start the SSH agent: {e}")))?;
+                    self.agents.lock().unwrap().push(agent.clone());
+                    serving = Some(Serving { daemon: self.clone(), agent });
+                }
+                serving.as_ref().expect("made above").agent.add(key);
+            } else {
+                item["value"] = json!(b64u(&value));
+            }
+            items.insert(name.to_string(), item);
         }
-        Ok(json!({ "values": values }))
+        let mut reply = json!({ "items": items });
+        if let Some(s) = &serving {
+            reply["ssh_auth_sock"] = json!(s.agent.path);
+        }
+        Ok((reply, serving))
     }
 
     fn op_ls(&self) -> Result<Value, Failure> {
@@ -302,7 +370,12 @@ impl Daemon {
             .flatten()
             .map(|s| {
                 let meta: Value = serde_json::from_str(s["meta"].as_str().unwrap_or("{}")).unwrap_or_default();
-                json!({ "name": s["id"], "modes": meta["modes"], "hosts": meta["hosts"], "max_lease_secs": meta["max_lease_secs"] })
+                let mut row = json!({ "name": s["id"], "modes": meta["modes"], "hosts": meta["hosts"], "max_lease_secs": meta["max_lease_secs"] });
+                if meta["type"].is_string() {
+                    row["type"] = meta["type"].clone();
+                    row["fields"] = meta["fields"].clone();
+                }
+                row
             })
             .collect();
         Ok(json!({ "secrets": secrets }))
@@ -376,7 +449,6 @@ impl Daemon {
     fn handle(&self, req: &Value) -> Result<Value, Failure> {
         match req["op"].as_str() {
             Some("http") => self.op_http(req),
-            Some("acquire") => self.op_acquire(req),
             Some("ls") => self.op_ls(),
             Some("mac-key") => self.op_mac_key(req),
             Some("status") => self.op_status(),
@@ -453,13 +525,14 @@ fn lease_summary(lease: &Lease, live: Option<(u32, u64)>) -> Value {
     v
 }
 
-fn serve(daemon: &Daemon, stream: UnixStream) {
+fn serve(daemon: &Arc<Daemon>, stream: UnixStream) {
     let mut line = String::new();
     if BufReader::new(&stream).read_line(&mut line).unwrap_or(0) == 0 {
         return;
     }
+    let mut serving = None;
     let reply = match serde_json::from_str::<Value>(&line) {
-        Ok(req) => match daemon.handle(&req) {
+        Ok(req) => match if req["op"] == "acquire" { daemon.op_acquire(&req).map(|(v, s)| { serving = s; v }) } else { daemon.handle(&req) } {
             Ok(mut v) => {
                 v["ok"] = json!(true);
                 v
@@ -469,6 +542,12 @@ fn serve(daemon: &Daemon, stream: UnixStream) {
         Err(_) => json!({ "ok": false, "code": 64, "error": "bad request" }),
     };
     let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
+    if serving.is_some() {
+        // The caller keeps this connection open while its command runs. The
+        // system closes it if the caller dies, so an agent never outlives it.
+        let mut end = [0u8; 1];
+        let _ = (&stream).read(&mut end);
+    }
 }
 
 pub fn run(config: Config) -> ! {
@@ -491,6 +570,7 @@ pub fn run(config: Config) -> ! {
         phone_enc: EncPublicKey(config.phone_enc_pub.clone()),
         leases: Mutex::new(Vec::new()),
         waiting: Mutex::new(Vec::new()),
+        agents: Mutex::new(Vec::new()),
         config,
     });
     eprintln!("secret-agent: daemon for {} is running", daemon.config.name);
