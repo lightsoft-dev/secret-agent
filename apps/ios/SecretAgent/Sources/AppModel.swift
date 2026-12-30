@@ -125,6 +125,15 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// An alert was tapped: shows the oldest waiting item, unless a decision is already on screen.
+    func openFromAlert() {
+        Task {
+            await refresh()
+            Alerts.shared.tapped = false
+            if route == .post, confirm == nil, recovery == nil, let next = queue.first { route = next.route }
+        }
+    }
+
     private func follow() {
         guard !following, phone != nil else { return }
         following = true
@@ -179,6 +188,7 @@ final class AppModel: ObservableObject {
     }
 
     private func forgetVault() {
+        Alerts.shared.forget()
         phone = nil
         remote = nil
         events = []

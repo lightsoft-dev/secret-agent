@@ -1184,6 +1184,7 @@ struct InviteView: View {
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var alerts = Alerts.shared
     var body: some View {
         Sheet(back: ("Back to post", .post)) {
             Heading("Phone settings")
@@ -1196,7 +1197,24 @@ struct SettingsView: View {
                                            : "Software keys (Simulator). Nothing here is protected by hardware.")
                 }
                 Receipt(label: "Request notifications", color: Palette.action, icon: "bell", bottomRule: false) {
-                    Text("Not available in this build. Keep the app open to see requests arrive.")
+                    switch alerts.state {
+                    case .on: Text("On. An alert says only that something is waiting. Names and commands stay in the app.")
+                    case .off: Text("Off. Keep the app open to see requests arrive.")
+                    case .blocked: Text("Allow notifications for Secret Agent in this phone’s settings to receive requests.")
+                    }
+                    if alerts.state == .blocked {
+                        Button("Open phone settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                        }.buttonStyle(LinkButton()).accessibilityIdentifier("open-phone-settings")
+                    } else {
+                        let on = alerts.state == .on
+                        Button(on ? "Disable request alerts" : "Enable request alerts") {
+                            model.act(done: on ? "Request alerts are off." : "Request alerts are on.") { phone in
+                                guard let phone else { return }
+                                if on { try await Alerts.shared.disable(phone) } else { try await Alerts.shared.enable(phone) }
+                            }
+                        }.buttonStyle(LinkButton()).disabled(model.busy).accessibilityIdentifier("toggle-push")
+                    }
                 }
                 Receipt(label: "Delete this vault", color: Palette.danger, icon: "trash") {
                     Text("Erases every key, computer and record of this vault, on the hub and on this phone. " +
