@@ -10,7 +10,7 @@ final class PairingTests: XCTestCase {
         model.enrollment = .notEnrolled
         let host = NSHostingView(rootView: MenuBarPopover(model: model))
         XCTAssertEqual(host.fittingSize.width, 380)
-        model.pairCode = "sample"
+        model.pairState = .showing("sample", until: Date().addingTimeInterval(600))
         host.layoutSubtreeIfNeeded()
         XCTAssertEqual(host.fittingSize.width, 512)
         model.cancelPairing()
@@ -23,7 +23,7 @@ final class PairingTests: XCTestCase {
         let sample = String(repeating: "Sample only. This cannot pair a computer. ", count: 9)
         let model = Model()
         model.enrollment = .notEnrolled
-        model.pairCode = sample
+        model.pairState = .showing(sample, until: Date().addingTimeInterval(600))
         for scale: CGFloat in [1, 2] {
             let view = PopoverView(model: model)
                 .environment(\.displayScale, scale)

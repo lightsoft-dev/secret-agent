@@ -8,6 +8,12 @@ struct KeySummary: Identifiable, Equatable {
     let id: String
     let hosts: [String], modes: [String], seconds: Int
 
+    func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || id.localizedCaseInsensitiveContains(term)
+            || hosts.contains { $0.localizedCaseInsensitiveContains(term) }
+    }
+
     var duration: String {
         if seconds >= 3600 && seconds % 3600 == 0 { return "\(seconds / 3600) h" }
         if seconds >= 60 && seconds % 60 == 0 { return "\(seconds / 60) min" }
@@ -67,6 +73,7 @@ final class MacVault: ObservableObject {
     @Published private(set) var requests: [MacRequest] = []
 
     private var device = "", hub = "", signer = ""
+    private static let lockInterval: TimeInterval = 120
     private var expires = Date.distantPast
     private var context: LAContext?
     private var task: Task<Void, Never>?
@@ -103,6 +110,20 @@ final class MacVault: ObservableObject {
 
     func tick(_ now: Date) {
         if unlocked && now >= expires { lock() }
+    }
+
+    func remaining(at date: Date) -> TimeInterval {
+        // The last timer tick may predate authentication by a fraction of a second.
+        unlocked ? min(Self.lockInterval, max(0, expires.timeIntervalSince(date))) : 0
+    }
+
+    // Older daemons and requests without a valid local nonce still appear as phone-only.
+    func localRequest(for waiting: Waiting) -> MacRequest? {
+        guard enabled else { return nil }
+        return requests.first {
+            $0.id == waiting.id && $0.secret == waiting.secret && $0.mode == waiting.mode
+                && $0.target == waiting.target && $0.session == waiting.session
+        }
     }
 
     func lock() {
@@ -155,7 +176,7 @@ final class MacVault: ObservableObject {
             let entries = rows.compactMap(KeySummary.init)
             guard entries.count == rows.count else { throw KitError.message("The hub returned an invalid key policy.") }
             self.keys = entries.sorted { $0.id < $1.id }
-            self.expires = Date().addingTimeInterval(120)
+            self.expires = Date().addingTimeInterval(Self.lockInterval)
             self.unlocked = true
         }
     }
