@@ -54,6 +54,8 @@ $B/secret-agent status
 $B/secret-agent revoke
 ```
 
+A key can be used right after `add`, while it still waits on the phone. The phone then shows the key and its first use on one screen, and one tap, with one device unlock, stores the key and allows that use. Later uses ask as usual.
+
 ### SSH keys and files
 
 ```

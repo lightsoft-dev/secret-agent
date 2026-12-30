@@ -544,7 +544,8 @@ export class Vault extends DurableObject {
       case "POST requests": {
         const refused = computerOnly(); if (refused) return refused;
         if (typeof body.secret_id !== "string") return fail(400, "secret_id is required");
-        if (!this.get("secret", body.secret_id)) return fail(404, "no such secret");
+        // A computer may ask for a key it has just sent: the phone can then save it and allow the use together.
+        if (!this.get("secret", body.secret_id) && !this.list("deposit").some((d) => d.name === body.secret_id && d.computer === caller.id)) return fail(404, "no such secret");
         if (this.list("request").filter((r) => r.status === "pending" && !this.expireIfStale(r)).length >= LIMITS.pendingRequests) return fail(429, "too many requests are waiting on the phone");
         const id = randomId();
         this.put("request", id, { ...body, id, computer: caller.id, status: "pending", vault: this.vault, created: now() });

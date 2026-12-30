@@ -97,6 +97,8 @@ A computer pins the phone's keys from the invite, which reaches it from the phon
 
 A key sent from a computer for storage is HPKE-sealed to the phone's key with info `secret-agent/deposit/v1\n<name>`.
 
+A computer may request a use of a key that it sent and that is not stored yet. The hub accepts the request when that computer has a waiting deposit with that name. The phone pairs the two by computer and name, checks the request against the policy being saved, and only then stores the key and signs the lease. The lease and its delivery are the same as for a stored key.
+
 ## Pairing a computer by scan
 
 The computer makes its signing and encryption keys and a 16-byte random `code`, and shows

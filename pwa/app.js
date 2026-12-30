@@ -292,7 +292,9 @@ function recoveryPage() {
 }
 function queue() {
   const items = [];
-  for (const [kind, rows] of [["request", S.remote.requests], ["computer", S.remote.devices.filter(d => d.status === "pending")], ["deposit", S.remote.deposits]]) {
+  // A use of a key that is itself still waiting is decided together with the key.
+  const together = new Set(S.remote.deposits.map(d => Phone.pendingUse(d, S.remote.requests)?.id));
+  for (const [kind, rows] of [["request", S.remote.requests.filter(r => !together.has(r.id))], ["computer", S.remote.devices.filter(d => d.status === "pending")], ["deposit", S.remote.deposits]]) {
     for (const row of rows) items.push({ kind, row });
   }
   return items.sort((a, b) => a.row.created - b.row.created || a.row.id.localeCompare(b.row.id));
@@ -336,7 +338,10 @@ function beginReview(item) {
   S.review = review;
   S.message = "";
   const { kind, row } = item;
-  if (kind === "deposit") review.policy = policyDraft(row.suggested);
+  if (kind === "deposit") {
+    review.policy = policyDraft(row.suggested);
+    review.use = Phone.pendingUse(row, S.remote.requests)?.id;
+  }
   render(true);
   if (kind === "request") return;
   const read = kind === "computer" ? c.fingerprint(row.sign_pub, row.enc_pub) : S.phone.openDeposit(row).then(async bytes => {
@@ -370,17 +375,58 @@ function reviewPage() {
     button("refuse-pair", "Refuse pairing", () => finishReview(() => S.phone.removeDevice(r.id), "Pairing refused."), "danger-link wide"));
   const d = S.review.policy;
   const exists = S.remote.secrets.some(s => s.id === r.name);
+  // Only a use that was on screen from the start, or that was added by a tap: nothing changes under a finger.
+  const waiting = Phone.pendingUse(r, S.remote.requests);
+  const use = waiting?.id === S.review.use ? waiting : undefined;
+  let refusal = null, max = 0;
+  if (use) {
+    try {
+      const wanted = policy(d);
+      max = wanted.maxSecs;
+      refusal = Phone.refusal(use, d.type ? { modes: [d.type === "ssh" ? "ssh" : "run"], hosts: [] } : { ...wanted, hosts: wanted.hosts.map(h => h.toLowerCase()) }, S.phone.state.computers[use.computer]);
+    } catch (error) { refusal = errorText(error); }
+  }
+  const { selected, options } = durations(use, max);
   return sheet(back(), legend(d.type ? "Incoming " + (typeLabels[d.type] || "item") : "Incoming key"), title(r.name, "mono"),
     p("Submitted by " + S.phone.computerName(r.computer) + ". Compare this hint with the original value."),
     receipt("Opened on this phone", el("strong", { id: "value-hint", class: "mono" }, S.review.proof || S.review.problem || "Opening key…")),
     el("h2", {}, "Storage policy"), p("Review the computer’s suggested settings before saving.", "small"),
     policyFields(d), exists && p("Saving replaces the existing key with this name.", "error"),
-    button("accept-key", exists ? "Replace stored key" : "Accept and save key", () => finishReview(() => S.phone.storeDeposit(r, policy(d)), "Incoming key saved."),
-      exists ? "destructive" : "primary", { disabled: S.busy || !S.review.proof }),
-    button("discard-key", "Discard incoming key", () => finishReview(() => S.phone.rejectDeposit(r), "Incoming key discarded."), "danger-link wide"));
+    waiting && !use && button("add-use", "A use of this key is waiting. Review it here", () => { S.review.use = waiting.id; render(); }, "wide"),
+    use && [el("h2", {}, "First use"), p("The same computer wants to use this key now.", "small"),
+      usePart(use, { type: d.type, fields: d.fields, hosts: d.hosts.split(",").map(h => h.trim()).filter(Boolean) }),
+      refusal ? p(refusal, "notice error") : [durationPart(options, selected, max),
+        button("accept-and-grant", (exists ? "Replace key and allow " : "Save key and allow ") + (selected ? duration(selected) : "one use"), () => finishReview(() =>
+          S.phone.storeDeposit(r, policy(d), { request: use, choice: selected ? { secs: selected } : { once: true } }), "Key saved and access granted."),
+        exists ? "destructive" : "primary", { disabled: S.busy || !S.review.proof })]],
+    button("accept-key", (exists ? "Replace stored key" : "Accept and save key") + (use ? " only" : ""), () => finishReview(() => S.phone.storeDeposit(r, policy(d)), "Incoming key saved."),
+      use ? "wide" : exists ? "destructive" : "primary", { disabled: S.busy || !S.review.proof }),
+    button("discard-key", "Discard incoming key", () => finishReview(() => S.phone.rejectDeposit(r, exists ? undefined : waiting), "Incoming key discarded."), "danger-link wide"));
 }
 function readMeta(secret) {
   try { return JSON.parse(secret?.meta); } catch { return null; }
+}
+/** The grant durations a key's limit leaves, and the one to start with. */
+function durations(r, max) {
+  const options = [0, ...new Set([900, 3600, max].filter(n => n > 0 && n <= max).sort((a,b) => a-b))];
+  const requested = !r || r.once ? 0 : Math.min(r.secs, max);
+  // Start with a single use if no timed preset fits the requested duration.
+  return { options, selected: options.includes(S.review.seconds) ? S.review.seconds : options.filter(n => n <= requested).at(-1) || 0 };
+}
+function durationPart(options, selected, max) {
+  return [el("fieldset", {}, el("legend", {}, "Grant duration"), div("choices", options.map(secs =>
+    button("duration-" + secs, secs ? duration(secs) : "One use", () => { S.review.seconds = secs; render(); }, "",
+      { "aria-pressed": String(selected === secs) })))),
+  p("Key limit · " + duration(max) + (selected ? "" : ". One use expires after " + duration(Math.min(300, max)) + "."), "small")];
+}
+/** What a request asks for: the use, its target and the agent's own words. */
+function usePart(r, meta) {
+  return [legend(modeLabels[r.mode] || r.mode), code(r.target),
+    itemLabel(meta) && p(itemLabel(meta), "small mono literal"),
+    r.mode === "ssh" && p("The command above decides where it signs in. Check the destination yourself.", "small"),
+    !["run", "ssh"].includes(r.mode) && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
+    p("Requested duration · " + (r.once ? "one use" : duration(r.secs)), "small"),
+    div("quote", legend("Agent’s words"), el("blockquote", { id: "agent-reason", class: "literal", dir: "auto" }, r.reason || "(No reason supplied)"))];
 }
 function requestPage(r) {
   const meta = readMeta(S.remote.secrets.find(s => s.id === r.secret_id));
@@ -391,27 +437,15 @@ function requestPage(r) {
   const refusal = !match ? "The computer’s current keys could not be matched to a paired computer." :
     !Array.isArray(meta?.modes) || !Array.isArray(meta?.hosts) || !Number.isSafeInteger(max) || max < 1 ?
     "A usable key policy is missing." : Phone.refusal(r, meta, pinned);
-  const options = [0, ...new Set([900, 3600, max].filter(n => n > 0 && n <= max).sort((a,b) => a-b))];
-  const requested = r.once ? 0 : Math.min(r.secs, max);
-  // Start with a single use if no timed preset fits the requested duration.
-  const selected = options.includes(S.review.seconds) ? S.review.seconds : options.filter(n => n <= requested).at(-1) || 0;
+  const { options, selected } = durations(r, max);
   const label = selected ? "Grant " + duration(selected) : "Grant one use";
   return sheet(back(), legend("Access request"), title(r.secret_id, "mono"),
     div(match ? "receipt verified" : "receipt unverified",
       legend([icon(match ? "verified" : "warning"), match ? "Paired keys match" : "Computer unverified"]),
       el("strong", {}, S.phone.computerName(r.computer)),
       p(["Session", r.session || "unspecified"].join(" · "), "small mono literal")),
-    legend(modeLabels[r.mode] || r.mode), code(r.target),
-    itemLabel(meta) && p(itemLabel(meta), "small mono literal"),
-    r.mode === "ssh" && p("The command above decides where it signs in. Check the destination yourself.", "small"),
-    !["run", "ssh"].includes(r.mode) && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
-    p("Requested duration · " + (r.once ? "one use" : duration(r.secs)), "small"),
-    div("quote", legend("Agent’s words"), el("blockquote", { id: "agent-reason", class: "literal", dir: "auto" }, r.reason || "(No reason supplied)")),
-    refusal ? p(refusal, "notice error") : [
-      el("fieldset", {}, el("legend", {}, "Grant duration"), div("choices", options.map(secs =>
-        button("duration-" + secs, secs ? duration(secs) : "One use", () => { S.review.seconds = secs; render(); }, "",
-          { "aria-pressed": String(selected === secs) })))),
-      p("Key limit · " + duration(max) + (selected ? "" : ". One use expires after " + duration(Math.min(300, max)) + "."), "small"),
+    usePart(r, meta),
+    refusal ? p(refusal, "notice error") : [durationPart(options, selected, max),
       button("grant", label, () => finishReview(() => S.phone.decide(r, selected ? { secs: selected } : { once: true }), "Access granted."), "primary")],
     button("refuse-access", "Refuse access", () => finishReview(() => S.phone.decide(r, null), "Access refused."), "danger-link wide"));
 }

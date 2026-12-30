@@ -3,6 +3,7 @@
 
 import CryptoKit
 import Foundation
+import LocalAuthentication
 
 public enum KitError: LocalizedError {
     case message(String)
@@ -74,6 +75,13 @@ func jsonString(_ s: String) -> String {
 public protocol EncKey {
     var publicRaw: Data { get }  // uncompressed SEC1 point
     func dh(_ peer: Data) throws -> Data
+    /// The same key for one decision: the device unlock is asked once, at its first use.
+    /// Drop it when the decision is made or left.
+    func session() -> EncKey
+}
+
+extension EncKey {
+    public func session() -> EncKey { self }
 }
 
 /// A key that signs hub requests and deliveries.
@@ -104,6 +112,11 @@ public struct EnclaveEncKey: EncKey {
     public var publicRaw: Data { key.publicKey.x963Representation }
     public func dh(_ peer: Data) throws -> Data {
         try key.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: peer)).withUnsafeBytes { Data($0) }
+    }
+    public func session() -> EncKey {
+        // The unlock belongs to the context: once it is given, this copy of the key does not ask again.
+        guard let key = try? SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: key.dataRepresentation, authenticationContext: LAContext()) else { return self }
+        return EnclaveEncKey(key)
     }
 }
 

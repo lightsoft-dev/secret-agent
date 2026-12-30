@@ -58,6 +58,8 @@ Wait for a control to be **enabled** before clicking it. Async operations can dr
 | Access review | Refuse access | `refuse-access` |
 | Pairing review | Pair this computer / Refuse pairing | `pair` / `refuse-pair` |
 | Incoming key | Accept and save key / Replace stored key | `accept-key` |
+| Incoming key with a waiting use | Save key and allow … / Replace key and allow … | `accept-and-grant` |
+| Incoming key, when a use arrives later | A use of this key is waiting. Review it here | `add-use` |
 | Incoming key | Discard incoming key | `discard-key` |
 | Inventory | Enter a new key / Delete key | `new-key` / `delete-<key_id>` |
 | New key | Back to inventory / Save new key | `back` / `save-key` |

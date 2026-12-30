@@ -5,6 +5,7 @@
 //! each way.
 
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::PermissionsExt,
@@ -68,6 +69,9 @@ struct Daemon {
     leases: Mutex<Vec<Held>>,
     /// Requests waiting for an answer on the phone, for `status` to show.
     waiting: Mutex<Vec<Value>>,
+    /// The settings suggested with each key sent from here, by name. They stand
+    /// in for the stored policy while the key still waits on the phone.
+    sent: Mutex<HashMap<String, Value>>,
     /// SSH agents that a running command is using.
     agents: Mutex<Vec<Arc<ssh::Agent>>>,
 }
@@ -144,6 +148,15 @@ impl Daemon {
         (before - leases.len()).max(running)
     }
 
+    /// A secret's policy as the hub lists it. For a key that was sent from here
+    /// and is not stored yet, what was suggested with it.
+    fn meta_of(&self, state: &Value, name: &str) -> Option<Value> {
+        match state["secrets"].as_array().and_then(|s| s.iter().find(|s| s["id"] == name)) {
+            Some(doc) => Some(serde_json::from_str(doc["meta"].as_str().unwrap_or("{}")).unwrap_or_default()),
+            None => self.sent.lock().unwrap().get(name).cloned(),
+        }
+    }
+
     /// Returns the secret's value for one use under a lease, asking the phone
     /// for a new lease when none covers this use.
     fn acquire(&self, secret: &str, mode: Mode, target: &str, session: &str, reason: &str, secs: Option<u64>) -> Result<(Vec<u8>, Lease), Failure> {
@@ -163,8 +176,7 @@ impl Daemon {
 
         // What the stored policy plainly forbids fails here, without ringing
         // the phone. (The phone checks again: it does not trust this copy.)
-        if let Some(secret_doc) = self.hub.get("/v1/state").map_err(hub_failure)?["secrets"].as_array().and_then(|s| s.iter().find(|s| s["id"] == secret)) {
-            let meta: Value = serde_json::from_str(secret_doc["meta"].as_str().unwrap_or("{}")).unwrap_or_default();
+        if let Some(meta) = self.meta_of(&self.hub.get("/v1/state").map_err(hub_failure)?, secret) {
             let mode_name = serde_json::to_value(mode).unwrap_or_default();
             if !meta["modes"].as_array().is_some_and(|m| m.contains(&mode_name)) {
                 return fail(77, format!("{secret}'s policy does not allow {}", mode_name.as_str().unwrap_or("this use")));
@@ -323,8 +335,7 @@ impl Daemon {
             if state.is_null() {
                 state = self.hub.get("/v1/state").map_err(hub_failure)?;
             }
-            let doc = state["secrets"].as_array().and_then(|s| s.iter().find(|s| s["id"] == name));
-            let meta: Value = doc.and_then(|d| serde_json::from_str(d["meta"].as_str()?).ok()).unwrap_or_default();
+            let meta = self.meta_of(&state, name).unwrap_or_default();
             Ok(if meta["type"] == "ssh" { Mode::Ssh } else { Mode::Run })
         };
         let mut items = serde_json::Map::new();
@@ -443,6 +454,11 @@ impl Daemon {
         // nor this computer can read it back.
         let sealed = hpke_seal(&self.phone_enc, format!("secret-agent/deposit/v1\n{name}").as_bytes(), b"", &value).map_err(|e| (70, e.to_string()))?;
         let made = self.hub.post("/v1/deposits", &json!({ "name": name, "sealed": sealed, "suggested": req["suggested"] })).map_err(hub_failure)?;
+        let mut meta = req["suggested"].clone();
+        if !meta["modes"].as_array().is_some_and(|m| !m.is_empty()) {
+            meta["modes"] = json!(["http"]); // what the phone starts from
+        }
+        self.sent.lock().unwrap().insert(name.to_string(), meta);
         Ok(json!({ "id": made["id"] }))
     }
 
@@ -570,6 +586,7 @@ pub fn run(config: Config) -> ! {
         phone_enc: EncPublicKey(config.phone_enc_pub.clone()),
         leases: Mutex::new(Vec::new()),
         waiting: Mutex::new(Vec::new()),
+        sent: Mutex::new(HashMap::new()),
         agents: Mutex::new(Vec::new()),
         config,
     });

@@ -610,7 +610,9 @@ struct Waiting {
 extension AppModel {
     /// Everything that needs a decision, oldest first.
     var queue: [Waiting] {
-        let items = list("requests").map { Waiting(route: .access($0.rowId), kind: "Key access", name: $0.s("secret_id"), created: $0.i("created")) }
+        // A use of a key that is itself still waiting is decided together with the key.
+        let together = Set(list("deposits").compactMap { Phone.pendingUse(of: $0, in: list("requests"))?.rowId })
+        let items = list("requests").filter { !together.contains($0.rowId) }.map { Waiting(route: .access($0.rowId), kind: "Key access", name: $0.s("secret_id"), created: $0.i("created")) }
             + pendingDevices.map { Waiting(route: .pairing($0.rowId), kind: "Computer pairing", name: $0.s("name"), created: $0.i("created")) }
             + list("deposits").map { Waiting(route: .incoming($0.rowId), kind: "Incoming key", name: $0.s("name"), created: $0.i("created")) }
         return items.sorted { $0.created < $1.created }
@@ -743,11 +745,7 @@ struct AccessReview: View {
         let device = model.list("devices").first { $0.rowId == request.s("computer") }
         let match = device.map { $0.s("status") == "active" && model.phone?.state.computers[$0.rowId] != nil && model.phone?.keyChanged($0) == false } ?? false
         let refusal = !match ? "The computer’s current keys could not be matched to a paired computer." : model.phone?.refusal(request, meta: meta)
-        let options = [0] + Array(Set([900, 3600, maxSecs].filter { $0 > 0 && $0 <= maxSecs })).sorted()
-        let once = request["once"] as? Bool == true
-        let asked = once ? 0 : (options.last { $0 <= min(request.i("secs"), maxSecs) } ?? 0)
-        let chosen = pick ?? asked
-        let mode = request.s("mode")
+        let chosen = pick ?? GrantDuration.asked(request, maxSecs)
         return Sheet(back: ("Back to post", .post)) {
             VStack(alignment: .leading, spacing: 8) {
                 Legend("Access request")
@@ -759,34 +757,11 @@ struct AccessReview: View {
                 Text("Session · \(oneLine(request.s("session")).isEmpty ? "unspecified" : oneLine(request.s("session")))")
                     .font(.system(.subheadline, design: .monospaced)).foregroundStyle(Palette.muted)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Legend(modeLabels[mode] ?? mode)
-                Text(oneLine(request.s("target"))).font(mono)
-            }
-            if let label = itemLabel(meta) { Note(label) }
-            if mode == "ssh" { Note("The command above decides where it signs in. Check the destination yourself.") }
-            if !["run", "ssh"].contains(mode), (meta?["hosts"] as? [String])?.isEmpty == true {
-                Text("This key has no host limit. Check the destination yourself.").font(.footnote).foregroundStyle(Palette.danger)
-            }
-            Note("Requested duration · \(once ? "one use" : duration(request.i("secs")))")
-            // What the agent wrote is a claim, not a fact the phone checked.
-            VStack(alignment: .leading, spacing: 8) {
-                Legend("Agent’s words", color: Palette.muted)
-                Text(request.s("reason").isEmpty ? "(No reason supplied)" : oneLine(request.s("reason"), 600)).accessibilityIdentifier("agent-reason")
-            }
-            .lineSpacing(3).padding(.vertical, 14).padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.muted.opacity(0.09))
-            .overlay(alignment: .leading) { Rectangle().fill(Palette.edge).frame(width: 3) }
-            .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 12, topTrailingRadius: 12))
+            RequestedUse(request: request, meta: meta)
             if let refusal {
                 Notice(text: refusal)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Grant duration").font(.subheadline.weight(.semibold))
-                    Choices(options: options, selected: chosen) { pick = $0 }
-                }
-                Note("Key limit · \(duration(maxSecs))" + (chosen == 0 ? ". One use expires after \(duration(min(300, maxSecs)))." : ""))
+                GrantDuration(maxSecs: maxSecs, chosen: chosen) { pick = $0 }
                 Button(chosen == 0 ? "Grant one use" : "Grant \(duration(chosen))") {
                     let request = SendableJSON(request)
                     model.act(done: "Access granted.", then: .post) { _ = try await $0?.decide(request.value, chosen == 0 ? .once : .seconds(chosen)) }
@@ -797,6 +772,55 @@ struct AccessReview: View {
                 model.act(done: "Access refused.", then: .post) { _ = try await $0?.decide(request.value, .deny) }
             }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true)).disabled(model.busy).padding(.top, -4)
         }
+    }
+}
+
+/// What a request asks for: the use, its target and the agent's own words.
+struct RequestedUse: View {
+    let request: JSON
+    let meta: JSON?
+    var body: some View {
+        let mode = request.s("mode")
+        VStack(alignment: .leading, spacing: 8) {
+            Legend(modeLabels[mode] ?? mode)
+            Text(oneLine(request.s("target"))).font(mono)
+        }
+        if let label = itemLabel(meta) { Note(label) }
+        if mode == "ssh" { Note("The command above decides where it signs in. Check the destination yourself.") }
+        if !["run", "ssh"].contains(mode), (meta?["hosts"] as? [String])?.isEmpty == true {
+            Text("This key has no host limit. Check the destination yourself.").font(.footnote).foregroundStyle(Palette.danger)
+        }
+        Note("Requested duration · \(request["once"] as? Bool == true ? "one use" : duration(request.i("secs")))")
+        // What the agent wrote is a claim, not a fact the phone checked.
+        VStack(alignment: .leading, spacing: 8) {
+            Legend("Agent’s words", color: Palette.muted)
+            Text(request.s("reason").isEmpty ? "(No reason supplied)" : oneLine(request.s("reason"), 600)).accessibilityIdentifier("agent-reason")
+        }
+        .lineSpacing(3).padding(.vertical, 14).padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.muted.opacity(0.09))
+        .overlay(alignment: .leading) { Rectangle().fill(Palette.edge).frame(width: 3) }
+        .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 12, topTrailingRadius: 12))
+    }
+}
+
+struct GrantDuration: View {
+    let maxSecs: Int, chosen: Int
+    let pick: (Int) -> Void
+
+    static func options(_ maxSecs: Int) -> [Int] {
+        [0] + Array(Set([900, 3600, maxSecs].filter { $0 > 0 && $0 <= maxSecs })).sorted()
+    }
+    /// The preset closest to what was asked; 0 means one use.
+    static func asked(_ request: JSON, _ maxSecs: Int) -> Int {
+        request["once"] as? Bool == true ? 0 : options(maxSecs).last { $0 <= min(request.i("secs"), maxSecs) } ?? 0
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Grant duration").font(.subheadline.weight(.semibold))
+            Choices(options: Self.options(maxSecs), selected: chosen, pick: pick)
+        }
+        Note("Key limit · \(duration(maxSecs))" + (chosen == 0 ? ". One use expires after \(duration(min(300, maxSecs)))." : ""))
     }
 }
 
@@ -839,10 +863,26 @@ struct IncomingReview: View {
     @State private var item: Policy?
     @State private var hint: String?
     @State private var problem: String?
+    /// The use shown on this screen. One that arrives later joins only by a tap, so nothing changes under a finger.
+    @State private var useId: String?
+    @State private var pick: Int?
+    /// Unlocked once when the key is opened, then used to store it and to allow its use.
+    @State private var key: EncKey?
+    @Environment(\.scenePhase) private var phase
+
+    private var policy: Policy { item ?? Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs) }
+
+    /// The policy on screen, in the shape the request is checked against.
+    private var draft: JSON {
+        if let item { return ["type": item.type ?? "", "fields": item.fields, "modes": [item.type == "ssh" ? "ssh" : "run"], "hosts": [String]()] }
+        return ["modes": ["http"] + (allowRun ? ["run"] : []), "hosts": PolicyFields.hostList(hosts).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }]
+    }
 
     var body: some View {
         if let deposit = model.list("deposits").first(where: { $0.rowId == id }) {
             let exists = model.list("secrets").contains { $0.rowId == deposit.s("name") }
+            let waiting = Phone.pendingUse(of: deposit, in: model.list("requests"))
+            let use = waiting?.rowId == useId ? waiting : nil
             Sheet(back: ("Back to post", .post)) {
                 Legend("Incoming key")
                 Heading(deposit.s("name"), monospaced: true)
@@ -850,6 +890,14 @@ struct IncomingReview: View {
                 Receipt(label: "Opened on this phone", color: problem != nil ? Palette.danger : hint == nil ? Palette.muted : Palette.action,
                         icon: hint == nil ? "lock" : "lock.open") {
                     Text(hint ?? problem ?? "Sealed").font(.system(.body, design: .monospaced).weight(.semibold)).accessibilityIdentifier("value-hint")
+                }
+                if let waiting, use == nil {
+                    Button("A use of this key is waiting. Review it here") { useId = waiting.rowId }.buttonStyle(OutlineButton()).accessibilityIdentifier("add-use")
+                }
+                if let use {
+                    Text("First use").sectionTitle()
+                    Note("The same computer wants to use this key now.")
+                    RequestedUse(request: use, meta: hint == nil ? deposit["suggested"] as? JSON : draft)
                 }
                 if hint == nil && problem == nil {
                     // Opening it uses the vault's device key, so the phone asks for its unlock.
@@ -864,17 +912,45 @@ struct IncomingReview: View {
                         PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
                     }
                     if exists { Text("Saving replaces the existing key with this name.").foregroundStyle(Palette.danger) }
-                    Button(exists ? "Replace stored key" : "Accept and save key") {
-                        let (deposit, policy) = (SendableJSON(deposit), item ?? Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
-                        model.act(done: "Incoming key saved.", then: .post) { try await $0?.storeDeposit(deposit.value, policy: policy) }
-                    }.buttonStyle(exists ? SolidButton(fill: Palette.danger, ink: Palette.ground) : SolidButton()).disabled(model.busy).accessibilityIdentifier("accept-key")
+                    let solid = exists ? SolidButton(fill: Palette.danger, ink: Palette.ground) : SolidButton()
+                    if let use {
+                        let limit = policy.maxSecs, chosen = pick ?? GrantDuration.asked(use, limit)
+                        if let refusal = model.phone?.refusal(use, meta: draft) {
+                            Notice(text: refusal)
+                        } else {
+                            GrantDuration(maxSecs: limit, chosen: chosen) { pick = $0 }
+                            Button("\(exists ? "Replace" : "Save") key and allow \(chosen == 0 ? "one use" : duration(chosen))") {
+                                store(deposit, granting: use, chosen == 0 ? .once : .seconds(chosen))
+                            }.buttonStyle(solid).disabled(model.busy).accessibilityIdentifier("accept-and-grant")
+                        }
+                        Button(exists ? "Replace stored key only" : "Save key only") { store(deposit) }
+                            .buttonStyle(OutlineButton()).disabled(model.busy).accessibilityIdentifier("accept-key")
+                    } else {
+                        Button(exists ? "Replace stored key" : "Accept and save key") { store(deposit) }
+                            .buttonStyle(solid).disabled(model.busy).accessibilityIdentifier("accept-key")
+                    }
                 }
                 Button("Discard incoming key") {
-                    let deposit = SendableJSON(deposit)
-                    model.act(done: "Incoming key discarded.", then: .post) { try await $0?.rejectDeposit(deposit.value) }
+                    // Without the key its use cannot go on. A stored key with this name can still answer it.
+                    let (deposit, request) = (SendableJSON(deposit), exists ? nil : waiting.map(SendableJSON.init))
+                    model.act(done: "Incoming key discarded.", then: .post) { try await $0?.rejectDeposit(deposit.value, refusing: request?.value) }
                 }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true)).disabled(model.busy).padding(.top, -4)
             }
+            .onAppear { useId = waiting?.rowId }
+            .onChange(of: phase) { _, phase in if phase == .background { key = nil } }
+            .task(id: hint) {
+                // An unlock left on this screen does not last.
+                guard hint != nil, (try? await Task.sleep(nanoseconds: 120_000_000_000)) != nil else { return }
+                key = nil
+            }
         } else { ReviewEnded() }
+    }
+
+    private func store(_ deposit: JSON, granting use: JSON? = nil, _ choice: Choice = .once) {
+        let (deposit, policy, use, key) = (SendableJSON(deposit), policy, use.map(SendableJSON.init), key)
+        model.act(done: use == nil ? "Incoming key saved." : "Key saved and access granted.", then: .post) {
+            try await $0?.storeDeposit(deposit.value, policy: policy, granting: use.map { ($0.value, choice) }, using: key)
+        }
     }
 
     private func open(_ deposit: JSON) {
@@ -885,9 +961,11 @@ struct IncomingReview: View {
         if let m = (suggested["max_lease_secs"] as? NSNumber)?.intValue, [900, 3600, 28800].contains(m) { maxSecs = m }
         let type = suggested["type"] as? String
         if let type { item = Policy(type: type, fields: suggested["fields"] as? [String: String] ?? [:]) }
+        let session = model.phone?.encKey.session()
+        key = session
         let (deposit, phone) = (SendableJSON(deposit), model.phone)
         Task.detached {
-            let value = try? phone?.openDeposit(deposit.value)
+            let value = try? phone?.openDeposit(deposit.value, using: session)
             let text = value.flatMap { value in type.map { try? itemHint($0, value) } ?? valueHint(value) }
             await MainActor.run {
                 if let text { hint = text } else { problem = value == nil ? "This was not sealed for this phone." : "This does not read as the kind of item the computer named." }

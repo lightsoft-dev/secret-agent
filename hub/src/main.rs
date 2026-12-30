@@ -357,7 +357,10 @@ impl Hub {
             }),
             ("POST", ["v1", "requests"]) => computer_only().unwrap_or_else(|| {
                 let Some(secret_id) = body["secret_id"].as_str() else { return err(400, "secret_id is required") };
-                if self.get("secret", &format!("{}/{}", caller.vault, secret_id)).is_none() {
+                // A computer may ask for a key it has just sent: the phone can then save it and allow the use together.
+                if self.get("secret", &format!("{}/{}", caller.vault, secret_id)).is_none()
+                    && !self.list("deposit", &caller.vault).iter().any(|d| d["name"] == secret_id && d["computer"] == caller.id.as_str())
+                {
                     return err(404, "no such secret");
                 }
                 let id = random_id();
