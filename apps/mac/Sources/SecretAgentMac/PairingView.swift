@@ -122,8 +122,8 @@ struct PairingView: View {
 }
 
 private struct PairingIllustration: View {
-    private let blue = Color(light: 0x0689dc)
-    private let outline = Color(light: 0x2476b0)
+    private let jade = Color(light: 0x0a8765)
+    private let outline = Color(light: 0x2b6f5d)
 
     var body: some View {
         ZStack {
@@ -142,27 +142,24 @@ private struct PairingIllustration: View {
                 context.stroke(link, with: .color(.detail), style: StrokeStyle(lineWidth: 1.5, dash: [2, 5]))
             }
             // Use the same 344 × 125 coordinate system as the pairing panel.
-            RoundedRectangle(cornerRadius: 5).fill(Color(light: 0x9edcff))
+            RoundedRectangle(cornerRadius: 5).fill(Color(light: 0xa9e6cb))
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(outline, lineWidth: 1.5))
                 .frame(width: 95, height: 62).position(x: 103, y: 60)
             RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 86, height: 53)
                 .overlay {
-                    Circle().trim(from: 0, to: 0.75)
-                        .stroke(blue, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).frame(width: 24, height: 24)
-                    Circle().fill(blue).frame(width: 7, height: 7)
-                    Circle().stroke(Color(light: 0xd9f1ff)).frame(width: 38, height: 38)
+                    Glyph().foregroundStyle(jade).frame(width: 27, height: 27)
+                    Circle().stroke(Color(light: 0xd5f1e5)).frame(width: 38, height: 38)
                 }.position(x: 103, y: 60)
             let base = Path { path in
                 path.addLines([CGPoint(x: 56, y: 89), CGPoint(x: 151, y: 89), CGPoint(x: 161, y: 95),
                                CGPoint(x: 155, y: 99), CGPoint(x: 51, y: 99), CGPoint(x: 45, y: 95)])
                 path.closeSubpath()
             }
-            base.fill(Color(light: 0x85cdff)).overlay(base.stroke(outline))
+            base.fill(Color(light: 0x92dcbd)).overlay(base.stroke(outline))
             Rectangle().fill(outline).frame(width: 114, height: 1).position(x: 103, y: 95)
             Capsule().fill(outline).frame(width: 16, height: 1.5).position(x: 103, y: 92)
-            Image(systemName: "lock.fill").foregroundStyle(blue)
-                .frame(width: 24, height: 24).background(.white, in: Circle()).overlay(Circle().stroke(blue))
+            Image(systemName: "lock.fill").foregroundStyle(jade)
+                .frame(width: 24, height: 24).background(.white, in: Circle()).overlay(Circle().stroke(jade))
                 .position(x: 197, y: 60)
             RoundedRectangle(cornerRadius: 9).fill(.white)
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(outline, lineWidth: 1.7))
@@ -172,8 +169,8 @@ private struct PairingIllustration: View {
                     VStack {
                         Capsule().fill(outline).frame(width: 12, height: 2)
                         Spacer()
-                        Image(systemName: "viewfinder").font(.system(size: 32, weight: .light)).foregroundStyle(blue)
-                            .overlay(Rectangle().fill(blue.opacity(0.25)).frame(width: 28, height: 8).rotationEffect(.degrees(-15)))
+                        Image(systemName: "viewfinder").font(.system(size: 32, weight: .light)).foregroundStyle(jade)
+                            .overlay(Rectangle().fill(jade.opacity(0.25)).frame(width: 28, height: 8).rotationEffect(.degrees(-15)))
                         Spacer()
                         Capsule().fill(outline).frame(width: 12, height: 2)
                     }.padding(.vertical, 6)

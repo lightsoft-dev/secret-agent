@@ -104,18 +104,13 @@ code { font-size: .9em }
   text-decoration: none;
 }
 .mark {
-  display: inline-grid;
-  place-items: center;
+  display: inline-block;
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
-  background: var(--panel);
-  color: var(--signal);
+  border-radius: 9px;
+  background: var(--panel) url(/app/icon-192.png) center / cover;
 }
-.mark::before, .mark::after { content: ""; grid-area: 1 / 1; border-radius: 50% }
-.mark::before { width: 64%; height: 64%; border: 3px solid; border-top-color: transparent; transform: rotate(-45deg) }
-.mark::after { width: 17%; height: 17%; background: currentColor }
 .mast nav { display: contents }
 .links {
   grid-column: 1 / -1;

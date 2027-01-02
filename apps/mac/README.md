@@ -16,7 +16,7 @@ For GitHub downloads, use `--distribution` with a Developer ID Application ident
 
 The build signs the helper and app, then staples a ticket to the app so it can be checked independently of the disk image. If Apple has no ticket for that build, the script submits a temporary ZIP of the app for notarization. It then packages the app in a signed DMG, submits the DMG to Apple and staples its own ticket. Both tickets and Gatekeeper assessments must pass before the DMG moves to `dist/`.
 
-Edit `AppIcon.svg` to change the Finder icon. The build uses `sips` and `iconutil` to package standard and Retina sizes into `Contents/Resources/AppIcon.icns` before signing. The key in the menu bar still shows request and lease status.
+Edit `design/icon/app-icon.svg` and run `design/icon/build.sh` to change the icon on every platform. The build uses `sips` and `iconutil` to package standard and Retina sizes into `Contents/Resources/AppIcon.icns` before signing. The key in the menu bar still shows request and lease status.
 
 ## Pair this Mac
 
@@ -45,7 +45,7 @@ Phone approval remains the default. Optional local approval requires an updated 
 
 ### Test before release
 
-Download the DMG in a browser, open it and copy **Secret Agent.app** to a fresh folder. Check for the sky-blue ring and dot in Finder. Run the following checks from that folder. Gatekeeper should accept the app and report `Notarized Developer ID`.
+Download the DMG in a browser, open it and copy **Secret Agent.app** to a fresh folder. Check for the jade ring and keyhole in Finder. Run the following checks from that folder. Gatekeeper should accept the app and report `Notarized Developer ID`.
 
 ```sh
 xcrun stapler validate "Secret Agent.app"

@@ -61,6 +61,10 @@ struct RequestCard: View {
                 Text(verbatim: item.secret).font(.keyName)
                 Text(verbatim: "\(item.mode.uppercased()) · \(item.target)")
                 Text(verbatim: "\(item.session) · \(item.asksFor)")
+                if !item.reason.isEmpty {
+                    // The requester wrote this: marked as its words, not the app's.
+                    Text(verbatim: "Agent’s words: “\(item.reason)”").lineLimit(3).padding(.top, 2)
+                }
             }
             .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
             if let local, let review {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Sky palette for both the menu bar and the vault window.
+// The same values as the iPhone and web apps (design/NOTES-v2.md), for the menu bar and the vault window.
 extension Color {
     init(light: UInt32, dark: UInt32? = nil) {
         self.init(nsColor: NSColor(name: nil) { appearance in
@@ -8,23 +8,23 @@ extension Color {
             return NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
         })
     }
-    static let ground = Color(light: 0xf5faff, dark: 0x1a3450)
-    static let paper = Color(light: 0xffffff, dark: 0x203e5c)
-    static let ink = Color(light: 0x123354, dark: 0xf3faff)
-    static let muted = Color(light: 0x46627d, dark: 0xbed3e6)
-    static let line = Color(light: 0xd6e7f6, dark: 0x385775)
-    static let edge = Color(light: 0x7898b5, dark: 0x779bbc)
-    static let action = Color(light: 0x0567a9, dark: 0x93dcff)
-    static let actionInk = Color(light: 0x07355b)
-    static let sky = Color(light: 0x76ceff, dark: 0x87d5ff)
-    static let actionTint = Color(light: 0xe4f5ff, dark: 0x2b5172)
-    static let panel = Color(light: 0xddf2ff, dark: 0x2b5074)
-    static let panelDim = Color(light: 0x315a7b, dark: 0xcbe8ff)
-    static let detail = Color(light: 0x087bc4, dark: 0x9fdfff)
-    static let inactive = Color(light: 0xadd9f7, dark: 0x52799e)
-    static let warning = Color(light: 0x8a500a, dark: 0xffda98)
-    static let warningTint = Color(light: 0xfff5e3, dark: 0x493923)
-    static let danger = Color(light: 0xae3047, dark: 0xffadba)
+    static let ground = Color(light: 0xf8faf9, dark: 0x0b1414)
+    static let paper = Color(light: 0xffffff, dark: 0x142221)
+    static let ink = Color(light: 0x102220, dark: 0xf0f8f5)
+    static let muted = Color(light: 0x506360, dark: 0xadc0bc)
+    static let line = Color(light: 0xd6e0dd, dark: 0x2d403e)
+    static let edge = Color(light: 0x798c88, dark: 0x768c88)
+    static let action = Color(light: 0x006c51, dark: 0x92f1c4)
+    static let actionInk = Color(light: 0xffffff, dark: 0x0b3027)
+    static let actionFill = Color(light: 0x006c51, dark: 0x92f1c4)
+    static let actionTint = Color(light: 0xe2f4ed, dark: 0x17382e)
+    static let panel = Color(light: 0xe2f4ed, dark: 0x1a312d)
+    static let panelDim = Color(light: 0x3f5c55, dark: 0xb3c9c5)
+    static let detail = Color(light: 0x0a8765, dark: 0x92f1c4)
+    static let inactive = Color(light: 0xb5d5c9, dark: 0x395653)
+    static let warning = Color(light: 0x8a500a, dark: 0xffd28d)
+    static let warningTint = Color(light: 0xfff5e3, dark: 0x3a2f1c)
+    static let danger = Color(light: 0xb02c34, dark: 0xff9c9f)
 }
 
 func clock(_ seconds: Double) -> String {
@@ -66,7 +66,7 @@ struct SolidButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 14, weight: .bold)).frame(maxWidth: .infinity, minHeight: 41)
             .foregroundStyle(enabled ? Color.actionInk : Color.muted)
-            .background(enabled ? Color.sky : Color.line, in: RoundedRectangle(cornerRadius: 10))
+            .background(enabled ? Color.actionFill : Color.line, in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -126,22 +126,28 @@ struct InputField: View {
     }
 }
 
-/// The masthead's three-quarter ring and center dot.
-private struct Mark: View {
-    let size: CGFloat
-    private let color = Color.actionInk
+/// The ring and keyhole of the app icon (design/icon/glyph.svg), in the current foreground color.
+struct Glyph: View {
+    private static let image: NSImage = {
+        let path = "M11.75 1 A10.75 10.75 0 1 1 1.16 9.88 A1.2 1.2 0 0 1 3.53 10.3 C2.73 14.87 6.6 19.88 11.75 19.7 C16.04 19.55 19.35 16.15 19.35 11.75 C19.35 7.89 15.95 4.7 11.75 4.7 A1.85 1.85 0 0 1 11.75 1Z M10.25 12.94 A3.25 3.25 0 1 1 13.75 12.94 Q13.5 13.1 13.62 13.4 L14.89 16.1 Q15.29 17 14.3 17 H9.7 Q8.71 17 9.11 16.1 L10.38 13.4 Q10.5 13.1 10.25 12.94Z"
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='\(path)'/></svg>"
+        let image = NSImage(data: Data(svg.utf8)) ?? NSImage()
+        image.isTemplate = true
+        return image
+    }()
 
     var body: some View {
-        ZStack {
-            Circle().trim(from: 0, to: 0.75)
-                .stroke(color, style: StrokeStyle(lineWidth: size / 9, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .frame(width: size * 0.62, height: size * 0.62)
-            Circle().fill(color).frame(width: size / 5, height: size / 5)
-        }
-        .frame(width: size, height: size)
-        .background(Color.sky, in: RoundedRectangle(cornerRadius: size * 0.31))
-        .accessibilityHidden(true)
+        Image(nsImage: Self.image).resizable().scaledToFit().accessibilityHidden(true)
+    }
+}
+
+private struct Mark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Glyph().foregroundStyle(Color(light: 0x92f1c4)).frame(width: size * 0.74, height: size * 0.74)
+            .frame(width: size, height: size)
+            .background(Color(light: 0x102625), in: RoundedRectangle(cornerRadius: size * 0.25))
     }
 }
 
@@ -245,16 +251,23 @@ struct PopoverView: View {
         if toolsOpen {
             Rule()
             Text(verbatim: model.computer + " · " + model.hub).font(.callout).foregroundStyle(Color.muted)
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(model.mcpCommand, forType: .string)
-                model.message = "Command copied. Run it in a terminal to give Claude Code these tools."
-                model.messageIsError = false
-            } label: {
-                Label("Copy the MCP setup command", systemImage: "doc.on.doc")
-            }.buttonStyle(LinkButton())
+            copyButton("Copy the agent skill install command", Model.skillCommand,
+                       done: "Command copied. Run it in a terminal to teach your agents to use secret-agent.")
+            copyButton("Copy the MCP setup command", model.mcpCommand,
+                       done: "Command copied. Run it in a terminal to give Claude Code these tools.")
             AddKeyView(model: model)
         }
+    }
+
+    private func copyButton(_ title: String, _ command: String, done: String) -> some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
+            model.message = done
+            model.messageIsError = false
+        } label: {
+            Label(title, systemImage: "doc.on.doc")
+        }.buttonStyle(LinkButton())
     }
 
     private var footer: some View {
@@ -270,7 +283,7 @@ struct PopoverView: View {
                 if model.enrollment == .active || model.enrollment == .unreachable {
                     Button { toolsOpen.toggle() } label: {
                         Label("Tools", systemImage: toolsOpen ? "chevron.up" : "chevron.down")
-                    }.buttonStyle(LinkButton(color: .muted)).help("Send a key, copy MCP setup or see the hub")
+                    }.buttonStyle(LinkButton(color: .muted)).help("Send a key, set up an agent or see the hub")
                 }
                 Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power") }
                     .buttonStyle(LinkButton(color: .muted))
