@@ -10,14 +10,20 @@ The user does the steps on the phone. Ask before you install anything.
    ```
    It puts `secret-agent` in `~/.local/bin` and changes nothing else. If that folder is not on the
    `PATH`, use the full path.
-3. **Pair.** Ask the user to run this in their own terminal, because they have to scan the code it
+3. **Give the daemon its own account** (recommended). Ask the user to run this in their own terminal:
+   it needs their password. Without it, any program running as the user can read this computer's key.
+   ```
+   sudo "$(command -v secret-agent)" service install
+   ```
+   Run it again after each update of `secret-agent`; the pairing stays.
+4. **Pair.** Ask the user to run this in their own terminal, because they have to scan the code it
    draws. It waits 10 minutes.
    ```
    secret-agent pair
    ```
    On the phone: **Device roster → Scan a computer's code**. With their own hub:
    `secret-agent pair --hub https://hub.example.com`.
-4. **Check.** `secret-agent status` shows `active`. Then `secret-agent ls`.
+5. **Check.** `secret-agent status` shows `active`. Then `secret-agent ls`.
 
 If `status` says:
 
@@ -25,7 +31,9 @@ If `status` says:
   `secret-agent-hub devices` and `secret-agent-hub admit ID` there.
 - `hub unreachable`: check the network, and the hub's address in the same output.
 - `not enrolled`: the phone removed this computer, or the vault was deleted or recovered. To pair
-  again, the user deletes `~/.secret-agent/device.json` and runs `secret-agent pair`.
+  again, the user deletes `~/.secret-agent/device.json` and runs `secret-agent pair`. If `status` said
+  that the daemon runs as an account of its own, the user runs `sudo secret-agent service uninstall`
+  and then `sudo secret-agent service install` instead of deleting the file.
 
 ## Optional: MCP
 
