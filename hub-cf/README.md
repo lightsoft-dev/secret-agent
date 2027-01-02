@@ -54,6 +54,6 @@ A code lasts 10 minutes and five wrong tries; five codes an hour go to one addre
 
 Test it locally: `wrangler dev --port 18871 --var REQUIRE_ACCOUNT:1 --var DEV_SHOW_CODES:1`, then `HUB_URL=http://127.0.0.1:18871 node pwa/test/accounts.mjs`. `DEV_SHOW_CODES` hands the code back instead of mailing it: never set it on a real hub.
 
-Not done yet: push notifications, encrypted secret names, billing, deleting an account without its phone (by email code).
+Not done yet: encrypted secret names, billing, deleting an account without its phone (by email code).
 
 License: AGPL-3.0, like `hub/`.

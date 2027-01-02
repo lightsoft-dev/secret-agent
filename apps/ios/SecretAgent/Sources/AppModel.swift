@@ -220,12 +220,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// An alert was tapped: shows the oldest waiting item, unless a decision is already on screen.
+    /// An alert was tapped: shows the oldest waiting item, or the journal for a key's use, unless a decision is already on screen.
     func openFromAlert() {
         Task {
             await refresh()
             Alerts.shared.tapped = false
-            if route == .post, confirm == nil, recovery == nil, let next = queue.first { route = next.route }
+            guard route == .post, confirm == nil, recovery == nil else { return }
+            if Alerts.shared.tappedUse { route = .journal } else if let next = queue.first { route = next.route }
         }
     }
 
