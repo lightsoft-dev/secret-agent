@@ -129,7 +129,7 @@ struct InputField: View {
 /// The key and phone of the app icon (design/icon/glyph.svg), in the current foreground color.
 struct Glyph: View {
     private static let image: NSImage = {
-        let path = "M8.67 1.33 H15.33 Q18.67 1.33 18.67 4.67 V19.33 Q18.67 22.67 15.33 22.67 H13.33 V21 H16 Q16.67 21 16.67 20.33 V19.5 Q16.67 18.9 16 18.9 H13.33 V17.33 H15.33 Q16 17.33 16 16.66 V15.67 Q16 15 15.33 15 H13.33 V14 Q13.33 13.7 13.63 13.57 A4 4 0 1 0 10.37 13.57 Q10.67 13.7 10.67 14 V22.67 H8.67 Q5.33 22.67 5.33 19.33 V4.67 Q5.33 1.33 8.67 1.33Z M10.67 2.66 A0.74 0.74 0 0 0 10.67 4.14 H13.33 A0.74 0.74 0 0 0 13.33 2.66Z M12 8.1 A1.74 1.74 0 1 1 12 11.58 A1.74 1.74 0 1 1 12 8.1Z"
+        let path = "M17.1 1.87 L20.72 5.02 Q22.79 6.82 20.99 8.9 L15.54 15.16 Q13.74 17.24 11.66 15.43 L11.25 15.07 Q10.87 14.74 10.54 15.12 L9.49 16.33 L11.15 17.76 Q11.56 18.12 11.2 18.53 L10.44 19.4 Q10.08 19.82 9.67 19.45 L8.02 18.03 L6.8 19.42 L8.46 20.85 Q8.87 21.21 8.51 21.62 L7.75 22.49 Q7.39 22.91 6.98 22.54 L5.33 21.12 L4.84 21.69 Q4.64 21.91 4.29 21.94 L3.26 22.01 Q2.38 22.07 2.32 21.2 L2.2 19.42 Q2.17 19.04 2.4 18.77 L7.71 12.66 Q8.04 12.28 7.7 11.92 Q6.13 10.29 7.77 8.4 L13.22 2.14 Q15.02 0.06 17.1 1.87Z M16.03 3.52 Q15.25 2.85 14.57 3.62 L9.43 9.54 Q8.76 10.32 9.53 10.99 L12.73 13.78 Q13.51 14.45 14.19 13.68 L19.33 7.76 Q20 6.98 19.23 6.31Z M15.8 5.59 L17.21 6.81 C18.03 7.53 16.97 8.75 16.14 8.04 L14.74 6.82 C13.92 6.1 14.98 4.88 15.8 5.59Z"
         let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='\(path)'/></svg>"
         let image = NSImage(data: Data(svg.utf8)) ?? NSImage()
         image.isTemplate = true
@@ -145,9 +145,9 @@ private struct Mark: View {
     let size: CGFloat
 
     var body: some View {
-        Glyph().foregroundStyle(Color(light: 0x24272b)).frame(width: size * 0.74, height: size * 0.74)
+        Glyph().foregroundStyle(Color(light: 0xe9ebee)).frame(width: size * 0.74, height: size * 0.74)
             .frame(width: size, height: size)
-            .background(Color(light: 0xdfe2e6), in: RoundedRectangle(cornerRadius: size * 0.25))
+            .background(Color(light: 0x24272b), in: RoundedRectangle(cornerRadius: size * 0.25))
     }
 }
 
