@@ -50,6 +50,10 @@ public struct PairCode: Equatable, Sendable {
 public struct Policy {
     public var hosts: [String]
     public var allowRun: Bool
+    /// For commands only: the daemon never sends it to a website.
+    public var commandsOnly = false
+    /// The uses a plain value is stored for.
+    public var modes: [String] { commandsOnly ? ["run"] : ["http"] + (allowRun ? ["run"] : []) }
     public var header: String
     public var maxSecs: Int
     /// "login", "totp", "ssh" or "file" for a typed item, with its visible fields. The type then decides the use.
@@ -282,7 +286,7 @@ public final class Phone {
         }
         let hosts = policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
         // The default keeps the value away from the agent: the daemon sends it, the agent never holds it.
-        let modes = ["http"] + (policy.allowRun ? ["run"] : [])
+        let modes = policy.modes
         guard policy.header.contains("{}"), policy.header.contains(":") else { throw KitError.message("The header looks like “Authorization: Bearer {}”.") }
         return canonicalJson(["name": name, "modes": modes, "hosts": hosts, "header": policy.header, "max_lease_secs": max(1, policy.maxSecs)] as JSON)
     }
@@ -377,6 +381,13 @@ public final class Phone {
         } catch {
             throw KitError.message("The key was saved, but this use was not allowed: \(error.localizedDescription)")
         }
+    }
+
+    /// Asks for the device unlock once. The key it returns does the work of several steps without asking again.
+    public func unlock() async throws -> EncKey {
+        let key = encKey.session()
+        _ = try vaultKey(try await remote(), using: key)
+        return key
     }
 
     /// Discards a key a computer sent. `request` is a use that cannot go on without it.

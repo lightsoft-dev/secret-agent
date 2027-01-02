@@ -56,6 +56,7 @@ enum Route: Hashable {
 struct Confirm {
     let from: Route
     let heading: String, detail: String, label: String, done: String
+    let destroys: Bool
     let work: @Sendable (Phone?) async throws -> Void
 }
 

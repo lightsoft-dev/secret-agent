@@ -474,10 +474,20 @@ struct PolicyFields: View {
     @Binding var header: String
     @Binding var maxSecs: Int
     @Binding var allowRun: Bool
+    /// Only a computer suggests this, for a key that was kept from websites where it comes from.
+    var commandsOnly: Binding<Bool> = .constant(false)
     @State private var advanced = false
     /// A format other than the usual one is never folded away: the computer may have suggested it.
     private var custom: Bool { header.trimmingCharacters(in: .whitespaces) != defaultHeader }
     var body: some View {
+        if commandsOnly.wrappedValue {
+            Check(label: "Only pass the value to commands, never to a website", on: commandsOnly)
+            LongestLease(maxSecs: $maxSecs)
+        } else {
+            form
+        }
+    }
+    private var form: some View {
         Group {
             Field(label: "Limit to these hosts (optional, comma separated)") {
                 input("Any host", text: $hosts).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -553,12 +563,12 @@ struct RootView: View {
                 }
             } else if let confirm = model.confirm {
                 Sheet {
-                    Legend("Confirm change", color: Palette.danger, icon: "exclamationmark.triangle").padding(.top, 24)
+                    Legend("Confirm change", color: confirm.destroys ? Palette.danger : Palette.action, icon: confirm.destroys ? "exclamationmark.triangle" : "tray.and.arrow.down").padding(.top, 24)
                     Heading(confirm.heading)
                     Text(confirm.detail)
                     ActionButton(confirm.label) { model.act(done: confirm.done, then: confirm.from, confirm.work) }
-                        .buttonStyle(SolidButton(fill: Palette.danger, ink: Palette.ground)).accessibilityIdentifier("confirm-action")
-                    Button("Keep as is") { model.confirm = nil }.buttonStyle(OutlineButton()).disabled(model.busy)
+                        .buttonStyle(confirm.destroys ? SolidButton(fill: Palette.danger, ink: Palette.ground) : SolidButton()).accessibilityIdentifier("confirm-action")
+                    Button(confirm.destroys ? "Keep as is" : "Not now") { model.confirm = nil }.buttonStyle(OutlineButton()).disabled(model.busy)
                 }
             } else if model.remote == nil {
                 ConnectionView()
@@ -728,21 +738,25 @@ private func suggestedPolicy(_ deposit: JSON) -> Policy {
     let suggested = deposit["suggested"] as? JSON ?? [:]
     let limit = (suggested["max_lease_secs"] as? NSNumber)?.intValue ?? 0
     let maxSecs = [900, 3600, 28800].contains(limit) ? limit : 3600
-    if let type = suggested["type"] as? String { return Policy(type: type, fields: suggested["fields"] as? [String: String] ?? [:], maxSecs: 3600) }
-    return Policy(hosts: suggested["hosts"] as? [String] ?? [], allowRun: (suggested["modes"] as? [String] ?? []).contains("run"),
-                  header: suggested["header"] as? String ?? defaultHeader, maxSecs: maxSecs)
+    if let type = suggested["type"] as? String { return Policy(type: type, fields: suggested["fields"] as? [String: String] ?? [:], maxSecs: maxSecs) }
+    let modes = suggested["modes"] as? [String] ?? []
+    var policy = Policy(hosts: suggested["hosts"] as? [String] ?? [], allowRun: modes.contains("run"),
+                        header: suggested["header"] as? String ?? defaultHeader, maxSecs: maxSecs)
+    policy.commandsOnly = modes == ["run"]
+    return policy
 }
 
 /// The same settings in the shape a request is checked against.
 private func draftMeta(_ policy: Policy) -> JSON {
     if let type = policy.type { return ["type": type, "fields": policy.fields, "modes": [(try? itemMode(type)) ?? ""], "hosts": [String]()] }
-    return ["modes": ["http"] + (policy.allowRun ? ["run"] : []), "hosts": policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }]
+    return ["modes": policy.modes, "hosts": policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }]
 }
 
 /// Everything Approve would save with a key, in words.
 private func policySummary(_ policy: Policy) -> String {
     let limit = "up to \(duration(policy.maxSecs)) at a time"
     if policy.type != nil { return "Saves \(itemLabel(draftMeta(policy)) ?? "an unsupported key type") · \(limit)" }
+    if policy.commandsOnly { return "Saves it for commands only · \(limit)" }
     let hosts = draftMeta(policy)["hosts"] as? [String] ?? []
     let header = policy.header == defaultHeader ? "" : " · attached as \(oneLine(policy.header, .max))"
     return "Saves it for \(hosts.isEmpty ? "any website" : hosts.joined(separator: ", "))\(policy.allowRun ? " and for commands" : "") · \(limit)\(header)"
@@ -785,6 +799,42 @@ extension AppModel {
         }
     }
 
+    /// Incoming keys that need nothing but saving: no use waits on them, and none replaces a stored key.
+    fileprivate var savable: [JSON] {
+        let stored = Set(list("secrets").map(\.rowId))
+        let names = Dictionary(grouping: list("deposits"), by: { $0.s("name") })
+        return queue.filter { $0.request == nil }.compactMap(\.deposit)
+            .filter { !stored.contains($0.s("name")) && names[$0.s("name")]?.count == 1 && keysMatch($0.s("computer")) }
+    }
+
+    /// Saves several incoming keys, each with the settings on its card, under one unlock.
+    fileprivate func askSaveAll() {
+        let deposits = savable
+        let computers = Set(deposits.map { phone?.computerName($0.s("computer")) ?? "" }).sorted().joined(separator: ", ")
+        let batch = deposits.map { (deposit: SendableJSON($0), policy: suggestedPolicy($0)) }
+        ask("Save \(deposits.count) keys?",
+            "From \(computers). Each is saved with the settings on its card, and no use is allowed yet.\n\n" +
+            batch.map { "\($0.deposit.value.s("name"))\n\(policySummary($0.policy))" }.joined(separator: "\n\n"),
+            "Save all \(deposits.count)", done: "\(deposits.count) keys saved.", from: .post, destroys: false) { phone in
+            guard let phone else { return }
+            let unlocked = try await phone.unlock()
+            // Saving over a key cannot be undone, so one that was stored meanwhile is left waiting.
+            var stored = Set((try await phone.remote()["secrets"] as? [JSON] ?? []).map(\.rowId))
+            var problems: [String] = []
+            for (deposit, policy) in batch {
+                let name = deposit.value.s("name")
+                do {
+                    guard stored.insert(name).inserted else { throw KitError.message("a key with this name is already stored") }
+                    try await phone.storeDeposit(deposit.value, policy: policy, using: unlocked)
+                } catch {
+                    problems.append("\(name): \(error.localizedDescription)")
+                    if problems.count == 3 { break }
+                }
+            }
+            if !problems.isEmpty { throw KitError.message("Not every key was saved. \(problems.joined(separator: " "))") }
+        }
+    }
+
     /// What this phone can check about a request before anyone allows it.
     func check(_ request: JSON) -> (meta: JSON?, maxSecs: Int, match: Bool, refusal: String?) {
         let secret = list("secrets").first { $0.rowId == request.s("secret_id") }
@@ -802,9 +852,9 @@ extension AppModel {
         }
     }
 
-    func ask(_ heading: String, _ detail: String, _ label: String, done: String, from: Route, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
+    func ask(_ heading: String, _ detail: String, _ label: String, done: String, from: Route, destroys: Bool = true, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
         message = ""
-        confirm = Confirm(from: from, heading: heading, detail: detail, label: label, done: done, work: work)
+        confirm = Confirm(from: from, heading: heading, detail: detail, label: label, done: done, destroys: destroys, work: work)
     }
 }
 
@@ -879,7 +929,7 @@ private struct RequestCard: View {
             if replaces { return "A key with this name is already stored. Review it before replacing that one." }
             if !model.keysMatch(deposit.s("computer")) { return "The computer’s current keys could not be matched to a paired computer." }
             if let why = entry.request.flatMap({ model.phone?.refusal($0, meta: draftMeta(policy)) }) { return why }
-            return destinationWarning(entry.request?.s("mode") ?? (policy.type == nil ? "http" : "run"), draftMeta(policy))
+            return destinationWarning(entry.request?.s("mode") ?? (policy.type == nil && !policy.commandsOnly ? "http" : "run"), draftMeta(policy))
         }
         guard let request = entry.request else { return nil }
         let check = model.check(request)
@@ -971,6 +1021,11 @@ struct HomeView: View {
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(waiting.count) waiting").sectionTitle().accessibilityIdentifier("waiting-count")
+                    if model.savable.count > 1 {
+                        Button { model.askSaveAll() } label: {
+                            Label("Save all \(model.savable.count) incoming keys", systemImage: "tray.and.arrow.down")
+                        }.buttonStyle(OutlineButton()).disabled(model.busy).accessibilityIdentifier("save-all")
+                    }
                     ForEach(waiting, id: \.route) { entry in
                         RequestCard(entry: entry, first: entry.route == waiting.first?.route, settled: settledOn == layout)
                     }
@@ -1249,6 +1304,7 @@ struct IncomingReview: View {
     @State private var header = defaultHeader
     @State private var maxSecs = 3600
     @State private var allowRun = false
+    @State private var commandsOnly = false
     /// Set when the computer sent a typed item, such as a login or a file.
     @State private var item: Policy?
     @State private var otp: Otp?
@@ -1263,7 +1319,11 @@ struct IncomingReview: View {
     @State private var key: EncKey?
     @Environment(\.scenePhase) private var phase
 
-    private var policy: Policy { item ?? Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs) }
+    private var policy: Policy {
+        var policy = item ?? Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs)
+        policy.commandsOnly = commandsOnly
+        return policy
+    }
 
     /// The policy on screen, in the shape the request is checked against.
     private var draft: JSON { draftMeta(policy) }
@@ -1297,7 +1357,7 @@ struct IncomingReview: View {
                         Note(itemNote(item.type))
                         if let otp { LiveCode(otp: otp) }
                     } else {
-                        PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
+                        PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun, commandsOnly: $commandsOnly)
                     }
                     if let refusal { Notice(text: refusal) }
                 }
@@ -1365,6 +1425,7 @@ struct IncomingReview: View {
     private func open(_ deposit: JSON) {
         let policy = suggestedPolicy(deposit), type = policy.type
         (hosts, header, maxSecs, allowRun) = (policy.hosts.joined(separator: ", "), policy.header, policy.maxSecs, policy.allowRun)
+        commandsOnly = policy.commandsOnly
         if type != nil { item = policy }
         let session = model.phone?.encKey.session()
         key = session

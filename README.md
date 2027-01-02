@@ -144,6 +144,15 @@ The daemon then runs as `_secretagent` (macOS, a LaunchDaemon) or `secret-agent`
 - A computer that was enrolled before must be paired again, because programs could read the key it had. Remove the old entry on the phone afterwards.
 - `sudo secret-agent service uninstall` removes the daemon, its account and the key. Use it, and then install again, to enroll in another vault.
 
+## Move from assentd
+
+```
+secret-agent import assentd --dry-run     # what would move, and what stays
+secret-agent import assentd
+```
+
+One approval in assentd hands the secrets over, and each is sealed for the phone at once; nothing is written down. In the iPhone app, **Save all** then stores them under one unlock, with the hosts, header and time limit each had. They keep their names. Descriptions do not move, because the hub could read them here. An SSH key, and a secret that assentd gives to no command, stay behind: the list says why. assentd keeps its copies until you delete them there.
+
 ## What does not hold yet
 
 - Enabling local approval extends trust to the Mac. It can open the vault content key after local authentication. Removing access cannot erase copies. The app lock hides the inventory in the window, while the daemon can list key names and policies.
