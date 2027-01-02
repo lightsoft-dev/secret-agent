@@ -1,7 +1,8 @@
-//! Typed items: an SSH key or a file, next to the plain single value.
+//! Typed items: a login, a one-time password, an SSH key or a file, next to
+//! the plain single value.
 //!
 //! A typed item's metadata carries `type` and `fields`. The fields are the
-//! visible part (a host, a user, a file name); the value is the hidden part.
+//! visible part (a site, a user, a file name); the value is the hidden part.
 //! Both are bound into the ciphertext with the rest of the metadata, and the
 //! phone copies them into the signed lease, so a computer never has to take
 //! them from the hub.
@@ -11,7 +12,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::{Error, Result};
+use crate::{lease::Mode, otp::Otp, Error, Result};
 
 /// The largest value a typed item holds. Sealed and encoded it stays well
 /// under the hosted hub's request limit.
@@ -20,13 +21,14 @@ pub const MAX_ITEM_BYTES: usize = 64 * 1024;
 const PEM_BEGIN: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
 const PEM_END: &str = "-----END OPENSSH PRIVATE KEY-----";
 
-/// The one mode a type allows. An SSH key only signs; a file is only handed
-/// to a command.
-pub fn mode_of(kind: &str) -> Result<&'static str> {
+/// The one mode a type allows. An SSH key only signs, and a one-time password
+/// only makes codes; a login or a file is only handed to a command.
+pub fn mode_of(kind: &str) -> Result<Mode> {
     match kind {
-        "ssh" => Ok("ssh"),
-        "file" => Ok("run"),
-        _ => Err(Error::Malformed("item type (ssh or file)")),
+        "ssh" => Ok(Mode::Ssh),
+        "totp" => Ok(Mode::Otp),
+        "login" | "file" => Ok(Mode::Run),
+        _ => Err(Error::Malformed("item type (login, totp, ssh or file)")),
     }
 }
 
@@ -74,6 +76,8 @@ fn plain(value: &str, max: usize, extra: &[u8]) -> bool {
     value.len() <= max && !value.starts_with('-') && value.bytes().all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
 }
 
+const USERNAME: &[u8] = b"@._+-";
+
 /// Checks the visible fields and completes them from the value. The public
 /// key always comes from the key itself, never from what was suggested.
 pub fn fields(kind: &str, given: &Value, value: &[u8]) -> Result<Value> {
@@ -87,6 +91,35 @@ pub fn fields(kind: &str, given: &Value, value: &[u8]) -> Result<Value> {
             return Err(Error::Malformed("file name (letters, digits, spaces, dots, dashes and underscores)"));
         }
         return Ok(json!({ "filename": filename }));
+    }
+    if kind == "login" {
+        if !std::str::from_utf8(value).is_ok_and(|v| !v.chars().any(char::is_control)) {
+            return Err(Error::Malformed("password (one line of text)"));
+        }
+        // What follows the path can carry a session or a token, and the hub sees this field.
+        let (username, url) = (text(given, "username"), text(given, "url"));
+        let url = url.split(['?', '#']).next().unwrap_or_default();
+        if username.is_empty() || !plain(username, 254, USERNAME) {
+            return Err(Error::Malformed("user name (letters, digits and @ . _ + -)"));
+        }
+        if !plain(url, 512, b".:/_~%-") {
+            return Err(Error::Malformed("website"));
+        }
+        let mut out = json!({ "username": username });
+        if !url.is_empty() {
+            out["url"] = json!(url);
+        }
+        return Ok(out);
+    }
+    if kind == "totp" {
+        let (otp, username) = (Otp::parse(value)?, text(given, "username"));
+        if !plain(username, 254, USERNAME) {
+            return Err(Error::Malformed("user name (letters, digits and @ . _ + -)"));
+        }
+        // The name inside the setup address is a help, so one that does not fit is left out.
+        let account = otp.account.as_deref().filter(|a| plain(a, 254, USERNAME)).unwrap_or_default();
+        let username = if username.is_empty() { account } else { username };
+        return Ok(if username.is_empty() { json!({}) } else { json!({ "username": username }) });
     }
     let mut out = json!({ "public_key": ssh_public_key(value)? });
     let (host, port, username) = (text(given, "host"), text(given, "port"), text(given, "username"));
@@ -108,14 +141,23 @@ pub fn fields(kind: &str, given: &Value, value: &[u8]) -> Result<Value> {
 }
 
 /// What a person compares on both screens before storing an item. Never the
-/// value: an SSH key's fingerprint as `ssh-keygen -l` prints it, or a file's
-/// size and the start of its SHA-256.
+/// value: an SSH key's fingerprint as `ssh-keygen -l` prints it, a file's size
+/// and the start of its SHA-256, or the length of a password. A digest of a
+/// password would let someone test guesses against it.
 pub fn hint(kind: &str, value: &[u8]) -> Result<String> {
     if kind == "ssh" {
         let public = ssh_public_key(value)?;
         let (name, blob) = public.split_once(' ').ok_or(Error::Malformed("SSH key"))?;
         let digest = Sha256::digest(STANDARD.decode(blob).map_err(|_| Error::Malformed("SSH key"))?);
         return Ok(format!("{name} SHA256:{}", STANDARD.encode(digest).trim_end_matches('=')));
+    }
+    if kind == "login" {
+        let n = std::str::from_utf8(value).map_err(|_| Error::Malformed("password"))?.chars().count();
+        return Ok(format!("{n} characters"));
+    }
+    if kind == "totp" {
+        let otp = Otp::parse(value)?;
+        return Ok(format!("{} digits, new every {} s", otp.digits, otp.period));
     }
     let digest: String = Sha256::digest(value).iter().take(8).map(|b| format!("{b:02x}")).collect();
     Ok(format!("{} bytes, SHA-256 {digest}", value.len()))
@@ -152,5 +194,23 @@ mod tests {
         assert!(fields("file", &json!({ "filename": ".env" }), b"x").is_ok());
         assert!(fields("file", &json!({ "filename": "a" }), &vec![0; MAX_ITEM_BYTES + 1]).is_err());
         assert!(fields("note", &json!({}), b"x").is_err());
+        for bad in [json!({}), json!({"username": "-u"}), json!({"username": "a b"}), json!({"username": "$(x)"}), json!({"username": "me", "url": "https://me:pw@example.com"}), json!({"username": "me", "url": "a b"})] {
+            assert!(fields("login", &bad, b"x").is_err(), "{bad}");
+        }
+        assert!(fields("login", &json!({ "username": "me" }), b"two\nlines").is_err());
+    }
+
+    #[test]
+    fn a_login_and_a_one_time_password() {
+        let given = json!({ "username": " me+x@example.com ", "url": "https://example.com/login?next=token#x" });
+        assert_eq!(fields("login", &given, "pässword".as_bytes()).unwrap(), json!({ "username": "me+x@example.com", "url": "https://example.com/login" }));
+        assert_eq!(hint("login", "pässword".as_bytes()).unwrap(), "8 characters");
+
+        let uri = b"otpauth://totp/Shop:me@example.com?secret=GEZDGNBVGY3TQOJQ";
+        assert_eq!(fields("totp", &json!({}), uri).unwrap(), json!({ "username": "me@example.com" }));
+        assert_eq!(fields("totp", &json!({ "username": "other" }), uri).unwrap(), json!({ "username": "other" }));
+        assert_eq!(fields("totp", &json!({}), b"otpauth://totp/Shop:%24(x)?secret=GEZDGNBVGY3TQOJQ").unwrap(), json!({}));
+        assert_eq!(hint("totp", uri).unwrap(), "6 digits, new every 30 s");
+        assert!(fields("totp", &json!({}), b"123456").is_err());
     }
 }

@@ -1,6 +1,6 @@
 // The phone app's screens. The protocol is in phone.js; this file draws it.
 
-import { Phone, MAX_ITEM_BYTES, itemHint, itemLabel, valueHint, liveLeases } from "./phone.js";
+import { Phone, MAX_ITEM_BYTES, itemHint, itemLabel, itemMode, valueHint, liveLeases } from "./phone.js";
 import * as c from "./crypto.js";
 
 // ------------------------------------------------------------------ storage
@@ -304,13 +304,20 @@ function policyDraft(suggested = {}) {
   const modes = suggested.modes?.length ? suggested.modes : ["http"];
   const fields = suggested.fields || {};
   return { name: "", value: "", type: suggested.type || "", bytes: null,
-    fields: Object.fromEntries(["host", "port", "username", "filename"].map(k => [k, typeof fields[k] === "string" ? fields[k] : ""])), hosts: hosts.join(", "), modes: new Set(modes),
+    fields: Object.fromEntries(["host", "port", "username", "filename", "url"].map(k => [k, typeof fields[k] === "string" ? fields[k] : ""])), hosts: hosts.join(", "), modes: new Set(modes),
     header: suggested.header || "Authorization: Bearer {}", maxSecs: String(suggested.max_lease_secs || 3600) };
 }
-const modeLabels = { http: "Send requests to this API", ssh: "Sign in over SSH", fill: "Fill a password", run: "Pass the value to a command" };
-const typeLabels = { "": "Single value", ssh: "SSH key", file: "File" };
+const modeLabels = { http: "Send requests to this API", ssh: "Sign in over SSH", otp: "Get a one-time password", fill: "Fill a password", run: "Pass the value to a command" };
+const typeLabels = { "": "Single value", login: "Login", totp: "One-time password", file: "File", ssh: "SSH key" };
 function policyFields(d) {
   const limit = field("policy-limit", "Maximum lease in seconds", d, "maxSecs", { required: true, type: "number", min: "1", step: "1", inputmode: "numeric" });
+  if (d.type === "login") return [
+    field("item-username", "User name", d.fields, "username", { class: "mono", placeholder: "me@example.com", autocomplete: "off" }),
+    field("item-url", "Website (optional)", d.fields, "url", { class: "mono", placeholder: "https://example.com", inputmode: "url" }),
+    p("The user name and password are passed to the approved command.", "small"), limit];
+  if (d.type === "totp") return [
+    field("item-username", "User name (optional)", d.fields, "username", { class: "mono", placeholder: "me@example.com", autocomplete: "off" }),
+    p("The approved command gets one code, never the setup key.", "small"), limit];
   if (d.type === "ssh") return [
     field("item-host", "Host (optional)", d.fields, "host", { class: "mono", placeholder: "example.com" }),
     field("item-username", "User name (optional)", d.fields, "username", { class: "mono", placeholder: "git" }),
@@ -319,7 +326,7 @@ function policyFields(d) {
   if (d.type === "file") return [field("item-filename", "File name", d.fields, "filename", { class: "mono", placeholder: "service-account.json" }),
     p("The whole file is passed to the approved command.", "small"), limit];
   return [field("policy-hosts", "Limit to these hosts (optional, comma separated)", d, "hosts", { class: "mono", placeholder: "Any host" }),
-    el("fieldset", {}, el("legend", {}, "Permitted uses"), Object.entries(modeLabels).filter(([mode]) => mode !== "ssh").map(([mode, label]) =>
+    el("fieldset", {}, el("legend", {}, "Permitted uses"), Object.entries(modeLabels).filter(([mode]) => !["ssh", "otp"].includes(mode)).map(([mode, label]) =>
       checkbox("mode-" + mode, label, d.modes.has(mode), checked => checked ? d.modes.add(mode) : d.modes.delete(mode)))),
     field("policy-header", "How the key is attached (the default fits most APIs)", d, "header", { class: "mono" }),
     limit];
@@ -383,7 +390,7 @@ function reviewPage() {
     try {
       const wanted = policy(d);
       max = wanted.maxSecs;
-      refusal = Phone.refusal(use, d.type ? { modes: [d.type === "ssh" ? "ssh" : "run"], hosts: [] } : { ...wanted, hosts: wanted.hosts.map(h => h.toLowerCase()) }, S.phone.state.computers[use.computer]);
+      refusal = Phone.refusal(use, d.type ? { modes: [itemMode(d.type)], hosts: [] } : { ...wanted, hosts: wanted.hosts.map(h => h.toLowerCase()) }, S.phone.state.computers[use.computer]);
     } catch (error) { refusal = errorText(error); }
   }
   const { selected, options } = durations(use, max);
@@ -424,7 +431,7 @@ function usePart(r, meta) {
   return [legend(modeLabels[r.mode] || r.mode), code(r.target),
     itemLabel(meta) && p(itemLabel(meta), "small mono literal"),
     r.mode === "ssh" && p("The command above decides where it signs in. Check the destination yourself.", "small"),
-    !["run", "ssh"].includes(r.mode) && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
+    !["run", "ssh", "otp"].includes(r.mode) && Array.isArray(meta?.hosts) && !meta.hosts.length && p("This key has no host limit. Check the destination yourself.", "small error"),
     p("Requested duration · " + (r.once ? "one use" : duration(r.secs)), "small"),
     div("quote", legend("Agent’s words"), el("blockquote", { id: "agent-reason", class: "literal", dir: "auto" }, r.reason || "(No reason supplied)"))];
 }
@@ -546,7 +553,8 @@ function addPage() {
     d.type === "file" ? [el("label", { class: "field", for: "key-file" }, el("span", {}, "File, up to 64 KiB"),
       el("input", { id: "key-file", type: "file", disabled: S.busy, onchange: e => readFile(d, e.target.files[0]) })),
       d.bytes && p(d.fields.filename + " · " + d.bytes.length + " bytes", "small mono")] :
-    field("key-value", "Secret value", d, "value", { type: "password", autocomplete: "new-password" }),
+    d.type === "totp" ? field("key-value", "Setup key or otpauth:// address", d, "value", { type: "password", autocomplete: "off" }) :
+    field("key-value", d.type === "login" ? "Password" : "Secret value", d, "value", { type: "password", autocomplete: "new-password" }),
     policyFields(d), button("save-key", "Save new key", () => {
       const name = d.name.trim();
       if (S.remote.secrets.some(key => key.id === name)) {

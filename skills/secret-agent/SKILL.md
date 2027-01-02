@@ -1,6 +1,6 @@
 ---
 name: secret-agent
-description: Use whenever a task needs a credential (an API key, token, password, webhook URL, database login, an SSH key for ssh, git, scp or rsync, or a secret file such as a service-account JSON or .pem key), creates a new one, or when the user mentions secret-agent. Secrets are in the secret-agent vault and are released only after the user approves on their phone. Use this instead of asking the user to paste a secret, reading .env or credential files, or printing a value.
+description: Use whenever a task needs a credential (an API key, token, password, webhook URL, database login, a website login, a one-time password for two-step sign-in, an SSH key for ssh, git, scp or rsync, or a secret file such as a service-account JSON or .pem key), creates a new one, or when the user mentions secret-agent. Secrets are in the secret-agent vault and are released only after the user approves on their phone. Use this instead of asking the user to paste a secret, reading .env or credential files, or printing a value.
 license: Apache-2.0
 compatibility: Needs the secret-agent command line tool on macOS or Linux, paired with the user's phone.
 ---
@@ -45,6 +45,19 @@ does not expand it.
 secret-agent run --need db.password --reason "Run migration 042 on staging" -- \
   sh -c 'PGPASSWORD="$DB_PASSWORD" psql -h db.internal -U app app -f migrations/042.sql'
 ```
+
+**A login and its one-time password: `run`.** A login gives `$NAME_USERNAME`, `$NAME_PASSWORD` and,
+if it has one, `$NAME_URL`. A one-time password gives `$NAME_CODE`: one fresh code, never what makes
+the codes.
+
+```
+secret-agent run --need shop.login,shop.otp --reason "Export this week's orders" -- node export-orders.mjs
+```
+
+- Let the script read the variables and fill the form, such as with Playwright. Send a password only
+  to the site in `$NAME_URL`.
+- The code is made when the command starts and is valid for about 30 seconds. Sign in first and do the
+  slow work after. Many sites take a code once only: wait 30 seconds before you run it again.
 
 **An SSH key: `run`.** ssh, git, scp and rsync sign in with it. The key itself stays in the daemon.
 
@@ -118,7 +131,8 @@ doing and why. The phone already shows the secret, the host or command, and the 
 A value the user has: don't let it pass through the chat. Tell them the exact name to use, and let
 them choose:
 
-- On the phone: **Key inventory → Enter a new key**.
+- On the phone: **Key inventory → Enter a new key**. It takes API keys, logins, one-time passwords
+  (from the site's QR code) and files.
 - In their own terminal (not through you). The value is not shown or kept in the shell history:
   ```
   printf 'Value: '; read -rs V; echo; printf %s "$V" | secret-agent add stripe.prod --hosts api.stripe.com; unset V
@@ -130,11 +144,15 @@ A value that you create: pipe it straight in and never print it.
 openssl rand -hex 32 | secret-agent add webhook.secret --modes run
 secret-agent add deploy.key --type ssh --host example.com --username git < ~/.ssh/deploy_key
 secret-agent add gcp.sa --type file --filename sa.json < sa.json
+openssl rand -base64 24 | secret-agent add shop.login --type login --username me@example.com --url https://shop.example
 ```
+
+`--type totp` takes a setup key or an `otpauth://` address on standard input. The phone shows its
+current code, for the user to finish the setup on the site.
 
 - It is stored only when the user confirms it on the phone. You can use it right away: the phone then
   shows the key and its first use together, and one approval does both.
-- Without `--modes` a key works with `http` only. Use `--modes run` for a command, or
+- Without `--modes` an API key works with `http` only. Use `--modes run` for a command, or
   `--modes http,run`. Limit `--hosts` to what the key is for.
 - A header other than `Authorization: Bearer {}`: `--header 'X-Api-Key: {}'`.
 - An existing name is replaced, and the phone says so. Check `ls` first.

@@ -1,14 +1,15 @@
 import Foundation
 
-// Typed items: an SSH key or a file. The same rules as core/src/item.rs.
+// Typed items: a login, a one-time password, an SSH key or a file. The same rules as core/src/item.rs.
 
 public let maxItemBytes = 64 * 1024
 
 /// The one use a type allows, whatever a computer suggested.
-func itemMode(_ type: String) throws -> String {
+public func itemMode(_ type: String) throws -> String {
     switch type {
     case "ssh": return "ssh"
-    case "file": return "run"
+    case "totp": return "otp"
+    case "login", "file": return "run"
     default: throw KitError.message("This item type is not supported.")
     }
 }
@@ -52,7 +53,7 @@ private func matches(_ s: String, _ pattern: String) -> Bool {
 /// Checks the visible fields. The public key always comes from the key itself.
 func itemFields(_ type: String, _ given: [String: String], value: Data) throws -> [String: String] {
     _ = try itemMode(type)
-    guard !value.isEmpty, value.count <= maxItemBytes else { throw KitError.message("An SSH key or a file can be up to 64 KiB, and not empty.") }
+    guard !value.isEmpty, value.count <= maxItemBytes else { throw KitError.message("A value can be up to 64 KiB, and not empty.") }
     func get(_ k: String) -> String { (given[k] ?? "").trimmingCharacters(in: .whitespaces) }
     if type == "file" {
         let filename = get("filename")
@@ -60,6 +61,25 @@ func itemFields(_ type: String, _ given: [String: String], value: Data) throws -
             throw KitError.message("A file name is letters, digits, spaces, dots, dashes and underscores.")
         }
         return ["filename": filename]
+    }
+    func fitsUser(_ s: String) -> Bool { matches(s, "(?!-)[A-Za-z0-9@._+-]{1,254}") }
+    let badUser = KitError.message("A user name is letters, digits and @ . _ + -")
+    if type == "login" {
+        // What follows the path can carry a session or a token, and the hub sees this field.
+        let user = get("username"), url = String(get("url").prefix { $0 != "?" && $0 != "#" })
+        guard let text = String(data: value, encoding: .utf8), !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw KitError.message("A password is one line of text.")
+        }
+        guard !user.isEmpty else { throw KitError.message("Enter the user name.") }
+        guard fitsUser(user) else { throw badUser }
+        guard url.isEmpty || matches(url, "(?!-)[A-Za-z0-9.:/_~%-]{1,512}") else { throw KitError.message("Enter the website as an address, such as https://example.com.") }
+        return url.isEmpty ? ["username": user] : ["username": user, "url": url]
+    }
+    if type == "totp" {
+        let account = try Otp(value).account, user = get("username")
+        guard user.isEmpty || fitsUser(user) else { throw badUser }
+        // The name inside the setup address is a help, so one that does not fit is left out.
+        return !user.isEmpty ? ["username": user] : fitsUser(account) ? ["username": account] : [:]
     }
     var fields = ["public_key": try sshPublicKey(value)]
     let host = get("host"), port = get("port"), username = get("username")
@@ -70,13 +90,27 @@ func itemFields(_ type: String, _ given: [String: String], value: Data) throws -
     return fields
 }
 
+/// A picked file's name with everything a stored name cannot hold as an underscore.
+public func itemFilename(_ name: String) -> String {
+    let fitted = String(name.precomposedStringWithCanonicalMapping.map { matches(String($0), "[A-Za-z0-9._ -]") ? $0 : "_" }.prefix(128))
+    return fitted.hasPrefix("-") ? "_" + fitted.dropFirst() : fitted
+}
+
 /// What to compare before storing an item: an SSH key's fingerprint as
-/// `ssh-keygen -l` prints it, or a file's size and the start of its SHA-256.
+/// `ssh-keygen -l` prints it, a file's size and the start of its SHA-256, or the length of a password.
 public func itemHint(_ type: String, _ value: Data) throws -> String {
     if type == "ssh" {
         let parts = try sshPublicKey(value).split(separator: " ").map(String.init)
         let digest = sha256(Data(base64Encoded: parts[1]) ?? Data()).base64EncodedString()
         return "\(parts[0]) SHA256:\(digest.replacingOccurrences(of: "=", with: ""))"
+    }
+    if type == "login" {
+        guard let text = String(data: value, encoding: .utf8) else { throw KitError.message("A password is one line of text.") }
+        return "\(text.unicodeScalars.count) characters"
+    }
+    if type == "totp" {
+        let otp = try Otp(value)
+        return "\(otp.digits) digits, new every \(otp.period) s"
     }
     return "\(value.count) bytes, SHA-256 \(sha256(value).prefix(8).map { String(format: "%02x", $0) }.joined())"
 }
@@ -89,6 +123,8 @@ public func itemLabel(_ meta: JSON?) -> String? {
         let port = f["host"] != nil && f["port"] != nil ? ":\(f["port"]!)" : ""
         let place = [f["username"], f["host"]].compactMap { $0 }.joined(separator: "@") + port
         return "SSH key" + (place.isEmpty ? "" : " · \(place)")
+    case "login": return ["Login", f["username"], f["url"]].compactMap { $0 }.joined(separator: " · ")
+    case "totp": return ["One-time password", f["username"]].compactMap { $0 }.joined(separator: " · ")
     case "file": return "File · \(f["filename"] ?? "")"
     default: return nil
     }

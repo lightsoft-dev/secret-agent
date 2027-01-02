@@ -294,6 +294,15 @@ final class InteropTests: XCTestCase {
         _ = try await answer(phone, .once)
         let (_, size) = await reading
         XCTAssertEqual(size.trimmingCharacters(in: .whitespacesAndNewlines), "9")
+        // A login and a one-time password saved on this phone.
+        try await phone.addSecret(name: "shop.login", policy: Policy(type: "login", fields: ["username": "me", "url": "https://shop.example"], maxSecs: 600), value: Data("p@ss word".utf8))
+        try await phone.addSecret(name: "shop.otp", policy: Policy(type: "totp", fields: [:], maxSecs: 600), value: Data("GEZD GNBV GY3T QOJQ".utf8))
+        async let signIn = agent(["run", "--need", "shop.login,shop.otp", "--reason", "sign in", "--", "sh", "-c", "echo $SHOP_LOGIN_USERNAME $SHOP_LOGIN_URL ${#SHOP_LOGIN_PASSWORD} ${#SHOP_OTP_CODE} $SHOP_OTP_CODE"])
+        _ = try await answer(phone, .once)
+        _ = try await answer(phone, .once)
+        let (_, signedIn) = await signIn
+        XCTAssertEqual(signedIn.trimmingCharacters(in: .whitespacesAndNewlines), "me https://shop.example 9 6 [redacted]")
+
         // A key sent and used right away: stored and allowed together, under one unlock.
         let (sentFresh, _) = await agent(["add", "fresh.sa", "--type", "file", "--filename", "sa.json"], input: "{\"b\": 2}\n")
         XCTAssertEqual(sentFresh, 0)
@@ -338,7 +347,7 @@ final class InteropTests: XCTestCase {
 
         let phone2 = try await Phone.restore(hub: hubURL, name: "New iPhone", recovery: recovery, signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { _ in })
         let remote = try await phone2.remote()
-        XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["deploy.key", "fresh.sa", "gcp.sa", "github.token", "test.api"])
+        XCTAssertEqual(Set((remote["secrets"] as? [JSON] ?? []).compactMap { $0["id"] as? String }), ["deploy.key", "fresh.sa", "gcp.sa", "github.token", "test.api", "shop.login", "shop.otp"])
         XCTAssertEqual(try phone2.vaultKey(remote).count, 32)
 
         // The vault is deleted: the hub no longer answers this phone, and the recovery code opens nothing.

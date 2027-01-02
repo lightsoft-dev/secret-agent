@@ -8,6 +8,7 @@ pub mod encoding;
 pub mod item;
 pub mod keys;
 pub mod lease;
+pub mod otp;
 pub mod recovery;
 pub mod seal;
 pub mod vault;
