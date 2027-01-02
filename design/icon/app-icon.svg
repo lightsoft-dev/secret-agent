@@ -49,14 +49,6 @@
       <stop offset="70%" stop-color="#202328"/>
       <stop offset="100%" stop-color="#383c42"/>
     </linearGradient>
-    <linearGradient id="glint" gradientUnits="userSpaceOnUse" x1="-199" y1="-144" x2="58" y2="98">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.3"/>
-      <stop offset="74%" stop-color="#ffffff" stop-opacity="0.11"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
-    </linearGradient>
-    <clipPath id="glass">
-      <rect x="-130" y="-212" width="260" height="421" rx="47"/>
-    </clipPath>
   </defs>
   <rect width="1024" height="1024" fill="url(#panel)"/>
   <path transform="translate(595 405) rotate(41)" fill="#090a0d" fill-opacity="0.56" d="M-84 -248 H84 Q166 -248 166 -166 V163 Q166 245 84 245 H65
@@ -99,7 +91,6 @@
   <rect transform="translate(594 381) rotate(41)" x="-136" y="-218" width="272" height="436" rx="53" fill="url(#lip)"/>
   <rect transform="translate(594 381) rotate(41)" x="-133" y="-215" width="266" height="427" rx="50" fill="#121418"/>
   <rect transform="translate(594 381) rotate(41)" x="-130" y="-212" width="260" height="421" rx="47" fill="url(#display)"/>
-  <path transform="translate(594 381) rotate(41)" fill="url(#glint)" clip-path="url(#glass)" d="M-140 -220 H140 V-54 L-140 64Z"/>
   <rect transform="translate(594 381) rotate(41)" x="-60" y="-180" width="120" height="42" rx="21" fill="#111317"/>
   <rect transform="translate(594 381) rotate(41)" x="-57" y="-178" width="114" height="36" rx="18" fill="url(#silver)"/>
   <rect transform="translate(594 381) rotate(41)" x="-57" y="173" width="114" height="10" rx="5" fill="#c8ccd2"/>
