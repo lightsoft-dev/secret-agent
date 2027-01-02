@@ -37,6 +37,8 @@ pub enum Mode {
     Fill,
     /// The value is handed to a command's environment.
     Run,
+    /// The daemon makes a one-time password and hands a command the code.
+    Otp,
 }
 
 /// What a phone approved. Times are Unix seconds.
@@ -50,8 +52,8 @@ pub struct Lease {
     /// The agent session it is bound to; the daemon ends the lease with it.
     pub session_id: String,
     pub mode: Mode,
-    /// What the mode acts on: an HTTP host, a site origin, or (ssh and run) a
-    /// command line.
+    /// What the mode acts on: an HTTP host, a site origin, or (ssh, run
+    /// and otp) a command line.
     pub target: String,
     pub issued_at: u64,
     pub expires_at: u64,
@@ -127,7 +129,7 @@ impl Lease {
     fn allows(&self, target: &str) -> bool {
         match self.mode {
             _ if !self.ahead => target == self.target,
-            Mode::Run | Mode::Ssh => true,
+            Mode::Run | Mode::Ssh | Mode::Otp => true,
             Mode::Http | Mode::Fill => self.hosts.as_ref().is_some_and(|h| h.is_empty() || h.iter().any(|h| h == target)),
         }
     }

@@ -21,8 +21,10 @@ use std::{
 use secret_agent_client::{now, Hub, HubError};
 use secret_agent_core::{
     encoding::{b64u, canonical_json, random_id, unb64u},
+    item,
     keys::{EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
     lease::{ActiveLease, Delivery, Lease, Mode},
+    otp::Otp,
     seal::hpke_seal,
 };
 use serde_json::{json, Value};
@@ -31,6 +33,8 @@ use crate::{ssh, Config};
 
 /// How long a request waits for the phone.
 const APPROVAL_WAIT_SECS: u64 = 300;
+/// A one-time password with less time left than this waits for the next one.
+const MIN_CODE_SECS: u64 = 5;
 
 /// (exit code, message). The codes are the CLI's exit codes.
 type Failure = (i32, String);
@@ -233,7 +237,7 @@ impl Daemon {
                 return fail(77, format!("{secret}'s policy does not allow {}", mode_name.as_str().unwrap_or("this use")));
             }
             // An empty host list is a key with no destination limit.
-            if !matches!(mode, Mode::Run | Mode::Ssh) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
+            if !matches!(mode, Mode::Run | Mode::Ssh | Mode::Otp) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
                 return fail(77, format!("{secret}'s policy does not allow {target}"));
             }
         } else {
@@ -364,8 +368,9 @@ impl Daemon {
         Ok(json!({ "status": status, "content_type": content_type, "location": location, "body": body, "lease": lease_summary(&lease, None) }))
     }
 
-    /// Everything one command needs: values for plain secrets and files, and
-    /// an SSH agent for SSH keys. A key itself is never part of the answer.
+    /// Everything one command needs: values for plain secrets, logins and
+    /// files, a fresh code for a one-time password, and an SSH agent for SSH
+    /// keys. An SSH key or what makes the codes is never part of the answer.
     fn op_acquire(self: &Arc<Self>, req: &Value) -> Result<(Value, Option<Serving>), Failure> {
         let command = req["command"].as_str().unwrap_or_default();
         let session = req["session"].as_str().unwrap_or("unknown");
@@ -378,7 +383,7 @@ impl Daemon {
             let t = now();
             let live = self.leases.lock().unwrap().iter().find_map(|h| {
                 let l = h.active.lease();
-                (l.secret_id == name && [Mode::Run, Mode::Ssh].contains(&l.mode) && l.covers(l.mode, command, session) && h.active.is_live(t)).then_some(l.mode)
+                (l.secret_id == name && [Mode::Run, Mode::Ssh, Mode::Otp].contains(&l.mode) && l.covers(l.mode, command, session) && h.active.is_live(t)).then_some(l.mode)
             });
             if let Some(mode) = live {
                 return Ok(mode);
@@ -387,19 +392,23 @@ impl Daemon {
                 state = self.hub.get("/v1/state").map_err(hub_failure)?;
             }
             let meta = self.meta_of(&state, name).unwrap_or_default();
-            Ok(if meta["type"] == "ssh" { Mode::Ssh } else { Mode::Run })
+            match meta["type"].as_str() {
+                Some(kind) => item::mode_of(kind).map_err(|_| (65, format!("{name} is of a type this version of secret-agent does not know; update it"))),
+                None => Ok(Mode::Run),
+            }
         };
         let mut items = serde_json::Map::new();
+        let mut codes: Vec<(&str, Otp)> = Vec::new();
         let mut serving: Option<Serving> = None;
         for name in names {
             let mode = mode_of(name)?;
             let (value, lease) = self.acquire(name, mode, command, session, req["reason"].as_str().unwrap_or(""), req["secs"].as_u64())?;
             let value = zeroize::Zeroizing::new(value);
-            let kind = lease.item.as_ref().and_then(|i| i["type"].as_str()).unwrap_or("");
-            if (mode == Mode::Ssh) != (kind == "ssh") {
+            let signed = lease.item.as_ref().and_then(|i| i["type"].as_str()).map_or(Ok(Mode::Run), item::mode_of);
+            if signed != Ok(mode) {
                 return fail(70, format!("the phone approved {name} as something else"));
             }
-            self.report_use(&lease, session, &format!("{}: {}", if mode == Mode::Ssh { "ssh" } else { "run" }, command.chars().take(80).collect::<String>()));
+            self.report_use(&lease, session, &format!("{}: {}", serde_json::to_value(mode).unwrap_or_default().as_str().unwrap_or("run"), command.chars().take(80).collect::<String>()));
             let mut item = lease.item.clone().unwrap_or_else(|| json!({}));
             if mode == Mode::Ssh {
                 let key = ssh::Key::new(lease, &value).map_err(|e| (65, e))?;
@@ -412,10 +421,20 @@ impl Daemon {
                     serving = Some(Serving { daemon: self.clone(), agent });
                 }
                 serving.as_ref().expect("made above").agent.add(key);
+            } else if mode == Mode::Otp {
+                codes.push((name, Otp::parse(&value).map_err(|e| (65, format!("{name}: {e}")))?));
             } else {
                 item["value"] = json!(b64u(&value));
             }
             items.insert(name.to_string(), item);
+        }
+        // Made last: the phone may have taken minutes to decide about another
+        // secret. A code that is about to end is not worth starting with.
+        if let Some(wait) = codes.iter().map(|(_, otp)| otp.seconds_left(now())).filter(|left| *left < MIN_CODE_SECS).max() {
+            std::thread::sleep(Duration::from_secs(wait));
+        }
+        for (name, otp) in &codes {
+            items[*name]["value"] = json!(b64u(otp.code(now()).as_bytes()));
         }
         let mut reply = json!({ "items": items });
         if let Some(s) = &serving {

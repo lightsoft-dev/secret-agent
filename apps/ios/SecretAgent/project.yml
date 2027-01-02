@@ -35,7 +35,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
-        NSCameraUsageDescription: The camera reads the pairing code a computer shows.
+        NSCameraUsageDescription: The camera reads pairing codes and one-time password QR codes.
         NSFaceIDUsageDescription: Unlocking the vault key asks for this device's unlock.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

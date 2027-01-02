@@ -11,7 +11,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "list_secrets",
-            "description": "List the secrets in the vault: names, allowed modes and hosts, and for an SSH key or a file its type and visible fields. Never values. Call this before asking the user for a credential.",
+            "description": "List the secrets in the vault: names, allowed modes and hosts, and for a login, a one-time password, an SSH key or a file its type and visible fields. Never values. Call this before asking the user for a credential.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -33,7 +33,7 @@ fn tools() -> Value {
         },
         {
             "name": "run_command",
-            "description": "Run a shell command with vault secrets in its environment as $NAME (uppercased, punctuation as _). Their values are masked in the output. An SSH key signs in through SSH_AUTH_SOCK, so ssh, git, scp and rsync work as they are ($NAME_IDENTITY is its public key file for `ssh -i`, with $NAME_HOST, $NAME_PORT and $NAME_USERNAME where set). A file is at $NAME_FILE, readable once unless temp_files is true. Never give a file to a command that saves it for later. Use only when a command itself needs the value; prefer http_request for API calls.",
+            "description": "Run a shell command with vault secrets in its environment as $NAME (uppercased, punctuation as _). Their values are masked in the output. A login gives $NAME_USERNAME, $NAME_PASSWORD and, if it has one, $NAME_URL. A one-time password gives $NAME_CODE, a fresh code, so sign in at the start of the command. An SSH key signs in through SSH_AUTH_SOCK, so ssh, git, scp and rsync work as they are ($NAME_IDENTITY is its public key file for `ssh -i`, with $NAME_HOST, $NAME_PORT and $NAME_USERNAME where set). A file is at $NAME_FILE, readable once unless temp_files is true. Never give a file to a command that saves it for later. Use only when a command itself needs the value; prefer http_request for API calls.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

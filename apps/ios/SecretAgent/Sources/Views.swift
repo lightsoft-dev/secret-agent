@@ -20,7 +20,7 @@ private func duration(_ secs: Int) -> String {
 private let defaultHeader = "Authorization: Bearer {}"
 
 /// An http approval covers every request to the host. The daemon attaches the key and hides it in the answer.
-private let modeLabels = ["http": "Send requests to this API", "ssh": "Sign in over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
+private let modeLabels = ["http": "Send requests to this API", "ssh": "Sign in over SSH", "otp": "Get a one-time password", "fill": "Fill a password", "run": "Pass the value to a command"]
 
 /// JSON values cross to the background task that talks to the hub.
 struct SendableJSON: @unchecked Sendable {
@@ -482,10 +482,7 @@ struct PolicyFields: View {
             Field(label: "Limit to these hosts (optional, comma separated)") {
                 input("Any host", text: $hosts).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Longest lease").font(.subheadline.weight(.semibold))
-                Choices(options: [900, 3600, 28800], selected: maxSecs) { maxSecs = $0 }
-            }
+            LongestLease(maxSecs: $maxSecs)
             Check(label: "Also pass the value to a command", on: $allowRun)
             if custom || advanced {
                 Field(label: "How the key is attached to a request") {
@@ -506,6 +503,16 @@ struct PolicyFields: View {
         .onChange(of: custom, initial: true) { _, custom in if custom { advanced = true } }
     }
     static func hostList(_ text: String) -> [String] { text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+}
+
+private struct LongestLease: View {
+    @Binding var maxSecs: Int
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Longest lease").font(.subheadline.weight(.semibold))
+            Choices(options: [900, 3600, 28800], selected: maxSecs) { maxSecs = $0 }
+        }
+    }
 }
 
 struct Choices: View {
@@ -728,7 +735,7 @@ private func suggestedPolicy(_ deposit: JSON) -> Policy {
 
 /// The same settings in the shape a request is checked against.
 private func draftMeta(_ policy: Policy) -> JSON {
-    if let type = policy.type { return ["type": type, "fields": policy.fields, "modes": [type == "ssh" ? "ssh" : "run"], "hosts": [String]()] }
+    if let type = policy.type { return ["type": type, "fields": policy.fields, "modes": [(try? itemMode(type)) ?? ""], "hosts": [String]()] }
     return ["modes": ["http"] + (policy.allowRun ? ["run"] : []), "hosts": policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }]
 }
 
@@ -1119,7 +1126,7 @@ struct AccessReview: View {
 
 private func destinationWarning(_ mode: String, _ meta: JSON?) -> String? {
     if mode == "ssh" { return "The command above decides where it signs in. Check the destination yourself." }
-    if mode != "run", (meta?["hosts"] as? [String])?.isEmpty == true { return "This key has no host limit. Check the destination yourself." }
+    if !["run", "otp"].contains(mode), (meta?["hosts"] as? [String])?.isEmpty == true { return "This key has no host limit. Check the destination yourself." }
     return nil
 }
 
@@ -1242,8 +1249,9 @@ struct IncomingReview: View {
     @State private var header = defaultHeader
     @State private var maxSecs = 3600
     @State private var allowRun = false
-    /// Set when the computer sent an SSH key or a file.
+    /// Set when the computer sent a typed item, such as a login or a file.
     @State private var item: Policy?
+    @State private var otp: Otp?
     @State private var hint: String?
     @State private var problem: String?
     /// The use shown on this screen. One that arrives later joins only by a tap, so nothing changes under a finger.
@@ -1286,7 +1294,8 @@ struct IncomingReview: View {
                     Note("Review the computer’s suggested settings before saving.")
                     if let item {
                         Text(itemLabel(["type": item.type ?? "", "fields": item.fields]) ?? "Unsupported key type").font(mono)
-                        Note(item.type == "ssh" ? "The computer signs in with this key for one approved command. The key never reaches the agent." : "The whole file is passed to the approved command.")
+                        Note(itemNote(item.type))
+                        if let otp { LiveCode(otp: otp) }
                     } else {
                         PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
                     }
@@ -1362,9 +1371,11 @@ struct IncomingReview: View {
         let (deposit, phone) = (SendableJSON(deposit), model.phone)
         Task.detached {
             let value = try? phone?.openDeposit(deposit.value, using: session)
+            let otp = type == "totp" ? value.flatMap { try? Otp($0) } : nil
             let text = value.flatMap { value in type.map { try? itemHint($0, value) } ?? valueHint(value) }
             await MainActor.run {
                 opening = false
+                self.otp = otp
                 if let text { hint = text } else { problem = value == nil ? "This was not sealed for this phone." : "This does not read as the kind of key or file the computer named." }
             }
         }
@@ -1511,7 +1522,7 @@ struct GroupEditor: View {
         let meta = (try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON ?? [:]
         let modes = meta["modes"] as? [String] ?? [], hosts = meta["hosts"] as? [String] ?? []
         let use = itemLabel(meta) ?? (modes + hosts).joined(separator: " · ")
-        let warning = modes.contains("run") ? "Any command can read the value." : modes.contains("ssh") ? "Any command can sign in with it."
+        let warning = modes.contains("run") ? "Any command can read the value." : modes.contains("otp") ? "Any command can get a code." : modes.contains("ssh") ? "Any command can sign in with it."
             : hosts.isEmpty ? "No host limit: it can be sent anywhere." : nil
         let other = model.phone?.groups.first { $0.id != id && $0.keys.contains(secret.rowId) }
         return Entry {
@@ -1589,7 +1600,7 @@ struct KeyInventory: View {
                 let parts = meta["type"] != nil ? [itemLabel(meta) ?? "Unsupported key type", limit] : [modes, hosts, limit]
                 Entry {
                     HStack(spacing: 10) {
-                        Image(systemName: "key").foregroundStyle(Palette.action).accessibilityHidden(true)
+                        Image(systemName: itemIcon(meta["type"] as? String)).frame(width: 24).foregroundStyle(Palette.action).accessibilityHidden(true)
                         Text(secret.rowId).font(.system(.headline, design: .monospaced))
                         Spacer(minLength: 0)
                         MoreMenu(name: secret.rowId, label: "Delete key") {
@@ -1606,32 +1617,161 @@ struct KeyInventory: View {
     }
 }
 
+private func itemIcon(_ type: String?) -> String {
+    switch type {
+    case "login": return "person.crop.circle"
+    case "totp": return "timer"
+    case "file": return "doc"
+    case "ssh": return "terminal"
+    default: return "key"
+    }
+}
+
+/// What an approved command gets from a typed item.
+private func itemNote(_ type: String?) -> String {
+    switch type {
+    case "login": return "An approved command gets the user name and password."
+    case "totp": return "An approved command gets one code, never the setup key."
+    case "ssh": return "The computer signs in with this key for one approved command. The key never reaches the agent."
+    default: return "An approved command gets the whole file."
+    }
+}
+
+/// The code of this moment, to finish the setup on a site or to compare with another authenticator.
+private struct LiveCode: View {
+    let otp: Otp
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            let code = otp.code(at: clock.date), half = code.count / 2
+            Receipt(label: "Code now · \(otp.secondsLeft(at: clock.date)) s left", color: Palette.action, icon: "timer") {
+                Text("\(code.prefix(half)) \(code.dropFirst(half))").font(.system(.title2, design: .monospaced).weight(.semibold))
+                    .accessibilityLabel(code.map(String.init).joined(separator: " ")).accessibilityIdentifier("live-code")
+            }
+        }
+    }
+}
+
 struct NewKey: View {
     @EnvironmentObject var model: AppModel
+    /// Nil for a plain value, such as an API key.
+    @State private var type: String?
     @State private var name = ""
     @State private var value = ""
+    @State private var username = ""
+    @State private var url = ""
+    @State private var file: Data?
+    @State private var filename = ""
+    @State private var picking = false
+    @State private var scanning = false
+    @State private var cameraProblem: String?
     @State private var hosts = ""
     @State private var header = defaultHeader
     @State private var maxSecs = 3600
     @State private var allowRun = false
 
+    private static let types: [(type: String?, label: String)] = [(nil, "API key"), ("login", "Login"), ("totp", "One-time password"), ("file", "File")]
+
+    private var policy: Policy {
+        switch type {
+        case "login": return Policy(type: "login", fields: ["username": username, "url": url], maxSecs: maxSecs)
+        case "file": return Policy(type: "file", fields: ["filename": filename], maxSecs: maxSecs)
+        case let type?: return Policy(type: type, fields: [:], maxSecs: maxSecs)
+        case nil: return Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs)
+        }
+    }
+
     var body: some View {
         Sheet {
-            Field(label: "Key identifier") { input("stripe.prod", text: $name).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled() }
-            Field(label: "Secret value") { SecureField("", text: $value) }
-            PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
-            ActionButton("Save new key") {
-                let (n, v, policy) = (name.trimmingCharacters(in: .whitespaces), Data(value.utf8), Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
-                let save: @Sendable (Phone?) async throws -> Void = { phone in
-                    guard !v.isEmpty else { throw KitError.message("Enter the value to save.") }
-                    try await phone?.addSecret(name: n, policy: policy, value: v)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                ForEach(Self.types, id: \.label) { choice in
+                    Button { pick(choice.type) } label: { Label(choice.label, systemImage: itemIcon(choice.type)).lineLimit(1).minimumScaleFactor(0.7) }
+                        .buttonStyle(OutlineButton(selected: type == choice.type, choice: true))
+                        .accessibilityAddTraits(type == choice.type ? .isSelected : [])
+                        .accessibilityIdentifier("type-\(choice.type ?? "value")")
                 }
-                if model.list("secrets").contains(where: { $0.rowId == n }) {
-                    model.ask("Replace this key?", "Saving will overwrite the value and policy for \(n).", "Replace stored key", done: "Key replaced.", from: .keys, save)
-                } else {
-                    model.act(done: "New key saved.", then: .keys, save)
+            }
+            Field(label: "Key identifier") { plain(["login": "shop.login", "totp": "shop.otp", "file": "gcp.sa"][type ?? ""] ?? "stripe.prod", $name) }
+            switch type {
+            case "login":
+                Field(label: "User name") { plain("me@example.com", $username).textContentType(.username).keyboardType(.emailAddress) }
+                Field(label: "Password") { SecureField("", text: $value).textContentType(.password) }
+                Field(label: "Website (optional)") { plain("https://example.com", $url).keyboardType(.URL) }
+            case "totp": setup
+            case "file":
+                Button { picking = true } label: { Label(file == nil ? "Choose a file" : "Choose another file", systemImage: "folder") }
+                    .buttonStyle(OutlineButton()).accessibilityIdentifier("choose-file")
+                if let file {
+                    Field(label: "File name") { plain("sa.json", $filename) }
+                    Note("\(file.count) bytes")
                 }
-            }.buttonStyle(SolidButton()).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            default: Field(label: "Secret value") { SecureField("", text: $value) }
+            }
+            if let type {
+                LongestLease(maxSecs: $maxSecs)
+                Note(itemNote(type))
+            } else {
+                PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
+            }
+            ActionButton("Save new key") { save() }
+                .buttonStyle(SolidButton()).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (type == "file" && file == nil))
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { read($0) }
+    }
+
+    private func plain(_ prompt: String, _ text: Binding<String>) -> some View {
+        input(prompt, text: text).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled()
+    }
+
+    /// The setup key of a one-time password: scanned from the site's QR code, or typed.
+    @ViewBuilder private var setup: some View {
+        let otp = try? Otp(Data(value.utf8))
+        if scanning {
+            CameraFrame(found: { text in
+                guard (try? Otp(Data(text.utf8))) != nil else { model.notify("That is not a one-time password code."); return }
+                model.message = ""
+                (value, scanning) = (text, false)
+            }, problem: { (cameraProblem, scanning) = ($0, false) })
+        }
+        if let cameraProblem { Notice(text: cameraProblem) }
+        Button { (cameraProblem, scanning) = (nil, !scanning) } label: { Label(scanning ? "Stop scanning" : "Scan the site’s QR code", systemImage: "qrcode.viewfinder") }
+            .buttonStyle(OutlineButton()).accessibilityIdentifier("scan-otp")
+        Field(label: "Or enter the setup key") { SecureField("", text: $value) }
+        if let otp { LiveCode(otp: otp) }
+    }
+
+    private func pick(_ next: String?) {
+        guard type != next else { return }
+        // A value typed for one type is not carried over to another.
+        (type, value, file, filename, scanning, cameraProblem) = (next, "", nil, "", false, nil)
+        model.message = ""
+    }
+
+    private func read(_ picked: Result<URL, Error>) {
+        do {
+            let url = try picked.get()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            // Checked first, so that a large file is never loaded.
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, (1...maxItemBytes).contains(size) else {
+                throw KitError.message("A file can be up to 64 KiB, and not empty.")
+            }
+            (file, filename) = (try Data(contentsOf: url), itemFilename(url.lastPathComponent))
+            model.message = ""
+        } catch { model.notify(error.localizedDescription) }
+    }
+
+    private func save() {
+        let (n, v, policy) = (name.trimmingCharacters(in: .whitespaces), type == "file" ? file ?? Data() : Data(value.utf8), policy)
+        // Everything that can be wrong is found before the phone asks for its unlock.
+        do {
+            guard !v.isEmpty else { throw KitError.message("Enter the value to save.") }
+            _ = try Phone.meta(name: n, policy: policy, value: v)
+        } catch { model.notify(error.localizedDescription); return }
+        let save: @Sendable (Phone?) async throws -> Void = { try await $0?.addSecret(name: n, policy: policy, value: v) }
+        if model.list("secrets").contains(where: { $0.rowId == n }) {
+            model.ask("Replace this key?", "Saving will overwrite the value and policy for \(n).", "Replace stored key", done: "Key replaced.", from: .keys, save)
+        } else {
+            model.act(done: "New key saved.", then: .keys, save)
         }
     }
 }
@@ -1680,6 +1820,23 @@ struct Roster: View {
 
 // MARK: - pairing by scanning the code a computer shows
 
+private struct CameraFrame: View {
+    let found: (String) -> Void
+    let problem: (String) -> Void
+    var body: some View {
+        CodeCamera(found: found, problem: problem)
+            .aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity).background(Palette.panel)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay {
+                GeometryReader { geo in
+                    RoundedRectangle(cornerRadius: 16).stroke(Palette.signal, lineWidth: 2)
+                        .shadow(color: Palette.panel, radius: 1).padding(geo.size.width * 0.12)
+                }.allowsHitTesting(false)
+            }
+            .accessibilityLabel("Camera view")
+    }
+}
+
 struct ScanView: View {
     let fromHome: Bool
     @EnvironmentObject var model: AppModel
@@ -1708,16 +1865,7 @@ struct ScanView: View {
             if let cameraProblem {
                 Notice(text: cameraProblem)
             } else if model.route == .scan(fromHome: fromHome) {
-                CodeCamera(found: { text in if text.hasPrefix("sa2.") || text.hasPrefix("sa-mac1.") { read(text) } }, problem: { cameraProblem = $0 })
-                    .aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity).background(Palette.panel)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
-                    .overlay {
-                        GeometryReader { geo in
-                            RoundedRectangle(cornerRadius: 16).stroke(Palette.signal, lineWidth: 2)
-                                .shadow(color: Palette.panel, radius: 1).padding(geo.size.width * 0.12)
-                        }.allowsHitTesting(false)
-                    }
-                    .accessibilityLabel("Camera view")
+                CameraFrame(found: { text in if text.hasPrefix("sa2.") || text.hasPrefix("sa-mac1.") { read(text) } }, problem: { cameraProblem = $0 })
             }
             Field(label: "No camera? Paste the code") {
                 input("sa2.…", text: $pasted).font(.system(.body, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()

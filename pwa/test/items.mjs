@@ -1,4 +1,4 @@
-// SSH keys and files, end to end: the phone app's code, a real hub, a real
+// Logins, one-time passwords, SSH keys and files, end to end: the phone app's code, a real hub, a real
 // daemon, and OpenSSH's own sshd, ssh and ssh-keygen. Run from the repository
 // root after `cargo build`:
 //   node pwa/test/items.mjs            (HUB_URL=… for a hub that is already running)
@@ -6,8 +6,9 @@ import { spawn, execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { createHmac } from "node:crypto";
 import assert from "node:assert/strict";
-import { Phone, itemHint, itemLabel, sshPublicKey } from "../phone.js";
+import { Phone, itemHint, itemLabel, readOtp, sshPublicKey } from "../phone.js";
 import * as c from "../crypto.js";
 
 const BIN = join(process.cwd(), "target/debug");
@@ -194,6 +195,60 @@ try {
   }
   assert.deepEqual(readdirSync(tmp), []);
   console.log("ok  files arrive byte for byte, once through a pipe or as private temporary files that are deleted");
+
+  // Logins and one-time passwords.
+  const cases = JSON.parse(readFileSync("core/tests/data/otp.json", "utf8"));
+  for (const { value, account, digits, period } of cases.good) assert.deepEqual(readOtp(c.utf8(value)), { account, digits, period }, value);
+  for (const bad of cases.bad) assert.throws(() => readOtp(c.utf8(bad)), /setup key/, bad);
+
+  await phone.addSecret("shop.login", { type: "login", fields: { username: "me@example.com", url: "https://shop.example/login?next=abc" }, maxSecs: 600 }, c.utf8("p@ss word$HOME'1"));
+  const login = JSON.parse((await phone.remote()).secrets.find((s) => s.id === "shop.login").meta);
+  assert.deepEqual([login.modes, login.fields], [["run"], { url: "https://shop.example/login", username: "me@example.com" }]);
+  assert.equal(itemLabel(login), "Login · me@example.com · https://shop.example/login");
+  await assert.rejects(phone.addSecret("bad", { type: "login", fields: {} }, c.utf8("x")), /user name/);
+  await assert.rejects(phone.addSecret("bad", { type: "login", fields: { username: "me", url: "https://me:pw@x" } }, c.utf8("x")), /website/);
+  r = await run("shop.login", `printf %s "$SHOP_LOGIN_PASSWORD" > ${dir}/pw; echo "$SHOP_LOGIN_USERNAME $SHOP_LOGIN_URL $SHOP_LOGIN_PASSWORD [$SHOP_LOGIN]"`);
+  assert.equal(readFileSync(join(dir, "pw"), "utf8"), "p@ss word$HOME'1");
+  assert.equal(r.stdout.trim(), "me@example.com https://shop.example/login [redacted] []");
+
+  r = await agent(["add", "sent.login", "--type", "login", "--username", "me"], "from-the-computer\n");
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^17 characters\n/, "the computer shows no digest of a password");
+  let [typed] = (await phone.remote()).deposits;
+  assert.equal(await itemHint("login", await phone.openDeposit(typed)), "17 characters");
+  await phone.storeDeposit(typed, { type: "login", fields: typed.suggested.fields, maxSecs: 600 });
+
+  const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const codeAt = (time) => {
+    const step = Buffer.alloc(8);
+    step.writeBigUInt64BE(BigInt(Math.floor(time / 30)));
+    const mac = createHmac("sha1", "12345678901234567890").update(step).digest();
+    return String((mac.readUInt32BE(mac.at(-1) & 15) & 0x7fffffff) % 1e6).padStart(6, "0");
+  };
+  r = await agent(["add", "shop.otp", "--type", "totp"], `otpauth://totp/Shop:me@example.com?secret=${seed}&issuer=Shop\n`);
+  assert.equal(r.code, 0, r.stderr);
+  [typed] = (await phone.remote()).deposits;
+  assert.ok(r.stdout.startsWith(await itemHint("totp", await phone.openDeposit(typed))));
+  assert.ok(!JSON.stringify(typed).includes(seed));
+  await phone.storeDeposit(typed, { type: "totp", fields: typed.suggested.fields, maxSecs: 600 });
+  const otp = JSON.parse((await phone.remote()).secrets.find((s) => s.id === "shop.otp").meta);
+  assert.deepEqual([otp.modes, otp.fields], [["otp"], { username: "me@example.com" }]);
+  r = await run("shop.otp", `date +%s > ${dir}/time; printf %s "$SHOP_OTP_CODE" > ${dir}/code; env; echo "code=$SHOP_OTP_CODE"`);
+  assert.equal(r.request.mode, "otp");
+  const time = Number(readFileSync(join(dir, "time"), "utf8")), got = readFileSync(join(dir, "code"), "utf8");
+  // The code can be up to a moment older than the clock the command reads.
+  assert.ok([codeAt(time), codeAt(time - 2)].includes(got), `${got} at ${time}`);
+  assert.ok(!r.stdout.includes(seed), "the command never gets the setup key");
+  assert.match(r.stdout, /code=\[redacted\]/);
+  assert.equal((await agent(["http", "--secret", "shop.otp", "--reason", "x", "https://example.com/"])).code, 77);
+  // The code is made once everything is approved, not when its own approval came.
+  const pair = agent(["run", "--need", "shop.otp,shop.login", "--reason", "x", "--", "sh", "-c", `date +%s > ${dir}/time; printf %s "$SHOP_OTP_CODE" > ${dir}/code`]);
+  await decideNext({ once: true });
+  await sleep((30 - (Date.now() / 1000) % 30) * 1000 + 500);
+  await decideNext({ once: true });
+  assert.equal((await pair).code, 0);
+  assert.equal(readFileSync(join(dir, "code"), "utf8"), codeAt(Number(readFileSync(join(dir, "time"), "utf8"))));
+  console.log("ok  logins and one-time passwords: a command gets the password or one fresh code, never the setup key");
 
   // A key sent and used right away: stored and allowed together, under one device unlock.
   const waitFor = async (what) => { for (let i = 0; i < 80; i++) { const got = what(await phone.remote()); if (got) return got; await sleep(75); } throw new Error("nothing arrived"); };

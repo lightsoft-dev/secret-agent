@@ -21,7 +21,7 @@ Status: early. The hub, the computer side and the phone app (a PWA) work end to 
 | `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |
 | `design/` | UI mockups (open `design/index.html`) | mockups |
 
-Not built yet: push for the self-hosted hub, an Android app, a browser-fill mode, typing an SSH key or a file into the iPhone app itself (it can approve and store one that a computer sends), shared vaults and two-person approval, encrypted secret names.
+Not built yet: push for the self-hosted hub, an Android app, a browser-fill mode, typing an SSH key into the iPhone app itself (it can approve and store one that a computer sends), shared vaults and two-person approval, encrypted secret names.
 
 ## Try it
 
@@ -56,6 +56,21 @@ $B/secret-agent revoke
 ```
 
 A key can be used right after `add`, while it still waits on the phone. The phone then shows the key and its first use on one screen, and one tap, with one device unlock, stores the key and allows that use. Later uses ask as usual.
+
+### Logins and one-time passwords
+
+```
+# Store: in the phone app (the iPhone app also scans a site's QR code), or from a computer
+$B/secret-agent add shop.login --type login --username me@example.com --url https://shop.example < password.txt
+$B/secret-agent add shop.otp --type totp < setup-key.txt      # the setup key, or the otpauth:// address
+
+# Use: $NAME_USERNAME, $NAME_PASSWORD, $NAME_URL, and $NAME_CODE for a one-time password
+$B/secret-agent run --need shop.login,shop.otp --reason "Export this week's orders" -- node export-orders.mjs
+```
+
+- A command gets one code, never the setup key that makes the codes. That stays in the daemon.
+- The password itself does reach the command. The website is a note for the agent: **it does not limit where the password is sent.**
+- Keeping a password and its one-time password in one vault means that whoever opens the vault has both.
 
 ### SSH keys and files
 
@@ -104,7 +119,7 @@ The vault key is sealed twice: to a key this browser generated and cannot export
 
 Host the app somewhere other than the hub when the secrets matter: whoever serves the app's code can change it. `--pwa` on the hub is for trying it out.
 
-Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon), `node pwa/test/admit.mjs`, `node pwa/test/items.mjs` (SSH keys and files, with sign-ins to a real `sshd`) and `node pwa/test/browser.mjs` (the app itself in headless Chrome). Run the Node tests with Node 22: on Node 18, `e2e.mjs` fails because `globalThis.crypto` is missing.
+Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon), `node pwa/test/admit.mjs`, `node pwa/test/items.mjs` (logins, one-time passwords, SSH keys and files, with sign-ins to a real `sshd`) and `node pwa/test/browser.mjs` (the app itself in headless Chrome). Run the Node tests with Node 22: on Node 18, `e2e.mjs` fails because `globalThis.crypto` is missing.
 
 ## What holds today
 

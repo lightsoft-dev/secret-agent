@@ -160,6 +160,15 @@ try {
     await shot("5c-new-file");
     await tap("save-key"); await screen("keys");
     await until(`document.querySelector('[data-key="gcp.sa"]')?.textContent.includes("File · sa.json")`, "the stored file");
+
+    await tap("new-key"); await has("type-login"); await fill("key-name", "shop.login"); await tap("type-login"); await has("item-url");
+    await fill("item-username", "me@example.com"); await fill("item-url", "https://shop.example"); await fill("key-value", "a password");
+    await shot("5c-new-login"); await tap("save-key"); await screen("keys");
+    await until(`document.querySelector('[data-key="shop.login"]')?.textContent.includes("Login · me@example.com")`, "the stored login");
+    await tap("new-key"); await has("type-totp"); await fill("key-name", "shop.otp"); await tap("type-totp"); await has("item-username");
+    await fill("key-value", "123456"); await tap("save-key"); await until(sees("A 6-digit code is not enough"), "a code is refused");
+    await fill("key-value", "GEZD GNBV GY3T QOJQ"); await shot("5c-new-otp"); await tap("save-key"); await screen("keys");
+    await until(`document.querySelector('[data-key="shop.otp"]')?.textContent.includes("One-time password")`, "the stored one-time password");
     await shot("5d-inventory"); await tap("back");
 
     const push = agent(["run", "--need", "deploy.key", "--reason", "Push the release tag", "--", "ssh-add", "-l"]);

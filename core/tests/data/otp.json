@@ -1,0 +1,18 @@
+{
+  "good": [
+    { "value": " gezd gnbv gy3t qojq gezd gnbv gy3t qojq\n", "account": "", "digits": 6, "period": 30, "code_at_59": "287082" },
+    { "value": "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8", "account": "x", "digits": 8, "period": 30, "code_at_59": "94287082" },
+    { "value": "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====&algorithm=sha256&digits=8", "account": "x", "digits": 8, "period": 30, "code_at_59": "46119246" },
+    { "value": "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA%3D&algorithm=SHA512&digits=8", "account": "x", "digits": 8, "period": 30, "code_at_59": "90693936" },
+    { "value": "OTPAUTH://totp/GitHub%3A%20me%40example.com?issuer=GitHub&secret=GEZD-GNBV-GY3T-QOJQ-GEZD-GNBV-GY3T-QOJQ&period=59&image=", "account": "me@example.com", "digits": 6, "period": 59, "code_at_59": "287082" },
+    { "value": "otpauth://totp/%EC%87%BC%ED%95%91:%EC%A7%80%EB%AF%BC?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "account": "지민", "digits": 6, "period": 30, "code_at_59": "287082" }
+  ],
+  "bad": [
+    "", "123456", "234567", "ABCDEFG", "GEZDGNBVGY3TQOJ1", "https://example.com", "otpauth://totp/x", "otpauth://totp/x?issuer=a",
+    "otpauth://hotp/x?secret=GEZDGNBVGY3TQOJQ&counter=1", "otpauth-migration://offline?data=AAAA",
+    "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&digits=5", "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&digits=06",
+    "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&period=0", "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&period=%2B30",
+    "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&period=3000", "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&algorithm=MD5",
+    "otpauth://totp/%zz?secret=GEZDGNBVGY3TQOJQ", "otpauth://totp/x?secret=%FF"
+  ]
+}
