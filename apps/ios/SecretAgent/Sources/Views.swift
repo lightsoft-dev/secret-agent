@@ -1693,8 +1693,8 @@ struct NewKey: View {
             Field(label: "Key identifier") { plain(["login": "shop.login", "totp": "shop.otp", "file": "gcp.sa"][type ?? ""] ?? "stripe.prod", $name) }
             switch type {
             case "login":
-                Field(label: "User name") { plain("me@example.com", $username).textContentType(.username).keyboardType(.emailAddress) }
-                Field(label: "Password") { SecureField("", text: $value).textContentType(.password) }
+                Field(label: "User name") { plain("me@example.com", $username).keyboardType(.emailAddress) }
+                Field(label: "Password") { SecretField(text: $value) }
                 Field(label: "Website (optional)") { plain("https://example.com", $url).keyboardType(.URL) }
             case "totp": setup
             case "file":
@@ -1704,7 +1704,7 @@ struct NewKey: View {
                     Field(label: "File name") { plain("sa.json", $filename) }
                     Note("\(file.count) bytes")
                 }
-            default: Field(label: "Secret value") { SecureField("", text: $value) }
+            default: Field(label: "Secret value") { SecretField(text: $value) }
             }
             if let type {
                 LongestLease(maxSecs: $maxSecs)
@@ -1732,10 +1732,10 @@ struct NewKey: View {
                 (value, scanning) = (text, false)
             }, problem: { (cameraProblem, scanning) = ($0, false) })
         }
-        if let cameraProblem { Notice(text: cameraProblem) }
+        if let cameraProblem, value.isEmpty { Notice(text: cameraProblem) }
         Button { (cameraProblem, scanning) = (nil, !scanning) } label: { Label(scanning ? "Stop scanning" : "Scan the site’s QR code", systemImage: "qrcode.viewfinder") }
             .buttonStyle(OutlineButton()).accessibilityIdentifier("scan-otp")
-        Field(label: "Or enter the setup key") { SecureField("", text: $value) }
+        Field(label: "Or enter the setup key") { SecretField(text: $value) }
         if let otp { LiveCode(otp: otp) }
     }
 
