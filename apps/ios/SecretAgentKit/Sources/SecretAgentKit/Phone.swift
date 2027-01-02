@@ -405,6 +405,60 @@ public final class Phone {
     }
 }
 
+// MARK: - access opened ahead
+
+extension Phone {
+    /// Opens keys to computers before any request, under one device unlock. Every agent there can
+    /// then use them for what each key's policy allows, never longer than the key's own limit.
+    /// Access in `current` to the same key on the same computer is replaced.
+    public func openAhead(_ names: [String], on computers: [String], secs: Int, replacing current: [LiveLease] = []) async throws {
+        let remote = try await remote()
+        let stored = remote["secrets"] as? [JSON] ?? []
+        let ck = try vaultKey(remote)
+        // Everything is sealed before anything is sent, so a key that does not open stops them all.
+        var deliveries: [JSON] = []
+        for name in names {
+            guard let secret = stored.first(where: { $0["id"] as? String == name }), let metaText = secret["meta"] as? String else { throw KitError.message("\(name) no longer exists.") }
+            guard let box = secret["box"] as? Boxed, let value = try? aeadOpen(ck, aad: secretLabel + metaText, box),
+                  let meta = (try? JSONSerialization.jsonObject(with: Data(metaText.utf8))) as? JSON, meta["name"] as? String == name else {
+                throw KitError.message("\(name) does not open: its policy was changed outside this phone.")
+            }
+            let limit = (meta["max_lease_secs"] as? NSNumber)?.intValue ?? 900
+            for computer in computers {
+                guard let pinned = state.computers[computer] else { throw KitError.message("This computer was not approved on this phone.") }
+                for mode in meta["modes"] as? [String] ?? [] where ["http", "run", "ssh"].contains(mode) {
+                    let issued = Int(Date().timeIntervalSince1970)
+                    var lease: JSON = [
+                        "lease_id": randomId(), "vault_id": state.vaultLabel, "secret_id": name, "computer_id": computer,
+                        "session_id": "", "mode": mode, "target": "", "ahead": true,
+                        "issued_at": issued, "expires_at": issued + max(1, min(secs, limit)), "max_uses": NSNull(), "header": NSNull(),
+                    ]
+                    if mode == "http" {
+                        lease["header"] = meta["header"] as? String ?? "Authorization: Bearer {}"
+                        lease["hosts"] = meta["hosts"] as? [String] ?? []
+                    }
+                    if let item = leaseItem(meta) { lease["item"] = item }
+                    deliveries.append(try signedDelivery(lease, value: value, recipient: pinned.encPub, signing: signKey))
+                }
+            }
+        }
+        for (sent, delivery) in deliveries.enumerated() {
+            do {
+                _ = try await call("POST", "/v1/access", ["delivery": delivery])
+            } catch KitError.hub(404, "no such endpoint") {
+                throw KitError.message("This hub cannot open keys ahead of time yet. Update the hub first.")
+            } catch {
+                throw KitError.message(sent == 0 ? error.localizedDescription : "Only some of the access was turned on: \(error.localizedDescription)")
+            }
+        }
+        for old in current where old.ahead && names.contains(old.secret) && computers.contains(old.computer) { try await end(old) }
+    }
+
+    public func end(_ lease: LiveLease) async throws {
+        for id in lease.ids { try await revoke(["lease_id": id]) }
+    }
+}
+
 func signedDelivery(_ lease: JSON, value: Data, recipient: String, signing: SignKey) throws -> JSON {
     let info = deliveryLabel + canonicalJson(lease)
     let sealed = try hpkeSeal(to: recipient, info: info, value)
@@ -426,6 +480,27 @@ public struct LiveLease: Identifiable {
     public var maxUses: Int?
     public var uses = 0
     public var last = ""
+    /// Opened on this phone before any request, for every agent on the computer.
+    public var ahead = false
+    public var hosts: [String] = []
+    /// More than one when a key's uses were opened together.
+    public var ids: [String]
+}
+
+/// One row for each key opened ahead on a computer, whatever its number of uses. Other leases stay as they are.
+public func grouped(_ leases: [LiveLease]) -> [LiveLease] {
+    var rows: [LiveLease] = []
+    for lease in leases {
+        guard lease.ahead, let i = rows.firstIndex(where: { $0.ahead && $0.secret == lease.secret && $0.computer == lease.computer }) else { rows.append(lease); continue }
+        rows[i].ids += lease.ids
+        rows[i].uses += lease.uses
+        rows[i].mode += " / " + lease.mode
+        rows[i].hosts += lease.hosts
+        // The row lasts as long as any of its access does.
+        rows[i].expiresAt = max(rows[i].expiresAt, lease.expiresAt)
+        if !lease.last.isEmpty { rows[i].last = lease.last }
+    }
+    return rows
 }
 
 /// The leases that are live now, worked out from the vault's event log.
@@ -436,9 +511,10 @@ public func liveLeases(_ events: [JSON], now: Int = Int(Date().timeIntervalSince
     for e in events {
         let id = str(e, "lease_id")
         switch str(e, "type") {
-        case "request_approved" where !id.isEmpty:
+        case "request_approved" where !id.isEmpty, "access_opened" where !id.isEmpty:
             live[id] = LiveLease(id: id, secret: str(e, "secret_id"), computer: str(e, "computer"), mode: str(e, "mode"), target: str(e, "target"), session: str(e, "session"),
-                                 issuedAt: int(e, "at") ?? 0, expiresAt: int(e, "expires_at") ?? 0, maxUses: int(e, "max_uses"))
+                                 issuedAt: int(e, "at") ?? 0, expiresAt: int(e, "expires_at") ?? 0, maxUses: int(e, "max_uses"),
+                                 ahead: str(e, "type") == "access_opened", hosts: e["hosts"] as? [String] ?? [], ids: [id])
             order.append(id)
         case "lease_used":
             if var l = live[id] {

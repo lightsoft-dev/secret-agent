@@ -199,6 +199,34 @@ final class InteropTests: XCTestCase {
         let (_, status) = await agent(["status"])
         XCTAssertTrue(status.contains("none"), status)
 
+        // Opened ahead under one unlock: no request, any session, until it is turned off.
+        let atlas = try XCTUnwrap(pending["id"] as? String)
+        let once = CountingEncKey(phone.encKey)
+        let counted = Phone(state: phone.state, signKey: phone.signKey, encKey: once, save: { _ in })
+        try await counted.openAhead(["test.api"], on: [atlas], secs: 9999)
+        XCTAssertEqual(once.uses, 1)
+        let (c4, open) = await agent(["http", "--secret", "test.api", "--reason", "ahead", "http://\(echo)/v1/ahead"])
+        XCTAssertEqual(c4, 0)
+        XCTAssertTrue(open.contains("/v1/ahead"), open)
+        let (c5, value) = await agent(["run", "--need", "test.api", "--reason", "ahead", "--", "sh", "-c", "echo ${#TEST_API}"])
+        XCTAssertEqual(c5, 0)
+        XCTAssertEqual(value.trimmingCharacters(in: .whitespacesAndNewlines), "24")
+        var rows = grouped(liveLeases(try await phone.events(after: 0)))
+        XCTAssertEqual(rows.count, 1, "both uses of the key are one row")
+        XCTAssertEqual(rows.first?.ids.count, 2)
+        XCTAssertEqual(rows.first?.uses, 2)
+        XCTAssertEqual(rows.first.map { $0.expiresAt - $0.issuedAt <= 601 }, true, "never longer than the key's own limit")
+        // Turned on again it replaces the first, and then it is turned off.
+        try await phone.openAhead(["test.api"], on: [atlas], secs: 60, replacing: rows)
+        rows = grouped(liveLeases(try await phone.events(after: 0)))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first.map { $0.expiresAt - $0.issuedAt <= 61 }, true)
+        try await phone.end(rows[0])
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        let (_, off) = await agent(["status"])
+        XCTAssertTrue(off.contains("none"), off)
+        do { try await phone.openAhead(["missing"], on: [atlas], secs: 60); XCTFail("opened a key that does not exist") } catch {}
+
         // Deny; then a command with the value masked.
         async let denied = agent(["http", "--secret", "test.api", "--reason", "no", "http://\(echo)/v1/d"])
         _ = try await answer(phone, .deny)

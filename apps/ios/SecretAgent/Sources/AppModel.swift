@@ -7,7 +7,7 @@ extension SecretAgentKit.Phone: @unchecked Swift.Sendable {}
 /// The current route owns the entire stack, including where a native back gesture returns.
 enum Route: Hashable {
     case post, access(String), pairing(String, fromRoster: Bool = false), incoming(String)
-    case keys, newKey, roster, invite(String), journal, settings
+    case ahead, keys, newKey, roster, invite(String), journal, settings
     case scan(fromHome: Bool = false), scanned(PairCode, fromHome: Bool = false), macApproval(MacApprovalCode, fromHome: Bool = false)
 
     var path: [Route] {
@@ -26,6 +26,7 @@ enum Route: Hashable {
         case .access: return "Access request"
         case .pairing: return "Compare fingerprints"
         case .incoming: return "Incoming key"
+        case .ahead: return "Allow keys ahead"
         case .keys: return "Key inventory"
         case .newKey: return "New vault key"
         case .roster: return "Device roster"
@@ -146,6 +147,7 @@ final class AppModel: ObservableObject {
         if let i = args.firstIndex(of: "-open"), args.count > i + 1 {
             switch args[i + 1] {
             case "review": if let next = queue.first { route = next.route }
+            case "ahead": route = .ahead
             case "keys": route = .keys
             case "roster": route = .roster
             case "scan": route = .scan()
@@ -162,12 +164,38 @@ final class AppModel: ObservableObject {
         guard let phone else { return }
         do {
             async let r = phone.remote()
-            async let e = phone.events(after: 0)
-            (remote, events) = try await (r, e)
+            async let e = newEvents(phone)
+            let (state, new) = try await (r, e)
+            guard self.phone === phone else { return }
+            remote = state
+            // Another refresh may have added some of these meanwhile.
+            let last = events.last.map(sequence) ?? 0
+            events += new.filter { sequence($0) > last }
             connectionProblem = nil
         } catch {
             if remote == nil { connectionProblem = error.localizedDescription }
             else { notify(error.localizedDescription) }
+        }
+    }
+
+    private func sequence(_ event: JSON) -> Int { (event["seq"] as? NSNumber)?.intValue ?? 0 }
+
+    /// What the hub recorded since the last refresh. It answers with 500 events at most.
+    private func newEvents(_ phone: Phone) async throws -> [JSON] {
+        var new: [JSON] = [], after = events.last.map(sequence) ?? 0
+        while true {
+            let page = try await phone.events(after: after)
+            new += page
+            guard page.count >= 500, let last = page.last else { return new }
+            after = sequence(last)
+        }
+    }
+
+    /// The computers that can be given access: paired here, active, and with the keys pinned here.
+    var computers: [JSON] {
+        list("devices").filter {
+            $0["kind"] as? String == "computer" && $0["status"] as? String == "active" && $0["admitted"] as? Bool != false
+                && phone?.state.computers[$0["id"] as? String ?? ""] != nil && phone?.keyChanged($0) == false
         }
     }
 
@@ -249,6 +277,7 @@ final class AppModel: ObservableObject {
 
     private func forgetVault() {
         Alerts.shared.forget()
+        AheadView.forget()
         phone = nil
         remote = nil
         connectionProblem = nil

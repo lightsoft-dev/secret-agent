@@ -87,6 +87,20 @@ For `ssh` the daemon never hands out the value. It opens an ssh-agent socket (06
 - refuses everything else, including `SSHSIG` data and adding or removing keys;
 - closes when the command's connection to the daemon closes. A key leaves it when its lease expires or is revoked. A lease for one use lasts at most 300 seconds.
 
+## Access opened ahead
+
+A phone can open a stored key to one computer before anything asks for it. The delivery is the one above, with these differences in its lease:
+
+- `ahead` is `true`, and `target` and `session_id` are empty. Other leases leave `ahead` out, so their bytes do not change, and a daemon that does not know the field rejects the signature.
+- In `http` mode `hosts` is the policy's host list, as the phone authenticated it. An empty list means any host. A missing list allows none.
+- `max_uses` is null. `expires_at` is never later than the key's `max_lease_secs` allows.
+
+Such a lease covers every agent session on that computer: in `http` mode any request to one of its `hosts`, in `run` and `ssh` mode any command. A key with more than one mode gets one lease for each.
+
+The phone sends each delivery with `POST /v1/access {delivery}`. The hub stores it, records `access_opened`, and returns the computer's own ones from `GET /v1/access` until they expire. It drops them on a matching revocation, when the key or the computer is removed, and when the vault is recovered or deleted. The daemon fetches them when it starts, when it hears `access_opened`, and before it asks the phone. It accepts only a lease with `ahead` set, signed by the phone it pinned. A Mac with local approval cannot open access ahead.
+
+Revocation relies on the hub, as for any lease, with one addition: a hub that kept a revoked delivery could hand it out again until it expires. The daemon does not take back access that was ended on that computer while it runs.
+
 ## Requests to a hub
 
 Every request carries `x-sa-device`, `x-sa-time` and `x-sa-sig`, the device's signature over
