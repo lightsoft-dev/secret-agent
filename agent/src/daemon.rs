@@ -5,13 +5,16 @@
 //! each way.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -19,7 +22,7 @@ use secret_agent_client::{now, Hub, HubError};
 use secret_agent_core::{
     encoding::{b64u, canonical_json, random_id, unb64u},
     keys::{EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
-    lease::{ActiveLease, Lease, Mode},
+    lease::{ActiveLease, Delivery, Lease, Mode},
     seal::hpke_seal,
 };
 use serde_json::{json, Value};
@@ -74,6 +77,10 @@ struct Daemon {
     sent: Mutex<HashMap<String, Value>>,
     /// SSH agents that a running command is using.
     agents: Mutex<Vec<Arc<ssh::Agent>>>,
+    /// Counts revocations, so that access fetched before one is not added after it.
+    revocations: AtomicU64,
+    /// Access opened ahead on the phone that was ended from this computer.
+    closed: Mutex<HashSet<String>>,
 }
 
 /// Keeps a command's SSH agent up. Dropped when the command's connection to
@@ -102,6 +109,12 @@ fn alive(pid: i32) -> bool {
 impl Daemon {
     fn report(&self, lease: &Lease, what: &str, detail: &str) {
         let _ = self.hub.post("/v1/report", &json!({ "lease_id": lease.lease_id, "secret_id": lease.secret_id, "what": what, "detail": detail }));
+    }
+
+    /// Access opened ahead is not tied to a session, so its record names the one that used it.
+    fn report_use(&self, lease: &Lease, session: &str, detail: &str) {
+        let who = if lease.ahead { format!("{} · ", session.chars().take(40).collect::<String>()) } else { String::new() };
+        self.report(lease, "used", &format!("{who}{detail}"));
     }
 
     /// Drops leases that are over: out of time, out of uses, or whose agent
@@ -137,6 +150,7 @@ impl Daemon {
         // agent's keys are dropped here as well.
         let running: usize = self.agents.lock().unwrap().iter().map(|a| a.revoke(&filter)).sum();
         let mut leases = self.leases.lock().unwrap();
+        self.revocations.fetch_add(1, Ordering::SeqCst);
         let before = leases.len();
         leases.retain_mut(|held| {
             let hit = filter(held.active.lease());
@@ -146,6 +160,38 @@ impl Daemon {
             !hit
         });
         (before - leases.len()).max(running)
+    }
+
+    /// Takes up the access the phone opened ahead for this computer. The hub
+    /// keeps it until it ends, so it also survives a restart of this daemon.
+    fn sync_access(&self) {
+        if self.config.profile.prefix() != "sa1" {
+            return;
+        }
+        for _ in 0..3 {
+            let before = self.revocations.load(Ordering::SeqCst);
+            let Ok(got) = self.hub.get("/v1/access") else { return };
+            let known = |id: &str| self.leases.lock().unwrap().iter().any(|h| h.active.lease().lease_id == id) || self.closed.lock().unwrap().contains(id);
+            let opened: Vec<ActiveLease> = got["deliveries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| serde_json::from_value::<Delivery>(d.clone()).ok())
+                // An ordinary delivery sent again by this way is not accepted.
+                .filter(|d| d.lease.ahead && !known(&d.lease.lease_id))
+                .filter_map(|d| d.open(&self.enc, &self.config.device_id, &self.phone_sign, now()).ok())
+                .collect();
+            let mut leases = self.leases.lock().unwrap();
+            if self.revocations.load(Ordering::SeqCst) != before {
+                continue;
+            }
+            for active in opened {
+                if !leases.iter().any(|h| h.active.lease().lease_id == active.lease().lease_id) {
+                    leases.push(Held { active, pid: None });
+                }
+            }
+            return;
+        }
     }
 
     /// A secret's policy as the hub lists it. For a key that was sent from here
@@ -165,11 +211,16 @@ impl Daemon {
             let t = now();
             let held = leases.iter_mut().find(|h| {
                 let l = h.active.lease();
-                l.secret_id == secret && l.mode == mode && l.target == target && l.session_id == session && h.active.is_live(t)
+                l.secret_id == secret && l.covers(mode, target, session) && h.active.is_live(t)
             })?;
             let value = held.active.use_for(mode, target, t).ok()?.to_vec();
             Some((value, held.active.lease().clone()))
         };
+        if let Some(found) = take(&mut self.leases.lock().unwrap()) {
+            return Ok(found);
+        }
+        // The phone may have opened this key a moment ago.
+        self.sync_access();
         if let Some(found) = take(&mut self.leases.lock().unwrap()) {
             return Ok(found);
         }
@@ -300,7 +351,7 @@ impl Daemon {
         let response = match sent {
             Ok(r) | Err(ureq::Error::Status(_, r)) => r,
             Err(e) => {
-                self.report(&lease, "used", &format!("{method} {authority} failed to connect"));
+                self.report_use(&lease, session, &format!("{method} {authority} failed to connect"));
                 return fail(69, format!("the request failed: {e}").replace(&value, "[redacted]"));
             }
         };
@@ -309,7 +360,7 @@ impl Daemon {
         let location = response.header("location").map(String::from);
         let body = response.into_string().unwrap_or_default().replace(&value, "[redacted]");
         let path = rest.find('/').map(|i| rest[i..].split(['?', '#']).next().unwrap_or("/")).unwrap_or("/");
-        self.report(&lease, "used", &format!("{method} {authority}{path} → {status}"));
+        self.report_use(&lease, session, &format!("{method} {authority}{path} → {status}"));
         Ok(json!({ "status": status, "content_type": content_type, "location": location, "body": body, "lease": lease_summary(&lease, None) }))
     }
 
@@ -327,9 +378,9 @@ impl Daemon {
             let t = now();
             let live = self.leases.lock().unwrap().iter().find_map(|h| {
                 let l = h.active.lease();
-                (l.secret_id == name && l.target == command && l.session_id == session && h.active.is_live(t)).then_some(l.mode)
+                (l.secret_id == name && [Mode::Run, Mode::Ssh].contains(&l.mode) && l.covers(l.mode, command, session) && h.active.is_live(t)).then_some(l.mode)
             });
-            if let Some(mode @ (Mode::Run | Mode::Ssh)) = live {
+            if let Some(mode) = live {
                 return Ok(mode);
             }
             if state.is_null() {
@@ -348,7 +399,7 @@ impl Daemon {
             if (mode == Mode::Ssh) != (kind == "ssh") {
                 return fail(70, format!("the phone approved {name} as something else"));
             }
-            self.report(&lease, "used", &format!("{}: {}", if mode == Mode::Ssh { "ssh" } else { "run" }, command.chars().take(80).collect::<String>()));
+            self.report_use(&lease, session, &format!("{}: {}", if mode == Mode::Ssh { "ssh" } else { "run" }, command.chars().take(80).collect::<String>()));
             let mut item = lease.item.clone().unwrap_or_else(|| json!({}));
             if mode == Mode::Ssh {
                 let key = ssh::Key::new(lease, &value).map_err(|e| (65, e))?;
@@ -437,6 +488,10 @@ impl Daemon {
 
     fn op_revoke(&self, req: &Value) -> Result<Value, Failure> {
         let secret = req["secret"].as_str().map(String::from);
+        // Ended here even if the hub cannot be told, and would hand it out again.
+        let ahead: Vec<String> = self.leases.lock().unwrap().iter().map(|h| h.active.lease())
+            .filter(|l| l.ahead && secret.as_ref().map_or(true, |s| &l.secret_id == s)).map(|l| l.lease_id.clone()).collect();
+        self.closed.lock().unwrap().extend(ahead);
         let ended = self.revoke(|l| secret.as_ref().map_or(true, |s| &l.secret_id == s));
         // Tell the hub too, so the phone's record shows it.
         let body = match &secret {
@@ -495,6 +550,7 @@ impl Daemon {
                 Err(_) => std::thread::sleep(Duration::from_secs(5)),
             }
         };
+        self.sync_access();
         loop {
             match self.hub.get(&format!("/v1/events?after={after}&wait=25")) {
                 Ok(v) => {
@@ -505,6 +561,7 @@ impl Daemon {
                                 let (all, secret, lease) = (e["all"] == true, e["secret_id"].as_str(), e["lease_id"].as_str());
                                 self.revoke(|l| all || secret == Some(l.secret_id.as_str()) || lease.is_some_and(|id| l.lease_id.starts_with(id)));
                             }
+                            Some("access_opened") if e["computer"] == self.config.device_id.as_str() => self.sync_access(),
                             Some("device_removed") if e["device"] == self.config.device_id.as_str() => {
                                 self.revoke(|_| true);
                             }
@@ -534,6 +591,10 @@ fn lease_summary(lease: &Lease, live: Option<(u32, u64)>) -> Value {
         "lease_id": lease.lease_id, "secret": lease.secret_id, "mode": lease.mode, "target": lease.target,
         "session": lease.session_id, "issued_at": lease.issued_at, "expires_at": lease.expires_at, "max_uses": lease.max_uses,
     });
+    if lease.ahead {
+        v["ahead"] = json!(true);
+        v["hosts"] = json!(lease.hosts);
+    }
     if let Some((uses, t)) = live {
         v["uses"] = json!(uses);
         v["seconds_left"] = json!(lease.expires_at.saturating_sub(t));
@@ -588,6 +649,8 @@ pub fn run(config: Config) -> ! {
         waiting: Mutex::new(Vec::new()),
         sent: Mutex::new(HashMap::new()),
         agents: Mutex::new(Vec::new()),
+        revocations: AtomicU64::new(0),
+        closed: Mutex::new(HashSet::new()),
         config,
     });
     eprintln!("secret-agent: daemon for {} is running", daemon.config.name);

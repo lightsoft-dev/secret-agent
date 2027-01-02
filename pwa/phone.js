@@ -524,7 +524,7 @@ export function valueHint(bytes) {
 export function liveLeases(events, now = Math.floor(Date.now() / 1000)) {
   const live = new Map();
   for (const e of events) {
-    if (e.type === "request_approved" && e.lease_id) live.set(e.lease_id, { lease_id: e.lease_id, secret_id: e.secret_id, computer: e.computer, expires_at: e.expires_at, max_uses: e.max_uses, uses: 0, request: e.request });
+    if ((e.type === "request_approved" || e.type === "access_opened") && e.lease_id) live.set(e.lease_id, { lease_id: e.lease_id, secret_id: e.secret_id, computer: e.computer, expires_at: e.expires_at, max_uses: e.max_uses, uses: 0, request: e.request });
     else if (e.type === "lease_used" && live.has(e.lease_id)) {
       const l = live.get(e.lease_id);
       l.uses += 1; l.last = e.detail;

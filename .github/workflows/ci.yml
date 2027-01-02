@@ -22,6 +22,7 @@ jobs:
       - run: cargo build
       - run: node pwa/test/e2e.mjs
       - run: node pwa/test/admit.mjs
+      - run: node phone-sim/test/access.mjs
       # items.mjs signs in to a real sshd
       - run: sudo apt-get update && sudo apt-get install -y openssh-server
       - run: node pwa/test/items.mjs

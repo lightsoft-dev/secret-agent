@@ -466,7 +466,7 @@ function leaseRow(lease, issued) {
   return el("article", { class: "group", "data-lease": lease.lease_id, "data-expires": lease.expires_at },
     div("line", el("h3", { class: "mono" }, lease.secret_id), el("time", { class: "timer", "aria-label": "Time remaining" })),
     el("progress", { max: remaining, value: remaining, "aria-label": "Lease time remaining" }),
-    p(S.phone.computerName(lease.computer) + (issued.session ? " · " + issued.session : ""), "small mono literal"),
+    p(S.phone.computerName(lease.computer) + (issued.type === "access_opened" ? " · any agent, opened ahead" : issued.session ? " · " + issued.session : ""), "small mono literal"),
     p((modeLabels[issued.mode] || issued.mode || "Access") + (issued.target ? " · " + issued.target : ""), "small literal"),
     p(lease.uses + (lease.uses === 1 ? " use" : " uses") + (lease.max_uses ? " of " + lease.max_uses : "") +
       (lease.last ? " · " + lease.last : ""), "small literal"),
@@ -475,7 +475,7 @@ function leaseRow(lease, issued) {
       "End this lease", () => S.phone.revoke({ lease_id: lease.lease_id }), "Lease revoked."), "danger-link"));
 }
 function homePage() {
-  const waiting = queue(), leases = liveLeases(S.events), issued = new Map(S.events.filter(e => e.type === "request_approved").map(e => [e.lease_id,e]));
+  const waiting = queue(), leases = liveLeases(S.events), issued = new Map(S.events.filter(e => e.type === "request_approved" || e.type === "access_opened").map(e => [e.lease_id,e]));
   const next = waiting[0];
   return div("layout", div("plate", legend(S.syncError ? "Last known state" : "Decision queue"),
     div("state-title", el("span", { id: "waiting-count", class: "count" }, String(waiting.length).padStart(2, "0")), title("waiting")),
@@ -703,7 +703,7 @@ async function deleteVault() {
   Object.assign(setup, { sent: false, restore: false });
   checkHub();
 }
-const eventNames = { request_created: "Access requested", request_approved: "Access granted", request_denied: "Access refused",
+const eventNames = { request_created: "Access requested", request_approved: "Access granted", request_denied: "Access refused", access_opened: "Access opened ahead",
   request_cancelled: "Request closed", lease_used: "Lease used", lease_ended: "Lease closed", lease_revoked: "Lease revoked",
   secret_saved: "Key saved", secret_deleted: "Key erased", deposit_created: "Incoming key received", device_pending: "Pairing requested",
   device_approved: "Computer paired", device_admitted: "Computer admitted by hub host", device_removed: "Computer removed", vault_created: "Vault registered", vault_recovered: "Vault recovered" };

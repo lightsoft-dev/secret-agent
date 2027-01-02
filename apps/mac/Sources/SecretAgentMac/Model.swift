@@ -45,6 +45,14 @@ struct Lease: Identifiable {
     let uses: Int
     let maxUses: Int?
 
+    /// What a lease reaches. One opened ahead on the phone has no single target.
+    static func target(_ row: [String: Any]) -> String {
+        guard row["ahead"] as? Bool == true else { return row["target"] as? String ?? "" }
+        guard row["mode"] as? String == "http" else { return "Any command" }
+        let hosts = row["hosts"] as? [String] ?? []
+        return hosts.isEmpty ? "Any host" : hosts.joined(separator: ", ")
+    }
+
     func active(at date: Date) -> Bool {
         expiresAt > date.timeIntervalSince1970 && (maxUses.map { uses < $0 } ?? true)
     }
@@ -158,7 +166,7 @@ final class Model: ObservableObject {
         }
         leases = (reply["leases"] as? [[String: Any]] ?? []).map {
             Lease(id: $0["lease_id"] as? String ?? UUID().uuidString, secret: $0["secret"] as? String ?? "", mode: $0["mode"] as? String ?? "",
-                  target: $0["target"] as? String ?? "", session: $0["session"] as? String ?? "",
+                  target: Lease.target($0), session: $0["ahead"] as? Bool == true ? "Any agent, opened ahead on the phone" : $0["session"] as? String ?? "",
                   issuedAt: ($0["issued_at"] as? NSNumber)?.doubleValue ?? 0, expiresAt: ($0["expires_at"] as? NSNumber)?.doubleValue ?? 0,
                   uses: ($0["uses"] as? NSNumber)?.intValue ?? 0, maxUses: ($0["max_uses"] as? NSNumber)?.intValue)
         }
