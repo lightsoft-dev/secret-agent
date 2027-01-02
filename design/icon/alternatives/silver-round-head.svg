@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="panel" gradientUnits="userSpaceOnUse" cx="460" cy="-95" r="1250">
+      <stop offset="0%" stop-color="#515459"/>
+      <stop offset="39%" stop-color="#292c31"/>
+      <stop offset="78%" stop-color="#16181d"/>
+      <stop offset="100%" stop-color="#0e0f12"/>
+    </radialGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="150" y1="390" x2="889" y2="390">
+      <stop offset="0%" stop-color="#696e74"/>
+      <stop offset="9%" stop-color="#c4c9cd"/>
+      <stop offset="28%" stop-color="#696d73"/>
+      <stop offset="46%" stop-color="#484b51"/>
+      <stop offset="55%" stop-color="#90949c"/>
+      <stop offset="63%" stop-color="#656a72"/>
+      <stop offset="77%" stop-color="#a2a6ad"/>
+      <stop offset="95%" stop-color="#4f545b"/>
+      <stop offset="100%" stop-color="#b6bbc1"/>
+    </linearGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="370" y1="115" x2="570" y2="879">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="38%" stop-color="#d3d6db"/>
+      <stop offset="66%" stop-color="#858990"/>
+      <stop offset="85%" stop-color="#f8f9fa"/>
+      <stop offset="100%" stop-color="#9ba0a8"/>
+    </linearGradient>
+    <linearGradient id="silver" gradientUnits="userSpaceOnUse" x1="231" y1="109" x2="581" y2="872">
+      <stop offset="0%" stop-color="#e1e5e9"/>
+      <stop offset="13%" stop-color="#ffffff"/>
+      <stop offset="28%" stop-color="#cbd0d6"/>
+      <stop offset="44%" stop-color="#a9afb7"/>
+      <stop offset="59%" stop-color="#edf0f4"/>
+      <stop offset="74%" stop-color="#fefefe"/>
+      <stop offset="100%" stop-color="#b6bbc3"/>
+    </linearGradient>
+    <linearGradient id="well" gradientUnits="userSpaceOnUse" x1="414" y1="190" x2="414" y2="610">
+      <stop offset="0%" stop-color="#555a62"/>
+      <stop offset="25%" stop-color="#9ea3aa"/>
+      <stop offset="75%" stop-color="#787c81"/>
+      <stop offset="100%" stop-color="#fefefe"/>
+    </linearGradient>
+    <linearGradient id="groove" gradientUnits="userSpaceOnUse" x1="749" y1="663" x2="727" y2="685">
+      <stop offset="0%" stop-color="#656a72"/>
+      <stop offset="68%" stop-color="#8c9197"/>
+      <stop offset="100%" stop-color="#a7acb3"/>
+    </linearGradient>
+    <linearGradient id="island" gradientUnits="userSpaceOnUse" x1="414" y1="236" x2="414" y2="278">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#c6cbd1"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#panel)"/>
+  <path transform="translate(0 27)" fill="#050608" fill-opacity="0.46" d="M573 635.82 A270 270 0 1 1 680 498.74
+      Q674 516 687 529 L885 727 Q897 739 897 756 V853
+      Q897 885 865 885 H772 Q756 885 745 874 L730 859
+      Q718 847 730 835 L767 798 Q776 789 767 780
+      L732 745 Q723 736 714 745 L659 800 Q646 813 633 800
+      L593 760 Q580 747 593 734 L646 681 Q655 672 646 663
+      L619 636 Q600 618 573 635.82Z"/>
+  <path transform="translate(0 19)" fill="url(#edge)" d="M573 635.82 A270 270 0 1 1 680 498.74
+      Q674 516 687 529 L885 727 Q897 739 897 756 V853
+      Q897 885 865 885 H772 Q756 885 745 874 L730 859
+      Q718 847 730 835 L767 798 Q776 789 767 780
+      L732 745 Q723 736 714 745 L659 800 Q646 813 633 800
+      L593 760 Q580 747 593 734 L646 681 Q655 672 646 663
+      L619 636 Q600 618 573 635.82Z"/>
+  <path fill="url(#edge)" d="M586.5 741 H605 V766 H586.5Z M724 841 H740 V866 H724Z"/>
+  <path transform="translate(0 -6)" fill="url(#rim)" d="M573 635.82 A270 270 0 1 1 680 498.74
+      Q674 516 687 529 L885 727 Q897 739 897 756 V853
+      Q897 885 865 885 H772 Q756 885 745 874 L730 859
+      Q718 847 730 835 L767 798 Q776 789 767 780
+      L732 745 Q723 736 714 745 L659 800 Q646 813 633 800
+      L593 760 Q580 747 593 734 L646 681 Q655 672 646 663
+      L619 636 Q600 618 573 635.82Z"/>
+  <path fill="url(#silver)" d="M573 635.82 A270 270 0 1 1 680 498.74
+      Q674 516 687 529 L885 727 Q897 739 897 756 V853
+      Q897 885 865 885 H772 Q756 885 745 874 L730 859
+      Q718 847 730 835 L767 798 Q776 789 767 780
+      L732 745 Q723 736 714 745 L659 800 Q646 813 633 800
+      L593 760 Q580 747 593 734 L646 681 Q655 672 646 663
+      L619 636 Q600 618 573 635.82Z"/>
+  <rect x="286" y="188" width="278" height="444" rx="61" fill="url(#well)"/>
+  <rect x="292" y="195" width="266" height="428" rx="55" fill="#131519"/>
+  <rect x="295" y="209" width="260" height="412" rx="51" fill="url(#panel)"/>
+  <rect x="363" y="248" width="124" height="40" rx="20" fill="url(#edge)"/>
+  <rect x="363" y="240" width="124" height="40" rx="20" fill="url(#island)"/>
+  <rect x="373" y="582" width="104" height="11" rx="5.5" fill="url(#island)"/>
+  <path transform="translate(0 5)" fill="#ffffff" d="M664 600 Q675 589 686 600 L854 768 V812 L664 622 Q653 611 664 600Z"/>
+  <path fill="url(#groove)" d="M664 600 Q675 589 686 600 L854 768 V812 L664 622 Q653 611 664 600Z"/>
+</svg>
