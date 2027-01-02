@@ -104,7 +104,7 @@ The vault key is sealed twice: to a key this browser generated and cannot export
 
 Host the app somewhere other than the hub when the secrets matter: whoever serves the app's code can change it. `--pwa` on the hub is for trying it out.
 
-Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon), `node pwa/test/admit.mjs`, `node pwa/test/items.mjs` (SSH keys and files, with sign-ins to a real `sshd`) and `node pwa/test/browser.mjs` (the app itself in headless Chrome). Run the Node tests with Node 22: on Node 18, `e2e.mjs` fails because `globalThis.crypto` is missing.
+Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mjs` (the app's protocol code against a real hub and daemon), `node pwa/test/admit.mjs`, `node agent/test/service.mjs` (installs the service on this computer and removes it: needs sudo without a password), `node pwa/test/items.mjs` (SSH keys and files, with sign-ins to a real `sshd`) and `node pwa/test/browser.mjs` (the app itself in headless Chrome). Run the Node tests with Node 22: on Node 18, `e2e.mjs` fails because `globalThis.crypto` is missing.
 
 ## What holds today
 
@@ -116,11 +116,25 @@ Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mj
 - A self-hosted hub started with `--admit` adds a second check on new computers: after the phone approves one, it stays shut out until someone on the hub's host runs `secret-agent-hub devices` (it prints each fingerprint) and `secret-agent-hub admit ID`. `secret-agent-hub refuse ID` removes one. These commands work on the database file, so the admin is whoever can write it. The hosted hub at secret-agent.dev does not offer this.
 - Redirects are not followed, and a secret is sent only over https (plain http is allowed to localhost for testing).
 
+## Give the daemon an account of its own
+
+```
+sudo secret-agent service install
+secret-agent pair
+```
+
+The daemon then runs as `_secretagent` (macOS, a LaunchDaemon) or `secret-agent` (Linux, a systemd service). It makes this computer's key itself and keeps it where only that account can read it, and it answers only the person who installed it. Programs running as you cannot read the key or the daemon's memory. Everything else works as before, the Mac app included.
+
+- Everything is in `/var/db/secret-agent` (macOS) or `/var/lib/secret-agent` (Linux), in folders that only root can change. The daemon runs from its own copy of the program there: after you update `secret-agent`, install the service again. The enrollment stays.
+- A computer that was enrolled before must be paired again, because programs could read the key it had. Remove the old entry on the phone afterwards.
+- `sudo secret-agent service uninstall` removes the daemon, its account and the key. Use it, and then install again, to enroll in another vault.
+
 ## What does not hold yet
 
 - Enabling local approval extends trust to the Mac. It can open the vault content key after local authentication. Removing access cannot erase copies. The app lock hides the inventory in the window, while the daemon can list key names and policies.
 - The phone app's device key is protected by the browser, not by the phone's secure chip, and the app is as trustworthy as whoever serves it. Native apps would close both gaps.
-- The daemon runs as your user, so an agent running as you can read its key file. A separate service account is planned. Until then, that an SSH key stays in the daemon protects against a leak through the command, not against a program that attacks the daemon.
+- Unless you install the service (below), the daemon runs as your user, so an agent running as you can read its key file. Then, that an SSH key stays in the daemon protects against a leak through the command, not against a program that attacks the daemon.
+- With the service too, a value that `run` hands to a command is in a process of yours. `http` and SSH keys do not have this gap. And any program running as you can ask the daemon, so a live lease can be used by one that claims the same session.
 - The hub sees secret names and policy in plaintext, and speaks plain HTTP: put it behind HTTPS.
 
 ## License
