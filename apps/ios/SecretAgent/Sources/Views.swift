@@ -712,15 +712,42 @@ struct Waiting {
     let route: Route, kind: String, name: String, created: Int
     let computer: String?
     let request: JSON?
+    /// The key a computer sent, for an incoming key.
+    var deposit: JSON?
+}
+
+/// The settings a computer suggests for a key it sent. The review starts from them; Approve on home uses them as they are.
+private func suggestedPolicy(_ deposit: JSON) -> Policy {
+    let suggested = deposit["suggested"] as? JSON ?? [:]
+    let limit = (suggested["max_lease_secs"] as? NSNumber)?.intValue ?? 0
+    let maxSecs = [900, 3600, 28800].contains(limit) ? limit : 3600
+    if let type = suggested["type"] as? String { return Policy(type: type, fields: suggested["fields"] as? [String: String] ?? [:], maxSecs: 3600) }
+    return Policy(hosts: suggested["hosts"] as? [String] ?? [], allowRun: (suggested["modes"] as? [String] ?? []).contains("run"),
+                  header: suggested["header"] as? String ?? defaultHeader, maxSecs: maxSecs)
+}
+
+/// The same settings in the shape a request is checked against.
+private func draftMeta(_ policy: Policy) -> JSON {
+    if let type = policy.type { return ["type": type, "fields": policy.fields, "modes": [type == "ssh" ? "ssh" : "run"], "hosts": [String]()] }
+    return ["modes": ["http"] + (policy.allowRun ? ["run"] : []), "hosts": policy.hosts.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }]
+}
+
+/// Everything Approve would save with a key, in words.
+private func policySummary(_ policy: Policy) -> String {
+    let limit = "up to \(duration(policy.maxSecs)) at a time"
+    if policy.type != nil { return "Saves \(itemLabel(draftMeta(policy)) ?? "an unsupported key type") · \(limit)" }
+    let hosts = draftMeta(policy)["hosts"] as? [String] ?? []
+    let header = policy.header == defaultHeader ? "" : " · attached as \(oneLine(policy.header, .max))"
+    return "Saves it for \(hosts.isEmpty ? "any website" : hosts.joined(separator: ", "))\(policy.allowRun ? " and for commands" : "") · \(limit)\(header)"
 }
 
 extension AppModel {
     /// Everything that needs a decision, oldest first.
     var queue: [Waiting] {
-        let requests = list("requests")
-        let incoming = list("deposits").map { deposit in
+        let requests = list("requests").filter { !handled.contains($0.rowId) }
+        let incoming = list("deposits").filter { !handled.contains($0.rowId) }.map { deposit in
             Waiting(route: .incoming(deposit.rowId), kind: "Incoming key", name: deposit.s("name"), created: deposit.i("created"),
-                    computer: phone?.computerName(deposit.s("computer")), request: Phone.pendingUse(of: deposit, in: requests))
+                    computer: phone?.computerName(deposit.s("computer")), request: Phone.pendingUse(of: deposit, in: requests), deposit: deposit)
         }
         // A use of a key that is itself still waiting is decided together with the key.
         let together = Set(incoming.compactMap { $0.request?.rowId })
@@ -735,12 +762,27 @@ extension AppModel {
         return (access + pairing + incoming).sorted { $0.created < $1.created }
     }
 
+    func keysMatch(_ computer: String) -> Bool {
+        list("devices").first { $0.rowId == computer }.map { $0.s("status") == "active" && phone?.state.computers[$0.rowId] != nil && phone?.keyChanged($0) == false } ?? false
+    }
+
+    /// Opens an incoming key, saves it with the settings on its card and allows its waiting use, under one unlock.
+    fileprivate func accept(_ deposit: JSON, _ policy: Policy, allowing use: JSON?, _ secs: Int) {
+        let name = deposit.s("name"), deposit = SendableJSON(deposit), use = use.map(SendableJSON.init)
+        act(done: use == nil ? "\(name) saved." : "\(name) saved and allowed for \(secs == 0 ? "one use" : duration(secs)).", then: .post, feedback: .success, handling: [deposit.value.rowId] + (use.map { [$0.value.rowId] } ?? [])) { phone in
+            guard let phone else { return }
+            // Saving over a key cannot be undone, so it is never done from a card.
+            let stored = try await phone.remote()["secrets"] as? [JSON] ?? []
+            guard !stored.contains(where: { $0["id"] as? String == name }) else { throw KitError.message("A key named \(name) is already stored. Review this one before replacing it.") }
+            try await phone.storeDeposit(deposit.value, policy: policy, granting: use.map { ($0.value, secs == 0 ? .once : .seconds(secs)) })
+        }
+    }
+
     /// What this phone can check about a request before anyone allows it.
     func check(_ request: JSON) -> (meta: JSON?, maxSecs: Int, match: Bool, refusal: String?) {
         let secret = list("secrets").first { $0.rowId == request.s("secret_id") }
         let meta = secret.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.s("meta").utf8))) as? JSON }
-        let device = list("devices").first { $0.rowId == request.s("computer") }
-        let match = device.map { $0.s("status") == "active" && phone?.state.computers[$0.rowId] != nil && phone?.keyChanged($0) == false } ?? false
+        let match = keysMatch(request.s("computer"))
         return (meta, meta?.i("max_lease_secs") ?? 0, match,
                 !match ? "The computer’s current keys could not be matched to a paired computer." : phone?.refusal(request, meta: meta))
     }
@@ -748,7 +790,7 @@ extension AppModel {
     /// Allows a request for this long; 0 means one use.
     func grant(_ request: JSON, _ secs: Int) {
         let name = request.s("secret_id"), request = SendableJSON(request)
-        act(done: "\(name) allowed for \(secs == 0 ? "one use" : duration(secs)).", then: .post, feedback: .success) {
+        act(done: "\(name) allowed for \(secs == 0 ? "one use" : duration(secs)).", then: .post, feedback: .success, handling: [request.value.rowId]) {
             _ = try await $0?.decide(request.value, secs == 0 ? .once : .seconds(secs))
         }
     }
@@ -759,7 +801,7 @@ extension AppModel {
     }
 }
 
-/// One waiting item, with its decision on the card. Tapping the text opens the details, where other times are.
+/// One waiting item. Approve decides it here with the time that was asked for; Review opens the details.
 private struct RequestCard: View {
     @EnvironmentObject var model: AppModel
     let entry: Waiting
@@ -787,21 +829,21 @@ private struct RequestCard: View {
                             Text(age)
                         }
                     }.font(.subheadline).foregroundStyle(muted)
-                    HStack {
-                        Text(entry.name).font(.system(first ? .title2 : .title3, design: .monospaced, weight: .bold))
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right").font(.headline).foregroundStyle(accent).accessibilityHidden(true)
-                    }
+                    Text(entry.name).font(.system(first ? .title2 : .title3, design: .monospaced, weight: .bold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if let request = entry.request {
                         let mode = request.s("mode")
                         VStack(alignment: .leading, spacing: 3) {
                             Text(modeLabels[mode] ?? mode).font(.subheadline).foregroundStyle(muted)
-                            Text(oneLine(request.s("target"), .max)).font(mono).lineLimit(approvable == nil ? 2 : nil)
-                        }
-                        if approvable != nil, let warning = destinationWarning(mode, model.check(request).meta) {
-                            Text(warning).font(.footnote).foregroundStyle(first ? Palette.waiting : Palette.danger)
+                            Text(oneLine(request.s("target"), .max)).font(mono).lineLimit(approval == nil ? 2 : nil)
                         }
                         AgentWords(request: request, preview: true, color: muted)
+                    }
+                    if let policy {
+                        Text(policySummary(policy)).font(.footnote).foregroundStyle(muted).lineLimit(approval == nil ? 2 : nil)
+                    }
+                    if let note {
+                        Text(note).font(.footnote).foregroundStyle(first ? Palette.waiting : Palette.danger)
                     }
                     if let computer = entry.computer {
                         Label(computer, systemImage: "laptopcomputer").font(.subheadline.weight(.medium)).foregroundStyle(muted)
@@ -814,32 +856,65 @@ private struct RequestCard: View {
             .buttonStyle(.plain)
             .accessibilityHint("Review this request")
             .accessibilityIdentifier(first ? "review-next" : "review-request")
-            decision.disabled(!settled)
+            decision.disabled(model.busy).allowsHitTesting(settled)
         }
         .padding(16)
         .foregroundStyle(first ? Palette.panelInk : Palette.ink)
         .surface(fill: first ? Palette.panel : Palette.field, border: first ? Palette.metal : Palette.line)
     }
 
-    /// The time this card can allow in one tap. Nil when a check failed or the command is too long to judge on a card.
-    private var approvable: (request: JSON, secs: Int)? {
-        guard case .access = entry.route, let request = entry.request, request.s("target").count <= 160 else { return nil }
+    private var policy: Policy? { entry.deposit.map(suggestedPolicy) }
+    private var replaces: Bool { entry.deposit != nil && model.list("secrets").contains { $0.rowId == entry.name } }
+
+    /// What the person should know before deciding on this card.
+    private var note: String? {
+        if let deposit = entry.deposit, let policy {
+            if replaces { return "A key with this name is already stored. Review it before replacing that one." }
+            if !model.keysMatch(deposit.s("computer")) { return "The computer’s current keys could not be matched to a paired computer." }
+            if let why = entry.request.flatMap({ model.phone?.refusal($0, meta: draftMeta(policy)) }) { return why }
+            return destinationWarning(entry.request?.s("mode") ?? (policy.type == nil ? "http" : "run"), draftMeta(policy))
+        }
+        guard let request = entry.request else { return nil }
         let check = model.check(request)
-        return check.refusal == nil ? (request, GrantDuration.asked(request, check.maxSecs)) : nil
+        return check.refusal ?? destinationWarning(request.s("mode"), check.meta)
+    }
+
+    /// Approving right here: the time it allows (nil when a key is only saved) and the work. Nil when the details
+    /// have to be seen first: a check failed, a stored key would be replaced, or the text is too long for a card.
+    private var approval: (secs: Int?, run: () -> Void)? {
+        guard (entry.request?.s("target").count ?? 0) <= 160 else { return nil }
+        if let deposit = entry.deposit, let policy {
+            guard !replaces, model.keysMatch(deposit.s("computer")), policySummary(policy).count <= 200 else { return nil }
+            guard let use = entry.request else { return (nil, { model.accept(deposit, policy, allowing: nil, 0) }) }
+            guard let phone = model.phone, phone.refusal(use, meta: draftMeta(policy)) == nil else { return nil }
+            let secs = GrantDuration.asked(use, policy.maxSecs)
+            return (secs, { model.accept(deposit, policy, allowing: use, secs) })
+        }
+        guard case .access = entry.route, let request = entry.request else { return nil }
+        let check = model.check(request)
+        guard check.refusal == nil else { return nil }
+        let secs = GrantDuration.asked(request, check.maxSecs)
+        return (secs, { model.grant(request, secs) })
     }
 
     @ViewBuilder private var decision: some View {
         let solid = first ? SolidButton(fill: Palette.waiting, ink: Palette.panel) : SolidButton()
-        if let (request, secs) = approvable {
-            let time = secs == 0 ? "one use" : duration(secs)
-            ActionButton("Approve \(time)", spoken: "Approve \(entry.name) for \(time)") { model.grant(request, secs) }
+        if let approval {
+            let time = approval.secs.map { $0 == 0 ? "one use" : duration($0) }
+            let review = Button("Review", action: open).accessibilityLabel("Review \(entry.name)")
+            let approve = ActionButton(approval.secs == 0 ? "Approve once" : time.map { "Approve \($0)" } ?? "Approve", spoken: "Approve \(entry.name)\(time.map { " for \($0)" } ?? "")", action: approval.run)
                 .buttonStyle(solid).accessibilityIdentifier(first ? "approve-next" : "approve")
-        } else if case .incoming(let id) = entry.route {
-            // The phone's unlock comes first; the time and the key's policy are decided once it is open.
-            Button("Approve") { model.openOnArrival = id; open() }
-                .buttonStyle(solid).accessibilityLabel("Approve \(entry.name)").accessibilityIdentifier(first ? "approve-next" : "approve")
+            let buttons = Group {
+                if first { review.buttonStyle(SolidButton(fill: Palette.panelInk.opacity(0.12), ink: Palette.panelInk)) } else { review.buttonStyle(OutlineButton()) }
+                approve
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { buttons }
+                VStack(spacing: 8) { buttons }
+            }
         } else {
-            Button(entry.request == nil ? "Compare and pair" : "Review request", action: open).buttonStyle(solid)
+            Button(entry.request == nil && entry.deposit == nil ? "Compare and pair" : "Review", action: open)
+                .buttonStyle(solid).accessibilityLabel("Review \(entry.name)")
         }
     }
 
@@ -914,7 +989,7 @@ struct HomeView: View {
             // A group's card already shows its keys.
             let single = leases.filter { lease in !(lease.ahead && groups.contains { $0.keys.contains(lease.secret) }) }
             if !single.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
                     SectionHead(title: "Open leases") {
                         Button("End all leases") {
                             model.ask("End every lease?", "Every computer loses its current access to every key.", "End every lease", done: "All leases revoked.", from: .post) { try await $0?.revoke(["all": true]) }
@@ -951,36 +1026,58 @@ struct HomeView: View {
     }
 }
 
+/// Two lines for each lease, since several are often open. A tap shows the rest.
 struct LeaseEntry: View {
     @EnvironmentObject var model: AppModel
     let lease: LiveLease
+    @State private var expanded = false
+
     var body: some View {
         let left = max(0, lease.expiresAt - Int(model.now.timeIntervalSince1970))
         let computer = model.phone?.computerName(lease.computer) ?? ""
-        VStack(alignment: .leading, spacing: 8) {
-            Rule().padding(.bottom, 6)
-            let name = Text(lease.secret).font(.system(.headline, design: .monospaced))
-            let timer = Text(String(format: "%d:%02d", left / 60, left % 60))
-                .font(.system(.title, design: .monospaced, weight: .medium)).kerning(-1.3).foregroundStyle(Palette.accent)
-                .accessibilityLabel("Time remaining \(left / 60) minutes \(left % 60) seconds")
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline) { name; Spacer(); timer }
-                VStack(alignment: .leading, spacing: 4) { name; timer }
+        let place = lease.ahead ? "Turned on ahead · any agent" : lease.target.isEmpty ? modeLabels[lease.mode] ?? lease.mode : oneLine(lease.target, expanded ? .max : 80)
+        VStack(alignment: .leading, spacing: 0) {
+            Rule()
+            HStack(spacing: 4) {
+                Button { expanded.toggle() } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        let name = Text(lease.secret).font(.system(.callout, design: .monospaced, weight: .semibold))
+                        let timer = Text(left >= 3600 ? String(format: "%d:%02d:%02d", left / 3600, left / 60 % 60, left % 60) : String(format: "%d:%02d", left / 60, left % 60))
+                            .font(.system(.callout, design: .monospaced, weight: .semibold)).foregroundStyle(Palette.accent)
+                            .accessibilityLabel("Time remaining \(left / 60) minutes \(left % 60) seconds")
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline) { name.lineLimit(1); Spacer(minLength: 8); timer }
+                            VStack(alignment: .leading, spacing: 2) { name; timer }
+                        }
+                        Text("\(place) · \(computer)").font(.footnote).foregroundStyle(Palette.muted)
+                            .lineLimit(expanded ? nil : 1).truncationMode(.middle)
+                        if expanded {
+                            Group {
+                                Text(modeLabels[lease.mode] ?? lease.mode)
+                                if !lease.ahead, !lease.session.isEmpty { Text("Session · \(oneLine(lease.session, 60))") }
+                                Text("\(lease.uses) use\(lease.uses == 1 ? "" : "s")\(lease.maxUses.map { " of \($0)" } ?? "")\(lease.last.isEmpty ? "" : " · " + oneLine(lease.last, 120))")
+                            }.font(.footnote).foregroundStyle(Palette.muted)
+                        }
+                    }
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityHint(expanded ? "Hides the details" : "Shows the details")
+                Button {
+                    // Access turned on ahead is easy to turn on again, so ending it needs no second tap.
+                    if lease.ahead {
+                        let lease = lease
+                        return model.act(done: "\(lease.secret) is off.") { try await $0?.end(lease) }
+                    }
+                    let id = lease.id
+                    model.ask("End this lease?", "Close access to \(lease.secret) for \(computer).", "End this lease", done: "Lease revoked.", from: .post) { try await $0?.revoke(["lease_id": id]) }
+                } label: {
+                    Image(systemName: "xmark.circle").font(.title3).foregroundStyle(Palette.danger)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(lease.ahead ? "Turn off \(lease.secret)" : "End lease for \(lease.secret)").padding(.trailing, -12)
             }
-            GeometryReader { geo in
-                let fraction = min(1, Double(left) / Double(max(1, lease.expiresAt - lease.issuedAt)))
-                Capsule().fill(Palette.line)
-                    .overlay(alignment: .leading) { Capsule().fill(Palette.accent).frame(width: geo.size.width * fraction) }
-            }
-            .frame(height: 7).padding(.top, 4).padding(.bottom, 8).accessibilityHidden(true)
-            Text("\(computer)\(lease.ahead ? " · any agent" : lease.session.isEmpty ? "" : " · " + oneLine(lease.session, 60))").font(.system(.subheadline, design: .monospaced)).foregroundStyle(Palette.muted)
-            Text(lease.ahead ? "Turned on ahead · \(lease.mode)" : "\(modeLabels[lease.mode] ?? lease.mode)\(lease.target.isEmpty ? "" : " · " + oneLine(lease.target, 80))").font(.subheadline).foregroundStyle(Palette.muted)
-            Text("\(lease.uses) use\(lease.uses == 1 ? "" : "s")\(lease.maxUses.map { " of \($0)" } ?? "")\(lease.last.isEmpty ? "" : " · " + oneLine(lease.last, 60))").font(.subheadline).foregroundStyle(Palette.muted)
-            if lease.ahead { TurnOff(name: lease.secret, leases: [lease]) } else { Button("End lease") {
-                let id = lease.id
-                model.ask("End this lease?", "Close access to \(lease.secret) for \(computer).", "End this lease", done: "Lease revoked.", from: .post) { try await $0?.revoke(["lease_id": id]) }
-            }.buttonStyle(LinkButton(color: Palette.danger)) }
-        }.padding(.bottom, 8)
+        }
     }
 }
 
@@ -1014,7 +1111,7 @@ struct AccessReview: View {
             }
             ActionButton("Refuse access") {
                 let request = SendableJSON(request)
-                model.act(done: "Access refused.", then: .post, feedback: .warning) { _ = try await $0?.decide(request.value, .deny) }
+                model.act(done: "Access refused.", then: .post, feedback: .warning, handling: [request.value.rowId]) { _ = try await $0?.decide(request.value, .deny) }
             }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
         }
     }
@@ -1161,10 +1258,7 @@ struct IncomingReview: View {
     private var policy: Policy { item ?? Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs) }
 
     /// The policy on screen, in the shape the request is checked against.
-    private var draft: JSON {
-        if let item { return ["type": item.type ?? "", "fields": item.fields, "modes": [item.type == "ssh" ? "ssh" : "run"], "hosts": [String]()] }
-        return ["modes": ["http"] + (allowRun ? ["run"] : []), "hosts": PolicyFields.hostList(hosts).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }]
-    }
+    private var draft: JSON { draftMeta(policy) }
 
     var body: some View {
         if let deposit = model.list("deposits").first(where: { $0.rowId == id }) {
@@ -1233,7 +1327,7 @@ struct IncomingReview: View {
                 ActionButton("Discard incoming key") {
                     // Without the key its use cannot go on. A stored key with this name can still answer it.
                     let (deposit, request) = (SendableJSON(deposit), exists ? nil : waiting.map(SendableJSON.init))
-                    model.act(done: "Incoming key discarded.", then: .post, feedback: .warning) { try await $0?.rejectDeposit(deposit.value, refusing: request?.value) }
+                    model.act(done: "Incoming key discarded.", then: .post, feedback: .warning, handling: [deposit.value.rowId] + (request.map { [$0.value.rowId] } ?? [])) { try await $0?.rejectDeposit(deposit.value, refusing: request?.value) }
                 }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
                     .disabled(opening).id(exists ? nil : waiting?.rowId)
             }
@@ -1241,8 +1335,6 @@ struct IncomingReview: View {
                 guard !beganReview else { return }
                 beganReview = true
                 useId = waiting?.rowId
-                if model.openOnArrival == id { opening = true; open(deposit) }
-                model.openOnArrival = nil
             }
             .onChange(of: phase) { _, phase in if phase == .background { key = nil } }
             .task(id: hint) {
@@ -1255,19 +1347,16 @@ struct IncomingReview: View {
 
     private func store(_ deposit: JSON, granting use: JSON? = nil, _ choice: Choice = .once) {
         let (deposit, policy, use, key) = (SendableJSON(deposit), policy, use.map(SendableJSON.init), key)
-        model.act(done: use == nil ? "Incoming key saved." : "Key saved and access granted.", then: .post, feedback: use == nil ? nil : .success) {
+        model.act(done: use == nil ? "Incoming key saved." : "Key saved and access granted.", then: .post, feedback: use == nil ? nil : .success,
+                  handling: [deposit.value.rowId] + (use.map { [$0.value.rowId] } ?? [])) {
             try await $0?.storeDeposit(deposit.value, policy: policy, granting: use.map { ($0.value, choice) }, using: key)
         }
     }
 
     private func open(_ deposit: JSON) {
-        let suggested = deposit["suggested"] as? JSON ?? [:]
-        hosts = (suggested["hosts"] as? [String] ?? []).joined(separator: ", ")
-        allowRun = (suggested["modes"] as? [String] ?? []).contains("run")
-        if let h = suggested["header"] as? String { header = h }
-        if let m = (suggested["max_lease_secs"] as? NSNumber)?.intValue, [900, 3600, 28800].contains(m) { maxSecs = m }
-        let type = suggested["type"] as? String
-        if let type { item = Policy(type: type, fields: suggested["fields"] as? [String: String] ?? [:]) }
+        let policy = suggestedPolicy(deposit), type = policy.type
+        (hosts, header, maxSecs, allowRun) = (policy.hosts.joined(separator: ", "), policy.header, policy.maxSecs, policy.allowRun)
+        if type != nil { item = policy }
         let session = model.phone?.encKey.session()
         key = session
         let (deposit, phone) = (SendableJSON(deposit), model.phone)
