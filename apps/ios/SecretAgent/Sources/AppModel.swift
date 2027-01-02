@@ -70,8 +70,8 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var now = Date()
     @Published var route: Route = .post
-    /// The incoming key that was approved on home: its screen opens it at once instead of waiting for another tap.
-    var openOnArrival: String?
+    /// Requests and keys already decided here. They leave home at once, before the hub's next answer.
+    @Published private(set) var handled = Set<String>()
     @Published var confirm: Confirm?
     private var following = false
 
@@ -215,7 +215,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Runs an action off the main thread (the device unlock blocks while it is on screen), then refreshes.
-    func act(done: String = "", then: Route? = nil, feedback: UINotificationFeedbackGenerator.FeedbackType? = nil, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
+    func act(done: String = "", then: Route? = nil, feedback: UINotificationFeedbackGenerator.FeedbackType? = nil, handling: [String] = [], _ work: @escaping @Sendable (Phone?) async throws -> Void) {
         guard !busy else { return }
         busy = true
         message = ""
@@ -224,6 +224,7 @@ final class AppModel: ObservableObject {
             var text = done, ok = true
             do { try await work(phone) } catch { text = error.localizedDescription; ok = false }
             await MainActor.run { [text, ok] in
+                if ok { self.handled.formUnion(handling) }
                 self.busy = false
                 self.notify(text, success: ok)
                 if ok, let feedback { UINotificationFeedbackGenerator().notificationOccurred(feedback) }
