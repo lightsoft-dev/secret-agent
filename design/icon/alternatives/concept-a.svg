@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="panel" cx="46%" cy="-8%" r="106%">
+      <stop offset="0%" stop-color="#1e4b42"/>
+      <stop offset="50%" stop-color="#102625"/>
+      <stop offset="100%" stop-color="#0c1c1d"/>
+    </radialGradient>
+    <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="512" y1="130" x2="512" y2="870">
+      <stop offset="0%" stop-color="#b5ffda"/>
+      <stop offset="50%" stop-color="#92f1c4"/>
+      <stop offset="100%" stop-color="#67d8ab"/>
+    </linearGradient>
+    <linearGradient id="amber" gradientUnits="userSpaceOnUse" x1="512" y1="337" x2="512" y2="457">
+      <stop offset="0%" stop-color="#ffe3ac"/>
+      <stop offset="50%" stop-color="#ffd28d"/>
+      <stop offset="100%" stop-color="#f4b66a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#panel)"/>
+  <path transform="translate(0 13)" fill="#081716" d="M599 133
+      A264 264 0 1 1 504.01 643.32
+      Q490 638 479 649
+      L447 681 Q437 691 423 691
+      H373 Q353 691 353 711
+      V768 Q353 793 328 793
+      H276 Q256 793 256 813
+      V856 Q256 884 228 884
+      H172 Q134 884 134 846
+      V773 Q134 753 148 739
+      L352 535 Q365 522 358 504.76
+      A264 264 0 0 1 339.01 351.16
+      A62 62 0 0 1 461.13 372.69
+      A140 140 0 1 0 599 257
+      A62 62 0 0 1 599 133Z"/>
+  <path transform="translate(0 8)" fill="#309779" d="M599 133
+      A264 264 0 1 1 504.01 643.32
+      Q490 638 479 649
+      L447 681 Q437 691 423 691
+      H373 Q353 691 353 711
+      V768 Q353 793 328 793
+      H276 Q256 793 256 813
+      V856 Q256 884 228 884
+      H172 Q134 884 134 846
+      V773 Q134 753 148 739
+      L352 535 Q365 522 358 504.76
+      A264 264 0 0 1 339.01 351.16
+      A62 62 0 0 1 461.13 372.69
+      A140 140 0 1 0 599 257
+      A62 62 0 0 1 599 133Z"/>
+  <path transform="translate(0 -3)" fill="#d6ffea" d="M599 133
+      A264 264 0 1 1 504.01 643.32
+      Q490 638 479 649
+      L447 681 Q437 691 423 691
+      H373 Q353 691 353 711
+      V768 Q353 793 328 793
+      H276 Q256 793 256 813
+      V856 Q256 884 228 884
+      H172 Q134 884 134 846
+      V773 Q134 753 148 739
+      L352 535 Q365 522 358 504.76
+      A264 264 0 0 1 339.01 351.16
+      A62 62 0 0 1 461.13 372.69
+      A140 140 0 1 0 599 257
+      A62 62 0 0 1 599 133Z"/>
+  <path fill="url(#face)" d="M599 133
+      A264 264 0 1 1 504.01 643.32
+      Q490 638 479 649
+      L447 681 Q437 691 423 691
+      H373 Q353 691 353 711
+      V768 Q353 793 328 793
+      H276 Q256 793 256 813
+      V856 Q256 884 228 884
+      H172 Q134 884 134 846
+      V773 Q134 753 148 739
+      L352 535 Q365 522 358 504.76
+      A264 264 0 0 1 339.01 351.16
+      A62 62 0 0 1 461.13 372.69
+      A140 140 0 1 0 599 257
+      A62 62 0 0 1 599 133Z"/>
+  <circle cx="599" cy="410" r="60" fill="#081716"/>
+  <circle cx="599" cy="405" r="60" fill="#ca8847"/>
+  <circle cx="599" cy="394" r="60" fill="#fff0cc"/>
+  <circle cx="599" cy="397" r="60" fill="url(#amber)"/>
+</svg>

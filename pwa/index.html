@@ -113,18 +113,13 @@ svg {
   flex: none;
 }
 .mark {
-  display: inline-grid;
-  place-items: center;
+  display: inline-block;
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
-  background: var(--panel);
-  color: var(--signal);
+  border-radius: 9px;
+  background: var(--panel) url(icon-192.png) center / cover;
 }
-.mark::before, .mark::after { content: ""; grid-area: 1 / 1; border-radius: 50% }
-.mark::before { width: 64%; height: 64%; border: 3px solid; border-top-color: transparent; transform: rotate(-45deg) }
-.mark::after { width: 17%; height: 17%; background: currentColor }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 20px }
 .column { min-width: 0 }

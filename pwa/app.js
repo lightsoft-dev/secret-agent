@@ -307,7 +307,7 @@ function policyDraft(suggested = {}) {
     fields: Object.fromEntries(["host", "port", "username", "filename"].map(k => [k, typeof fields[k] === "string" ? fields[k] : ""])), hosts: hosts.join(", "), modes: new Set(modes),
     header: suggested.header || "Authorization: Bearer {}", maxSecs: String(suggested.max_lease_secs || 3600) };
 }
-const modeLabels = { http: "Send an HTTP header", ssh: "Sign in over SSH", fill: "Fill a password", run: "Pass the value to a command" };
+const modeLabels = { http: "Send requests to this API", ssh: "Sign in over SSH", fill: "Fill a password", run: "Pass the value to a command" };
 const typeLabels = { "": "Single value", ssh: "SSH key", file: "File" };
 function policyFields(d) {
   const limit = field("policy-limit", "Maximum lease in seconds", d, "maxSecs", { required: true, type: "number", min: "1", step: "1", inputmode: "numeric" });
@@ -321,7 +321,7 @@ function policyFields(d) {
   return [field("policy-hosts", "Limit to these hosts (optional, comma separated)", d, "hosts", { class: "mono", placeholder: "Any host" }),
     el("fieldset", {}, el("legend", {}, "Permitted uses"), Object.entries(modeLabels).filter(([mode]) => mode !== "ssh").map(([mode, label]) =>
       checkbox("mode-" + mode, label, d.modes.has(mode), checked => checked ? d.modes.add(mode) : d.modes.delete(mode)))),
-    field("policy-header", "HTTP header template", d, "header", { class: "mono" }),
+    field("policy-header", "How the key is attached (the default fits most APIs)", d, "header", { class: "mono" }),
     limit];
 }
 function policy(d) {

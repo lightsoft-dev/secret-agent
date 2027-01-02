@@ -14,7 +14,7 @@ The post has two jobs at a glance. A numbered queue shows how many decisions are
 
 ## Visual tokens
 
-The open ring and center dot come from the app icon. They appear in both mastheads and in the landing page’s transfer diagram. The web app, iPhone app and Mac popover share the same padlock on a dark, dotted panel. At rest, the closed lock sits alone with its keyhole visible. An amber key waits beside the closed lock when a decision is due. An open lease lifts the shackle and seats a jade key in the keyhole. If another decision is waiting, an amber dot appears inside the key ring. The queue count, button, caption and gauges convey the state independently of color.
+The app icon, a closing ring around a keyhole, is the mark on every surface ([design/icon](icon/NOTES.md)). The Mac app uses the same colour values. The web app, iPhone app and Mac popover share the same padlock on a dark, dotted panel. At rest, the closed lock sits alone with its keyhole visible. An amber key waits beside the closed lock when a decision is due. An open lease lifts the shackle and seats a jade key in the keyhole. If another decision is waiting, an amber dot appears inside the key ring. The queue count, button, caption and gauges convey the state independently of color.
 
 The definitions live in `site/site.css` and the `<style>` block of `pwa/index.html`. Keep the shared values in sync so the phone can still run on its own.
 

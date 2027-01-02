@@ -5,6 +5,8 @@ private extension Dictionary where Key == String, Value == Any {
     func s(_ key: String) -> String { self[key] as? String ?? "" }
     func i(_ key: String) -> Int { (self[key] as? NSNumber)?.intValue ?? 0 }
     var rowId: String { s("id") }
+    var eventSequence: Int { i("seq") }
+    var eventDate: Date { Date(timeIntervalSince1970: TimeInterval(i("at"))) }
 }
 
 private func oneLine(_ s: String, _ limit: Int = 240) -> String {
@@ -15,7 +17,10 @@ private func duration(_ secs: Int) -> String {
     secs % 3600 == 0 ? "\(secs / 3600) h" : secs >= 60 ? "\(secs / 60) min" : "\(secs) s"
 }
 
-private let modeLabels = ["http": "Send an HTTP header", "ssh": "Sign in over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
+private let defaultHeader = "Authorization: Bearer {}"
+
+/// An http approval covers every request to the host. The daemon attaches the key and hides it in the answer.
+private let modeLabels = ["http": "Send requests to this API", "ssh": "Sign in over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
 
 /// JSON values cross to the background task that talks to the hub.
 struct SendableJSON: @unchecked Sendable {
@@ -238,25 +243,6 @@ struct Check: View {
     }
 }
 
-/// The masthead's three-quarter ring and center dot.
-private struct Mark: View {
-    let size: CGFloat
-    private let color = Palette.signal
-
-    var body: some View {
-        ZStack {
-            Circle().trim(from: 0, to: 0.75)
-                .stroke(color, lineWidth: size / 12)
-                .rotationEffect(.degrees(-90))
-                .frame(width: size * 0.56, height: size * 0.56)
-            Circle().fill(color).frame(width: size / 6, height: size / 6)
-        }
-        .frame(width: size, height: size)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: size * 0.31))
-        .accessibilityHidden(true)
-    }
-}
-
 /// Same 84-unit drawing as elevation() in the web app, scaled uniformly to fit.
 private struct LockIllustration: View, Animatable {
     let open: Bool
@@ -343,7 +329,7 @@ struct Gate: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             LockIllustration(open: open, waiting: waiting, lift: open ? 1 : 0)
-                .frame(height: 84)
+                .frame(height: 48)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: open)
             ViewThatFits(in: .horizontal) {
                 HStack { status; Spacer(); Text(caption) }
@@ -374,46 +360,112 @@ struct Plate<Content: View>: View {
     }
 }
 
-struct Mast: View {
+/// Keep the label's size while the action that started the work is running.
+struct ActionButton: View {
     @EnvironmentObject var model: AppModel
-    private var brand: some View {
-        HStack(spacing: 10) {
-            Mark(size: 36)
-            Text("secret-agent").font(.title3.bold()).kerning(-0.6)
-        }
-    }
+    let title: String
+    let spoken: String
+    let action: () -> Void
+    @State private var started = false
+
+    init(_ title: String, spoken: String? = nil, action: @escaping () -> Void) { self.title = title; self.spoken = spoken ?? title; self.action = action }
+
     var body: some View {
-        let serial = Legend(model.phone?.state.name ?? "Unregistered", color: Palette.muted)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { brand; Spacer(minLength: 0); serial }
-            VStack(alignment: .leading, spacing: 8) { brand; serial }
+        let running = started && model.busy
+        Button {
+            action()
+            started = model.busy
+        } label: {
+            Text(title).opacity(running ? 0 : 1)
+                .overlay { if running { ProgressView().tint(Palette.muted) } }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 16).overlay(alignment: .bottom) { Rule() }
+        .disabled(model.busy)
+        .accessibilityLabel(Text(spoken))
+        .accessibilityValue(running ? "In progress" : "")
+        .onChange(of: model.busy) { _, busy in if !busy { started = false } }
     }
 }
 
-/// Every screen: the mast, any notice, then the content.
+private struct Banner: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: model.messageOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            Text(model.message).font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("message")
+            Button { model.message = "" } label: {
+                Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Dismiss message")
+        }
+        .foregroundStyle(model.messageOK ? Palette.action : Palette.danger)
+        .padding(.leading, 12).padding(.vertical, 4)
+        .background(model.messageOK ? Palette.tint : Palette.danger.opacity(0.08), in: controlShape)
+    }
+}
+
 struct Sheet<Content: View>: View {
     @EnvironmentObject var model: AppModel
-    var back: (label: String, to: Route)? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var spacing: CGFloat = 16
     @ViewBuilder var content: Content
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Mast()
-                if !model.message.isEmpty {
-                    Notice(text: model.message, success: model.messageOK).accessibilityIdentifier("message")
-                }
-                if let back {
-                    Button("← " + back.label) { model.message = ""; model.route = back.to }
-                        .buttonStyle(LinkButton()).padding(.top, -10)
-                }
+            VStack(alignment: .leading, spacing: spacing) {
+                if typeSize.isAccessibilitySize && !model.message.isEmpty { Banner() }
                 content
             }
-            .padding(.horizontal, 20).padding(.bottom, 32)
+            .frame(maxWidth: 560, alignment: .leading)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !typeSize.isAccessibilitySize && !model.message.isEmpty {
+                Banner().frame(maxWidth: 560).padding(.horizontal, 16).padding(.vertical, 4)
+                    .background(Palette.ground)
+            }
         }
         .background(Palette.ground).foregroundStyle(Palette.ink).scrollDismissesKeyboard(.interactively)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Reserve space for decisions inside the safe area. With a keyboard or large text,
+/// let the actions follow the content if pinning would crowd out the review.
+struct ReviewSheet<Content: View, Actions: View>: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ViewBuilder var content: Content
+    @ViewBuilder var actions: Actions
+    @State private var barHeight: CGFloat = 0
+
+    private var bar: some View {
+        VStack(alignment: .leading, spacing: 8) { actions }
+            .disabled(model.busy)
+            .frame(maxWidth: 560).padding(.vertical, 10)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let pinned = !typeSize.isAccessibilitySize && proxy.size.height - barHeight >= 180
+            Sheet(spacing: 12) {
+                content.disabled(model.busy)
+                if !pinned { Rule(); bar }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if pinned {
+                    bar.padding(.horizontal, 16).frame(maxWidth: .infinity)
+                        .background {
+                            // Past the side safe area too, so the line ends where the fill does.
+                            Palette.field.overlay(alignment: .top) { Rule() }.ignoresSafeArea()
+                        }
+                }
+            }
+        }
+        .foregroundStyle(Palette.ink).background(Palette.ground)
     }
 }
 
@@ -422,20 +474,36 @@ struct PolicyFields: View {
     @Binding var header: String
     @Binding var maxSecs: Int
     @Binding var allowRun: Bool
+    @State private var advanced = false
+    /// A format other than the usual one is never folded away: the computer may have suggested it.
+    private var custom: Bool { header.trimmingCharacters(in: .whitespaces) != defaultHeader }
     var body: some View {
         Group {
             Field(label: "Limit to these hosts (optional, comma separated)") {
                 input("Any host", text: $hosts).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            }
-            Field(label: "HTTP header template") {
-                input("Authorization: Bearer {}", text: $header).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Longest lease").font(.subheadline.weight(.semibold))
                 Choices(options: [900, 3600, 28800], selected: maxSecs) { maxSecs = $0 }
             }
             Check(label: "Also pass the value to a command", on: $allowRun)
+            if custom || advanced {
+                Field(label: "How the key is attached to a request") {
+                    input(defaultHeader, text: $header).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                Note(custom ? "This is not the usual format. Check it against the API’s documentation. {} is where the key goes."
+                            : "This is the usual format. Change it only if the API asks for another header, such as X-Api-Key: {}.")
+            }
+            if !custom {
+                Button { advanced.toggle() } label: {
+                    HStack {
+                        Text(advanced ? "Hide advanced" : "Advanced")
+                        Image(systemName: advanced ? "chevron.up" : "chevron.down").font(.caption).accessibilityHidden(true)
+                    }
+                }.buttonStyle(LinkButton())
+            }
         }
+        .onChange(of: custom, initial: true) { _, custom in if custom { advanced = true } }
     }
     static func hostList(_ text: String) -> [String] { text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
 }
@@ -481,38 +549,74 @@ struct RootView: View {
                     Legend("Confirm change", color: Palette.danger, icon: "exclamationmark.triangle").padding(.top, 24)
                     Heading(confirm.heading)
                     Text(confirm.detail)
-                    Button(confirm.label) { model.act(done: confirm.done, then: confirm.from, confirm.work) }
-                        .buttonStyle(SolidButton(fill: Palette.danger, ink: Palette.ground)).disabled(model.busy).accessibilityIdentifier("confirm-action")
-                    Button("Keep as is") { model.confirm = nil }.buttonStyle(OutlineButton())
+                    ActionButton(confirm.label) { model.act(done: confirm.done, then: confirm.from, confirm.work) }
+                        .buttonStyle(SolidButton(fill: Palette.danger, ink: Palette.ground)).accessibilityIdentifier("confirm-action")
+                    Button("Keep as is") { model.confirm = nil }.buttonStyle(OutlineButton()).disabled(model.busy)
                 }
             } else if model.remote == nil {
-                Sheet { Heading("Connecting to vault…") }
+                ConnectionView()
             } else {
-                switch model.route {
-                case .post: PostView()
-                case .access(let id): AccessReview(id: id)
-                case .pairing(let id): PairingReview(id: id)
-                case .incoming(let id): IncomingReview(id: id)
-                case .keys: KeyInventory()
-                case .newKey: NewKey()
-                case .roster: Roster()
-                case .scan: ScanView()
-                case .scanned(let code): ScannedReview(code: code)
-                case .macApproval(let code): MacApprovalReview(code: code)
-                case .invite(let command): InviteView(command: command)
-                case .journal: Journal()
-                case .settings: SettingsView()
+                NavigationStack(path: Binding(get: { model.route.path }, set: { path in
+                    let route = path.last ?? .post
+                    if model.route != route { model.message = ""; model.route = route }
+                })) {
+                    HomeView()
+                        .navigationTitle(Route.post.title)
+                        .navigationDestination(for: Route.self) { route in
+                            destination(route).navigationTitle(route.title).navigationBarTitleDisplayMode(.inline)
+                        }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func destination(_ route: Route) -> some View {
+        switch route {
+        case .post: HomeView()
+        case .access(let id): AccessReview(id: id)
+        case .pairing(let id, _): PairingReview(id: id)
+        case .incoming(let id): IncomingReview(id: id)
+        case .keys: KeyInventory()
+        case .newKey: NewKey()
+        case .roster: Roster()
+        case .scan(let home): ScanView(fromHome: home)
+        case .scanned(let code, let home): ScannedReview(code: code, fromHome: home)
+        case .macApproval(let code, _): MacApprovalReview(code: code)
+        case .invite(let command): InviteView(command: command)
+        case .journal: Journal()
+        case .settings: SettingsView()
+        }
+    }
+}
+
+private struct ConnectionView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var retrying = false
+    var body: some View {
+        Sheet {
+            if let problem = model.connectionProblem {
+                Heading("Can’t connect to vault")
+                Notice(text: problem).accessibilityIdentifier("message")
+                Button {
+                    retrying = true
+                    Task { await model.refresh(); retrying = false }
+                } label: {
+                    if retrying { ProgressView().tint(Palette.muted) } else { Text("Try again") }
+                }.buttonStyle(SolidButton()).disabled(retrying).accessibilityLabel("Try again")
+            } else {
+                ProgressView("Connecting to vault…").frame(maxWidth: .infinity).padding(.top, 48)
             }
         }
     }
 }
 
 struct ReviewEnded: View {
+    @EnvironmentObject var model: AppModel
     var body: some View {
-        Sheet(back: ("Back to post", .post)) {
+        Sheet {
             Heading("Review ended")
-            Text("The hub’s record changed. Return to the post for the current queue.")
+            Text("The hub’s record changed. Return home to see current requests.")
+            Button("Return home") { model.route = .post }.buttonStyle(OutlineButton())
         }
     }
 }
@@ -537,7 +641,7 @@ struct SetupView: View {
     var body: some View {
         Sheet {
             Plate(legend: "Vault setup") {
-                Heading(restoring ? "Recover your post" : "Set up your post")
+                Heading(restoring ? "Recover your vault" : "Set up your vault")
                 Text(restoring ? "This phone takes control of the vault. Each computer will need to pair again."
                                : "Keep keys on this phone. Decide which computers can use them, and for how long.")
                     .font(.subheadline).lineSpacing(3).foregroundStyle(Palette.panelDim)
@@ -571,19 +675,19 @@ struct SetupView: View {
                 Note("The account only counts vaults on this hub. It has no password and holds no key.")
             }
             if needsAccount && !codeSent {
-                Button("Email me a code") {
+                ActionButton("Email me a code") {
                     let (hub, email) = (hub, email.trimmingCharacters(in: .whitespaces))
                     model.act(done: "Check your inbox for the code.") { _ in
                         let dev = try await Phone.sendCode(hub: hub, email: email)
                         await MainActor.run { codeSent = true; if let dev { emailCode = dev } }
                     }
-                }.buttonStyle(SolidButton()).disabled(model.busy || !email.contains("@"))
+                }.buttonStyle(SolidButton()).disabled(!email.contains("@"))
             } else {
-                Button(restoring ? "Recover on this phone" : "Create this vault") {
+                ActionButton(restoring ? "Recover on this phone" : "Create this vault") {
                     model.route = .post
                     model.setUp(hub: hub, name: name, recoveryCode: restoring ? code : nil,
                                 account: needsAccount ? (email.trimmingCharacters(in: .whitespaces), emailCode.trimmingCharacters(in: .whitespaces)) : nil)
-                }.buttonStyle(SolidButton()).disabled(model.busy).accessibilityIdentifier("setup-submit")
+                }.buttonStyle(SolidButton()).accessibilityIdentifier("setup-submit")
                 if needsAccount { Button("Change email or request another code") { codeSent = false; emailCode = ""; model.message = "" }.buttonStyle(LinkButton(wide: true)) }
             }
             Button(restoring ? "Start with an empty vault" : "Use my recovery code") { restoring.toggle(); model.message = "" }.buttonStyle(OutlineButton())
@@ -601,95 +705,227 @@ struct SetupView: View {
     }
 }
 
-// MARK: - the post
+// MARK: - home
 
 struct Waiting {
     let route: Route, kind: String, name: String, created: Int
+    let computer: String?
+    let request: JSON?
 }
 
 extension AppModel {
     /// Everything that needs a decision, oldest first.
     var queue: [Waiting] {
+        let requests = list("requests")
+        let incoming = list("deposits").map { deposit in
+            Waiting(route: .incoming(deposit.rowId), kind: "Incoming key", name: deposit.s("name"), created: deposit.i("created"),
+                    computer: phone?.computerName(deposit.s("computer")), request: Phone.pendingUse(of: deposit, in: requests))
+        }
         // A use of a key that is itself still waiting is decided together with the key.
-        let together = Set(list("deposits").compactMap { Phone.pendingUse(of: $0, in: list("requests"))?.rowId })
-        let items = list("requests").filter { !together.contains($0.rowId) }.map { Waiting(route: .access($0.rowId), kind: "Key access", name: $0.s("secret_id"), created: $0.i("created")) }
-            + pendingDevices.map { Waiting(route: .pairing($0.rowId), kind: "Computer pairing", name: $0.s("name"), created: $0.i("created")) }
-            + list("deposits").map { Waiting(route: .incoming($0.rowId), kind: "Incoming key", name: $0.s("name"), created: $0.i("created")) }
-        return items.sorted { $0.created < $1.created }
+        let together = Set(incoming.compactMap { $0.request?.rowId })
+        let access = requests.filter { !together.contains($0.rowId) }.map {
+            Waiting(route: .access($0.rowId), kind: "Key access", name: $0.s("secret_id"), created: $0.i("created"),
+                    computer: phone?.computerName($0.s("computer")), request: $0)
+        }
+        let pairing = pendingDevices.map {
+            Waiting(route: .pairing($0.rowId), kind: "Computer pairing", name: $0.s("name"), created: $0.i("created"),
+                    computer: nil, request: nil)
+        }
+        return (access + pairing + incoming).sorted { $0.created < $1.created }
     }
+
+    /// What this phone can check about a request before anyone allows it.
+    func check(_ request: JSON) -> (meta: JSON?, maxSecs: Int, match: Bool, refusal: String?) {
+        let secret = list("secrets").first { $0.rowId == request.s("secret_id") }
+        let meta = secret.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.s("meta").utf8))) as? JSON }
+        let device = list("devices").first { $0.rowId == request.s("computer") }
+        let match = device.map { $0.s("status") == "active" && phone?.state.computers[$0.rowId] != nil && phone?.keyChanged($0) == false } ?? false
+        return (meta, meta?.i("max_lease_secs") ?? 0, match,
+                !match ? "The computer’s current keys could not be matched to a paired computer." : phone?.refusal(request, meta: meta))
+    }
+
+    /// Allows a request for this long; 0 means one use.
+    func grant(_ request: JSON, _ secs: Int) {
+        let name = request.s("secret_id"), request = SendableJSON(request)
+        act(done: "\(name) allowed for \(secs == 0 ? "one use" : duration(secs)).", then: .post, feedback: .success) {
+            _ = try await $0?.decide(request.value, secs == 0 ? .once : .seconds(secs))
+        }
+    }
+
     func ask(_ heading: String, _ detail: String, _ label: String, done: String, from: Route, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
         message = ""
         confirm = Confirm(from: from, heading: heading, detail: detail, label: label, done: done, work: work)
     }
 }
 
-struct PostView: View {
+/// One waiting item, with its decision on the card. Tapping the text opens the details, where other times are.
+private struct RequestCard: View {
     @EnvironmentObject var model: AppModel
-    @ScaledMetric(relativeTo: .largeTitle) private var countSize: CGFloat = 60
+    let entry: Waiting
+    let first: Bool
+    /// False for a moment after the list moves, so a tap meant for one card cannot land on another.
+    let settled: Bool
+
+    var body: some View {
+        let accent = first ? Palette.waiting : Palette.action
+        let muted = first ? Palette.panelDim : Palette.muted
+        // Formatted here on each tick of the clock: a Text given the date alone keeps the age it first drew.
+        let age = Date(timeIntervalSince1970: TimeInterval(min(entry.created, Int(model.now.timeIntervalSince1970))))
+            .formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Legend(entry.kind, color: accent)
+                            Spacer(minLength: 4)
+                            Text(age)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Legend(entry.kind, color: accent)
+                            Text(age)
+                        }
+                    }.font(.subheadline).foregroundStyle(muted)
+                    HStack {
+                        Text(entry.name).font(.system(first ? .title2 : .title3, design: .monospaced, weight: .bold))
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.headline).foregroundStyle(accent).accessibilityHidden(true)
+                    }
+                    if let request = entry.request {
+                        let mode = request.s("mode")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(modeLabels[mode] ?? mode).font(.subheadline).foregroundStyle(muted)
+                            Text(oneLine(request.s("target"), .max)).font(mono).lineLimit(approvable == nil ? 2 : nil)
+                        }
+                        if approvable != nil, let warning = destinationWarning(mode, model.check(request).meta) {
+                            Text(warning).font(.footnote).foregroundStyle(first ? Palette.waiting : Palette.danger)
+                        }
+                        AgentWords(request: request, preview: true, color: muted)
+                    }
+                    if let computer = entry.computer {
+                        Label(computer, systemImage: "laptopcomputer").font(.subheadline.weight(.medium)).foregroundStyle(muted)
+                    } else {
+                        Text("Name supplied by computer · Compare fingerprints").font(.subheadline).foregroundStyle(muted)
+                    }
+                }
+                .multilineTextAlignment(.leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Review this request")
+            .accessibilityIdentifier(first ? "review-next" : "review-request")
+            decision.disabled(!settled)
+        }
+        .padding(16)
+        .foregroundStyle(first ? Palette.panelInk : Palette.ink)
+        .surface(fill: first ? Palette.panel : Palette.field, border: first ? Palette.metal : Palette.line)
+    }
+
+    /// The time this card can allow in one tap. Nil when a check failed or the command is too long to judge on a card.
+    private var approvable: (request: JSON, secs: Int)? {
+        guard case .access = entry.route, let request = entry.request, request.s("target").count <= 160 else { return nil }
+        let check = model.check(request)
+        return check.refusal == nil ? (request, GrantDuration.asked(request, check.maxSecs)) : nil
+    }
+
+    @ViewBuilder private var decision: some View {
+        let solid = first ? SolidButton(fill: Palette.waiting, ink: Palette.panel) : SolidButton()
+        if let (request, secs) = approvable {
+            let time = secs == 0 ? "one use" : duration(secs)
+            ActionButton("Approve \(time)", spoken: "Approve \(entry.name) for \(time)") { model.grant(request, secs) }
+                .buttonStyle(solid).accessibilityIdentifier(first ? "approve-next" : "approve")
+        } else if case .incoming(let id) = entry.route {
+            // The phone's unlock comes first; the time and the key's policy are decided once it is open.
+            Button("Approve") { model.openOnArrival = id; open() }
+                .buttonStyle(solid).accessibilityLabel("Approve \(entry.name)").accessibilityIdentifier(first ? "approve-next" : "approve")
+        } else {
+            Button(entry.request == nil ? "Compare and pair" : "Review request", action: open).buttonStyle(solid)
+        }
+    }
+
+    private func open() {
+        model.message = ""
+        model.route = entry.route
+    }
+}
+
+private struct ScanButton: View {
+    @EnvironmentObject var model: AppModel
+    var fromHome = false
+    var body: some View {
+        Button {
+            model.message = ""
+            model.route = .scan(fromHome: fromHome)
+        } label: {
+            Label("Scan a computer’s code", systemImage: "qrcode.viewfinder")
+        }.buttonStyle(SolidButton()).accessibilityIdentifier("scan-computer")
+    }
+}
+
+struct HomeView: View {
+    @EnvironmentObject var model: AppModel
+    /// The layout the cards were last still in.
+    @State private var settledOn: [String]?
 
     var body: some View {
         let waiting = model.queue
         let leases = liveLeases(model.events, now: Int(model.now.timeIntervalSince1970))
+        let layout = waiting.map { "\($0.route)" } + [model.message]
         Sheet {
-            Plate(legend: "Decision queue", waiting: !waiting.isEmpty) {
-                let count = Text(String(format: "%02d", waiting.count))
-                    .font(.system(size: countSize, weight: .medium, design: .monospaced))
-                    .kerning(-3).accessibilityIdentifier("waiting-count")
-                let label = Text("waiting").font(.title.bold()).kerning(-0.8)
-                VStack(alignment: .leading, spacing: 4) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) { count; label }
-                        VStack(alignment: .leading, spacing: 4) { count; label }
-                    }
-                    Text(waiting.first.map { "\($0.kind) · \($0.name)" } ?? "No decisions pending.")
-                        .font(.subheadline).foregroundStyle(Palette.panelDim)
-                }
-                Gate(open: !leases.isEmpty, waiting: !waiting.isEmpty, caption: "\(leases.count) lease\(leases.count == 1 ? "" : "s")")
-                if let next = waiting.first {
-                    Button("Review next item") { model.message = ""; model.route = next.route }
-                        .buttonStyle(SolidButton(fill: Palette.waiting, ink: Palette.panel))
-                        .accessibilityIdentifier("review-next").padding(.top, 8)
+            if !model.list("devices").contains(where: { $0.s("kind") == "computer" && $0.s("status") == "active" }) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Pair your first computer").sectionTitle()
+                    ScanButton(fromHome: true)
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHead(title: "Open leases") {
-                    if !leases.isEmpty {
+            if waiting.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Nothing waiting", systemImage: "checkmark.circle")
+                        .font(.headline).foregroundStyle(Palette.panelInk).accessibilityIdentifier("waiting-count")
+                    Gate(open: !leases.isEmpty, waiting: false, caption: "\(leases.count) lease\(leases.count == 1 ? "" : "s")")
+                }
+                .padding(16).surface(fill: Palette.panel, border: Palette.metal)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("\(waiting.count) waiting").sectionTitle().accessibilityIdentifier("waiting-count")
+                    ForEach(waiting, id: \.route) { entry in
+                        RequestCard(entry: entry, first: entry.route == waiting.first?.route, settled: settledOn == layout)
+                    }
+                }
+            }
+            if !leases.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHead(title: "Open leases") {
                         Button("End all leases") {
                             model.ask("End every lease?", "Every computer loses its current access to every key.", "End every lease", done: "All leases revoked.", from: .post) { try await $0?.revoke(["all": true]) }
                         }.buttonStyle(LinkButton(color: Palette.danger))
                     }
-                }
-                if leases.isEmpty {
-                    EmptyRow(text: "All leases are closed.")
-                } else {
                     ForEach(leases) { LeaseEntry(lease: $0) }
                 }
+                .padding(.horizontal, 16).padding(.top, 8).surface()
+            } else if !waiting.isEmpty {
+                Label("All leases are closed.", systemImage: "lock").font(.subheadline).foregroundStyle(Palette.muted)
             }
-            .padding(.horizontal, leases.isEmpty ? 0 : 16)
-            .padding(.top, leases.isEmpty ? 0 : 8)
-            .background {
-                if !leases.isEmpty { Color.clear.surface() }
-            }
-
             VStack(alignment: .leading, spacing: 0) {
-                SectionHead(title: "Post controls") { EmptyView() }.padding(.bottom, 4)
-                ForEach([("Key inventory", Route.keys, "key"), ("Device roster", .roster, "laptopcomputer"),
-                         ("Event journal", .journal, "clock.arrow.circlepath"), ("Phone settings", .settings, "gearshape")],
-                        id: \.0) { label, route, icon in
-                    Rule()
+                ForEach([(Route.keys, "key"), (.roster, "laptopcomputer"), (.journal, "clock.arrow.circlepath"), (.settings, "gearshape")],
+                        id: \.0) { route, icon in
+                    if route != .keys { Rule() }
                     Button { model.message = ""; model.route = route } label: {
                         HStack(spacing: 14) {
-                            Image(systemName: icon).font(.title3).frame(minWidth: 24)
+                            Image(systemName: icon).font(.title3).frame(width: 32)
                                 .foregroundStyle(Palette.action).accessibilityHidden(true)
-                            Text(label).fontWeight(.semibold).multilineTextAlignment(.leading)
+                            Text(route.title).fontWeight(.medium).multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
-                            Text("↗").font(.body.weight(.medium)).foregroundStyle(Palette.muted)
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Palette.muted).accessibilityHidden(true)
                         }
-                        .padding(.vertical, 10).frame(minHeight: 56).contentShape(Rectangle())
+                        .padding(.vertical, 10).frame(minHeight: 52).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 8).surface()
+            .padding(.horizontal, 16).surface()
+        }
+        .task(id: layout) {
+            guard (try? await Task.sleep(nanoseconds: 600_000_000)) != nil else { return }
+            settledOn = layout
         }
     }
 }
@@ -732,47 +968,41 @@ struct LeaseEntry: View {
 struct AccessReview: View {
     @EnvironmentObject var model: AppModel
     let id: String
-    @State private var pick: Int? = nil  // nil until chosen; 0 means one use
 
     var body: some View {
         if let request = model.list("requests").first(where: { $0.rowId == id }) { page(request) } else { ReviewEnded() }
     }
 
     private func page(_ request: JSON) -> some View {
-        let secret = model.list("secrets").first { $0.rowId == request.s("secret_id") }
-        let meta = secret.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.s("meta").utf8))) as? JSON }
-        let maxSecs = meta?.i("max_lease_secs") ?? 0
-        let device = model.list("devices").first { $0.rowId == request.s("computer") }
-        let match = device.map { $0.s("status") == "active" && model.phone?.state.computers[$0.rowId] != nil && model.phone?.keyChanged($0) == false } ?? false
-        let refusal = !match ? "The computer’s current keys could not be matched to a paired computer." : model.phone?.refusal(request, meta: meta)
-        let chosen = pick ?? GrantDuration.asked(request, maxSecs)
-        return Sheet(back: ("Back to post", .post)) {
-            VStack(alignment: .leading, spacing: 8) {
-                Legend("Access request")
-                Heading(request.s("secret_id"), monospaced: true)
-            }
-            Receipt(label: match ? "Paired keys match" : "Computer unverified", color: match ? Palette.action : Palette.danger,
-                    icon: match ? "checkmark.shield" : "exclamationmark.shield") {
-                Text(model.phone?.computerName(request.s("computer")) ?? "").fontWeight(.semibold)
-                Text("Session · \(oneLine(request.s("session")).isEmpty ? "unspecified" : oneLine(request.s("session")))")
-                    .font(.system(.subheadline, design: .monospaced)).foregroundStyle(Palette.muted)
-            }
+        let (meta, maxSecs, match, refusal) = model.check(request)
+        return ReviewSheet {
+            Text(request.s("secret_id")).font(.system(.title, design: .monospaced, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
             RequestedUse(request: request, meta: meta)
-            if let refusal {
-                Notice(text: refusal)
-            } else {
-                GrantDuration(maxSecs: maxSecs, chosen: chosen) { pick = $0 }
-                Button(chosen == 0 ? "Grant one use" : "Grant \(duration(chosen))") {
-                    let request = SendableJSON(request)
-                    model.act(done: "Access granted.", then: .post) { _ = try await $0?.decide(request.value, chosen == 0 ? .once : .seconds(chosen)) }
-                }.buttonStyle(SolidButton()).disabled(model.busy).accessibilityIdentifier("grant")
+            VStack(alignment: .leading, spacing: 5) {
+                Legend(match ? "Paired keys match" : "Computer unverified", color: match ? Palette.action : Palette.danger,
+                       icon: match ? "checkmark.shield" : "exclamationmark.shield")
+                Text(model.phone?.computerName(request.s("computer")) ?? "").font(.headline)
+                Text("Session · \(oneLine(request.s("session")).isEmpty ? "unspecified" : oneLine(request.s("session")))")
+                    .font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
             }
-            Button("Refuse access") {
+            if let refusal { Notice(text: refusal) }
+        } actions: {
+            if refusal == nil {
+                GrantButtons(title: "Tap a time to allow", verb: "Grant", maxSecs: maxSecs, asked: GrantDuration.asked(request, maxSecs)) { model.grant(request, $0) }
+            }
+            ActionButton("Refuse access") {
                 let request = SendableJSON(request)
-                model.act(done: "Access refused.", then: .post) { _ = try await $0?.decide(request.value, .deny) }
-            }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true)).disabled(model.busy).padding(.top, -4)
+                model.act(done: "Access refused.", then: .post, feedback: .warning) { _ = try await $0?.decide(request.value, .deny) }
+            }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
         }
     }
+}
+
+private func destinationWarning(_ mode: String, _ meta: JSON?) -> String? {
+    if mode == "ssh" { return "The command above decides where it signs in. Check the destination yourself." }
+    if mode != "run", (meta?["hosts"] as? [String])?.isEmpty == true { return "This key has no host limit. Check the destination yourself." }
+    return nil
 }
 
 /// What a request asks for: the use, its target and the agent's own words.
@@ -781,24 +1011,37 @@ struct RequestedUse: View {
     let meta: JSON?
     var body: some View {
         let mode = request.s("mode")
-        VStack(alignment: .leading, spacing: 8) {
-            Legend(modeLabels[mode] ?? mode)
-            Text(oneLine(request.s("target"))).font(mono)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(modeLabels[mode] ?? mode).font(.subheadline.weight(.medium)).foregroundStyle(Palette.muted)
+            // In full: a cut command could hide what it does.
+            Text(oneLine(request.s("target"), .max)).font(mono)
         }
+        if mode == "http" { Note("The agent never sees the key. Covers any request to this address.") }
         if let label = itemLabel(meta) { Note(label) }
-        if mode == "ssh" { Note("The command above decides where it signs in. Check the destination yourself.") }
-        if !["run", "ssh"].contains(mode), (meta?["hosts"] as? [String])?.isEmpty == true {
-            Text("This key has no host limit. Check the destination yourself.").font(.footnote).foregroundStyle(Palette.danger)
-        }
+        if let warning = destinationWarning(mode, meta) { Text(warning).font(.footnote).foregroundStyle(Palette.danger) }
         Note("Requested duration · \(request["once"] as? Bool == true ? "one use" : duration(request.i("secs")))")
-        // What the agent wrote is a claim, not a fact the phone checked.
-        VStack(alignment: .leading, spacing: 8) {
-            Legend("Agent’s words", color: Palette.muted)
-            Text(request.s("reason").isEmpty ? "(No reason supplied)" : oneLine(request.s("reason"), 600)).accessibilityIdentifier("agent-reason")
+        AgentWords(request: request)
+    }
+}
+
+/// What the agent wrote is a claim, not a fact the phone checked.
+private struct AgentWords: View {
+    let request: JSON
+    var preview = false
+    var color = Palette.muted
+    var body: some View {
+        let reason = request.s("reason").isEmpty ? "(No reason supplied)" : oneLine(request.s("reason"), 600)
+        VStack(alignment: .leading, spacing: 4) {
+            Legend("Agent’s words", color: color)
+            if preview {
+                Text(reason).font(.subheadline).lineLimit(2)
+            } else {
+                Text(reason).accessibilityIdentifier("agent-reason")
+            }
         }
-        .lineSpacing(3).padding(.vertical, 14).padding(.horizontal, 16)
+        .padding(.vertical, 10).padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.muted.opacity(0.09))
+        .background(color.opacity(0.09))
         .overlay(alignment: .leading) { Rectangle().fill(Palette.edge).frame(width: 3) }
         .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 12, topTrailingRadius: 12))
     }
@@ -816,11 +1059,34 @@ struct GrantDuration: View {
         request["once"] as? Bool == true ? 0 : options(maxSecs).last { $0 <= min(request.i("secs"), maxSecs) } ?? 0
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Grant duration").font(.subheadline.weight(.semibold))
-            Choices(options: Self.options(maxSecs), selected: chosen, pick: pick)
+        Text("Grant duration · Key limit \(duration(maxSecs))").font(.subheadline.weight(.semibold))
+        Choices(options: Self.options(maxSecs), selected: chosen, pick: pick)
+        if chosen == 0 { Note("One use expires after \(duration(min(300, maxSecs))).") }
+    }
+}
+
+/// Each time is the decision itself: one tap allows it, and the phone asks for its unlock at once.
+/// The time the agent asked for stands out.
+private struct GrantButtons: View {
+    let title: String, verb: String
+    let maxSecs: Int, asked: Int
+    let grant: (Int) -> Void
+
+    private var buttons: some View {
+        ForEach(GrantDuration.options(maxSecs), id: \.self) { secs in
+            let name = secs == 0 ? "One use" : duration(secs)
+            let button = ActionButton(name, spoken: "\(verb) \(secs == 0 ? "one use" : name)") { grant(secs) }
+                .accessibilityIdentifier(secs == asked ? "grant" : "grant-\(secs)")
+            if secs == asked { button.buttonStyle(SolidButton()) } else { button.buttonStyle(OutlineButton()) }
         }
-        Note("Key limit · \(duration(maxSecs))" + (chosen == 0 ? ". One use expires after \(duration(min(300, maxSecs)))." : ""))
+    }
+    var body: some View {
+        Text("\(title) · Key limit \(duration(maxSecs))").font(.subheadline.weight(.semibold))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(spacing: 8) { buttons }
+        }.id(maxSecs)
+        Note("One use expires after \(duration(min(300, maxSecs))).")
     }
 }
 
@@ -830,23 +1096,22 @@ struct PairingReview: View {
     @State private var matched = false
     var body: some View {
         if let device = model.pendingDevices.first(where: { $0.rowId == id }) {
-            Sheet(back: ("Back to post", .post)) {
-                Legend("Pairing request")
-                Heading("Compare fingerprints")
+            ReviewSheet {
                 Receipt(label: "Name supplied by computer", icon: "laptopcomputer") { Text(device.s("name")).fontWeight(.semibold) }
                 Text("Read the fingerprint on the computer that ran the join command. Every group must match before you pair it.")
                 Text(fingerprint(signPub: device.s("sign_pub"), encPub: device.s("enc_pub")))
                     .codeBlock().accessibilityIdentifier("fingerprint")
                 Check(label: "I compared every group", on: $matched)
-                Button("Pair this computer") {
-                    let device = SendableJSON(device)
-                    model.act(done: "Computer paired.", then: .post) { try await $0?.approveDevice(device.value) }
-                }.buttonStyle(SolidButton()).disabled(model.busy || !matched).accessibilityIdentifier("pair")
+            } actions: {
                 Note("Refusing this computer also revokes all open leases.")
-                Button("Refuse pairing") {
+                ActionButton("Pair this computer") {
+                    let device = SendableJSON(device)
+                    model.act(done: "Computer paired.", then: .post, feedback: .success) { try await $0?.approveDevice(device.value) }
+                }.buttonStyle(SolidButton()).disabled(!matched).accessibilityIdentifier("pair")
+                ActionButton("Refuse pairing") {
                     let id = device.rowId
-                    model.act(done: "Pairing refused.", then: .post) { try await $0?.removeDevice(id) }
-                }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true)).disabled(model.busy).padding(.top, -4)
+                    model.act(done: "Pairing refused.", then: .post, feedback: .warning) { try await $0?.removeDevice(id) }
+                }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
             }
         } else { ReviewEnded() }
     }
@@ -856,7 +1121,7 @@ struct IncomingReview: View {
     @EnvironmentObject var model: AppModel
     let id: String
     @State private var hosts = ""
-    @State private var header = "Authorization: Bearer {}"
+    @State private var header = defaultHeader
     @State private var maxSecs = 3600
     @State private var allowRun = false
     /// Set when the computer sent an SSH key or a file.
@@ -865,6 +1130,8 @@ struct IncomingReview: View {
     @State private var problem: String?
     /// The use shown on this screen. One that arrives later joins only by a tap, so nothing changes under a finger.
     @State private var useId: String?
+    @State private var beganReview = false
+    @State private var opening = false
     @State private var pick: Int?
     /// Unlocked once when the key is opened, then used to store it and to allow its use.
     @State private var key: EncKey?
@@ -883,60 +1150,79 @@ struct IncomingReview: View {
             let exists = model.list("secrets").contains { $0.rowId == deposit.s("name") }
             let waiting = Phone.pendingUse(of: deposit, in: model.list("requests"))
             let use = waiting?.rowId == useId ? waiting : nil
-            Sheet(back: ("Back to post", .post)) {
-                Legend("Incoming key")
+            let refusal = hint == nil ? nil : use.flatMap { model.phone?.refusal($0, meta: draft) }
+            ReviewSheet {
                 Heading(deposit.s("name"), monospaced: true)
                 Text("Submitted by \(model.phone?.computerName(deposit.s("computer")) ?? ""). Compare this hint with the original value.")
-                Receipt(label: "Opened on this phone", color: problem != nil ? Palette.danger : hint == nil ? Palette.muted : Palette.action,
+                Receipt(label: hint == nil && problem == nil ? "Sealed for this phone" : "Opened on this phone", color: problem != nil ? Palette.danger : hint == nil ? Palette.muted : Palette.action,
                         icon: hint == nil ? "lock" : "lock.open") {
-                    Text(hint ?? problem ?? "Sealed").font(.system(.body, design: .monospaced).weight(.semibold)).accessibilityIdentifier("value-hint")
+                    Text(hint ?? problem ?? "Not opened yet").font(.system(.body, design: .monospaced).weight(.semibold)).accessibilityIdentifier("value-hint")
                 }
                 if let waiting, use == nil {
-                    Button("A use of this key is waiting. Review it here") { useId = waiting.rowId }.buttonStyle(OutlineButton()).accessibilityIdentifier("add-use")
+                    Button("A use of this key is waiting. Review it here") { pick = nil; useId = waiting.rowId }.id(waiting.rowId).buttonStyle(OutlineButton()).accessibilityIdentifier("add-use")
                 }
                 if let use {
                     Text("First use").sectionTitle()
                     Note("The same computer wants to use this key now.")
                     RequestedUse(request: use, meta: hint == nil ? deposit["suggested"] as? JSON : draft)
                 }
-                if hint == nil && problem == nil {
-                    // Opening it uses the vault's device key, so the phone asks for its unlock.
-                    Button("Open on this phone") { open(deposit) }.buttonStyle(SolidButton())
-                } else if hint != nil {
+                if hint != nil {
                     Text("Storage policy").sectionTitle()
                     Note("Review the computer’s suggested settings before saving.")
                     if let item {
-                        Text(itemLabel(["type": item.type ?? "", "fields": item.fields]) ?? "Unsupported item").font(mono)
+                        Text(itemLabel(["type": item.type ?? "", "fields": item.fields]) ?? "Unsupported key type").font(mono)
                         Note(item.type == "ssh" ? "The computer signs in with this key for one approved command. The key never reaches the agent." : "The whole file is passed to the approved command.")
                     } else {
                         PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
                     }
-                    if exists { Text("Saving replaces the existing key with this name.").foregroundStyle(Palette.danger) }
+                    if let refusal { Notice(text: refusal) }
+                }
+            } actions: {
+                if hint == nil && problem == nil {
+                    // Opening it uses the vault's device key, so the phone asks for its unlock.
+                    Button {
+                        opening = true
+                        open(deposit)
+                    } label: {
+                        if opening { ProgressView().tint(Palette.muted) } else { Text("Open on this phone") }
+                    }.buttonStyle(SolidButton()).disabled(opening).accessibilityLabel("Open on this phone")
+                } else if hint != nil {
+                    if exists { Text("Saving replaces the existing key with this name.").font(.footnote).foregroundStyle(Palette.danger) }
                     let solid = exists ? SolidButton(fill: Palette.danger, ink: Palette.ground) : SolidButton()
                     if let use {
                         let limit = policy.maxSecs, chosen = pick ?? GrantDuration.asked(use, limit)
-                        if let refusal = model.phone?.refusal(use, meta: draft) {
-                            Notice(text: refusal)
-                        } else {
+                        if refusal == nil, !exists {
+                            GrantButtons(title: "Tap a time to save and allow", verb: "Save key and allow", maxSecs: limit, asked: GrantDuration.asked(use, limit)) {
+                                store(deposit, granting: use, $0 == 0 ? .once : .seconds($0))
+                            }
+                        } else if refusal == nil {
+                            // Replacing a stored key cannot be undone, so choosing a time does not do it.
                             GrantDuration(maxSecs: limit, chosen: chosen) { pick = $0 }
-                            Button("\(exists ? "Replace" : "Save") key and allow \(chosen == 0 ? "one use" : duration(chosen))") {
+                            ActionButton("Replace key and allow \(chosen == 0 ? "one use" : duration(chosen))") {
                                 store(deposit, granting: use, chosen == 0 ? .once : .seconds(chosen))
-                            }.buttonStyle(solid).disabled(model.busy).accessibilityIdentifier("accept-and-grant")
+                            }.buttonStyle(solid).accessibilityIdentifier("accept-and-grant").id(exists)
                         }
-                        Button(exists ? "Replace stored key only" : "Save key only") { store(deposit) }
-                            .buttonStyle(OutlineButton()).disabled(model.busy).accessibilityIdentifier("accept-key")
+                        ActionButton(exists ? "Replace stored key only" : "Save key only") { store(deposit) }
+                            .buttonStyle(OutlineButton()).accessibilityIdentifier("accept-key").id(exists)
                     } else {
-                        Button(exists ? "Replace stored key" : "Accept and save key") { store(deposit) }
-                            .buttonStyle(solid).disabled(model.busy).accessibilityIdentifier("accept-key")
+                        ActionButton(exists ? "Replace stored key" : "Accept and save key") { store(deposit) }
+                            .buttonStyle(solid).accessibilityIdentifier("accept-key").id(exists)
                     }
                 }
-                Button("Discard incoming key") {
+                ActionButton("Discard incoming key") {
                     // Without the key its use cannot go on. A stored key with this name can still answer it.
                     let (deposit, request) = (SendableJSON(deposit), exists ? nil : waiting.map(SendableJSON.init))
-                    model.act(done: "Incoming key discarded.", then: .post) { try await $0?.rejectDeposit(deposit.value, refusing: request?.value) }
-                }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true)).disabled(model.busy).padding(.top, -4)
+                    model.act(done: "Incoming key discarded.", then: .post, feedback: .warning) { try await $0?.rejectDeposit(deposit.value, refusing: request?.value) }
+                }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
+                    .disabled(opening).id(exists ? nil : waiting?.rowId)
             }
-            .onAppear { useId = waiting?.rowId }
+            .onAppear {
+                guard !beganReview else { return }
+                beganReview = true
+                useId = waiting?.rowId
+                if model.openOnArrival == id { opening = true; open(deposit) }
+                model.openOnArrival = nil
+            }
             .onChange(of: phase) { _, phase in if phase == .background { key = nil } }
             .task(id: hint) {
                 // An unlock left on this screen does not last.
@@ -948,7 +1234,7 @@ struct IncomingReview: View {
 
     private func store(_ deposit: JSON, granting use: JSON? = nil, _ choice: Choice = .once) {
         let (deposit, policy, use, key) = (SendableJSON(deposit), policy, use.map(SendableJSON.init), key)
-        model.act(done: use == nil ? "Incoming key saved." : "Key saved and access granted.", then: .post) {
+        model.act(done: use == nil ? "Incoming key saved." : "Key saved and access granted.", then: .post, feedback: use == nil ? nil : .success) {
             try await $0?.storeDeposit(deposit.value, policy: policy, granting: use.map { ($0.value, choice) }, using: key)
         }
     }
@@ -968,34 +1254,68 @@ struct IncomingReview: View {
             let value = try? phone?.openDeposit(deposit.value, using: session)
             let text = value.flatMap { value in type.map { try? itemHint($0, value) } ?? valueHint(value) }
             await MainActor.run {
-                if let text { hint = text } else { problem = value == nil ? "This was not sealed for this phone." : "This does not read as the kind of item the computer named." }
+                opening = false
+                if let text { hint = text } else { problem = value == nil ? "This was not sealed for this phone." : "This does not read as the kind of key or file the computer named." }
             }
         }
     }
 }
 
-// MARK: - post controls
+// MARK: - vault controls
+
+private struct MoreMenu: View {
+    let name: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(role: .destructive, action: action) { Label(label, systemImage: "trash") }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("More actions for \(name)")
+    }
+}
 
 struct KeyInventory: View {
     @EnvironmentObject var model: AppModel
+    @State private var query = ""
+
     var body: some View {
-        Sheet(back: ("Back to post", .post)) {
-            Heading("Key inventory")
-            let secrets = model.list("secrets")
-            if secrets.isEmpty { EmptyRow(text: "The vault has no keys. Save one here or send one from a paired computer.") }
+        let secrets = model.list("secrets")
+        if secrets.count > 8 {
+            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            inventory(secrets.filter { term.isEmpty || $0.rowId.localizedCaseInsensitiveContains(term) })
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search key names")
+        } else {
+            inventory(secrets)
+        }
+    }
+
+    private func inventory(_ secrets: [JSON]) -> some View {
+        Sheet(spacing: 12) {
+            if secrets.isEmpty {
+                EmptyRow(text: model.list("secrets").isEmpty ? "The vault has no keys. Save one here or send one from a paired computer." : "No matching keys.")
+            }
             ForEach(secrets, id: \.rowId) { secret in
                 let meta = ((try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON) ?? [:]
-                let parts = meta["type"] != nil ? [itemLabel(meta) ?? "Unsupported item", "Limit " + duration(max(1, meta.i("max_lease_secs")))] : [(meta["modes"] as? [String] ?? []).joined(separator: " / "), (meta["hosts"] as? [String]).map { $0.isEmpty ? "any host" : $0.joined(separator: ", ") } ?? "", "Limit " + duration(max(1, meta.i("max_lease_secs")))]
+                let limit = "Limit " + duration(max(1, meta.i("max_lease_secs")))
+                let modes = (meta["modes"] as? [String] ?? []).joined(separator: " / ")
+                let hosts = (meta["hosts"] as? [String]).map { $0.isEmpty ? "any host" : $0.joined(separator: ", ") } ?? ""
+                let parts = meta["type"] != nil ? [itemLabel(meta) ?? "Unsupported key type", limit] : [modes, hosts, limit]
                 Entry {
                     HStack(spacing: 10) {
                         Image(systemName: "key").foregroundStyle(Palette.action).accessibilityHidden(true)
                         Text(secret.rowId).font(.system(.headline, design: .monospaced))
-                    }
+                        Spacer(minLength: 0)
+                        MoreMenu(name: secret.rowId, label: "Delete key") {
+                            let id = secret.rowId
+                            model.ask("Delete this key?", "\(id) will be erased. Its open leases will be revoked.", "Permanently delete key", done: "Key erased.", from: .keys) { try await $0?.deleteSecret(id) }
+                        }
+                    }.padding(.top, -8)
                     Text(parts.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
-                    Button("Delete key") {
-                        let id = secret.rowId
-                        model.ask("Delete this key?", "\(id) will be erased. Its open leases will be revoked.", "Permanently delete key", done: "Key erased.", from: .keys) { try await $0?.deleteSecret(id) }
-                    }.buttonStyle(LinkButton(color: Palette.danger))
                 }
             }
             Button("Enter a new key") { model.message = ""; model.route = .newKey }.buttonStyle(SolidButton())
@@ -1008,17 +1328,16 @@ struct NewKey: View {
     @State private var name = ""
     @State private var value = ""
     @State private var hosts = ""
-    @State private var header = "Authorization: Bearer {}"
+    @State private var header = defaultHeader
     @State private var maxSecs = 3600
     @State private var allowRun = false
 
     var body: some View {
-        Sheet(back: ("Back to inventory", .keys)) {
-            Heading("New vault key")
+        Sheet {
             Field(label: "Key identifier") { input("stripe.prod", text: $name).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled() }
             Field(label: "Secret value") { SecureField("", text: $value) }
             PolicyFields(hosts: $hosts, header: $header, maxSecs: $maxSecs, allowRun: $allowRun)
-            Button("Save new key") {
+            ActionButton("Save new key") {
                 let (n, v, policy) = (name.trimmingCharacters(in: .whitespaces), Data(value.utf8), Policy(hosts: PolicyFields.hostList(hosts), allowRun: allowRun, header: header, maxSecs: maxSecs))
                 let save: @Sendable (Phone?) async throws -> Void = { phone in
                     guard !v.isEmpty else { throw KitError.message("Enter the value to save.") }
@@ -1029,7 +1348,7 @@ struct NewKey: View {
                 } else {
                     model.act(done: "New key saved.", then: .keys, save)
                 }
-            }.buttonStyle(SolidButton()).disabled(model.busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }.buttonStyle(SolidButton()).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 }
@@ -1037,36 +1356,38 @@ struct NewKey: View {
 struct Roster: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
-        Sheet(back: ("Back to post", .post)) {
-            Heading("Device roster")
+        Sheet {
             ForEach(model.list("devices"), id: \.rowId) { device in
                 let (phone, pending) = (device.s("kind") == "phone", device.s("status") == "pending")
                 let changed = !phone && !pending && model.phone?.keyChanged(device) == true
                 Entry {
-                    Legend(phone ? "Vault phone" : pending ? "Waiting for comparison" : changed ? "Key mismatch · unverified" : device["admitted"] as? Bool == false ? "Paired · waiting for the hub’s host" : "Paired keys match", color: changed ? Palette.danger : pending ? Palette.muted : Palette.action,
-                           icon: phone ? "iphone" : changed ? "exclamationmark.shield" : pending ? "clock" : "laptopcomputer")
+                    HStack {
+                        Legend(phone ? "Vault phone" : pending ? "Waiting for comparison" : changed ? "Key mismatch · unverified" : device["admitted"] as? Bool == false ? "Paired · waiting for the hub’s host" : "Paired keys match", color: changed ? Palette.danger : pending ? Palette.muted : Palette.action,
+                               icon: phone ? "iphone" : changed ? "exclamationmark.shield" : pending ? "clock" : "laptopcomputer")
+                        if !phone && !pending {
+                            Spacer(minLength: 0)
+                            MoreMenu(name: device.s("name"), label: "Remove computer") {
+                                let (id, name) = (device.rowId, device.s("name"))
+                                model.ask("Remove this computer?", "\(name) must pair again. Removing it also revokes every open lease.", "Remove and revoke leases", done: "Computer removed.", from: .roster) { try await $0?.removeDevice(id) }
+                            }
+                        }
+                    }.padding(.vertical, phone || pending ? 0 : -10)  // the menu's touch area is taller than the line
                     Text(device.s("name")).font(.headline)
                     Text(device.rowId).font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.muted)
                     if pending {
-                        Button("Compare fingerprint") { model.message = ""; model.route = .pairing(device.rowId) }.buttonStyle(LinkButton())
-                    } else if !phone {
-                        if device["mac_approval"] as? Bool == true {
-                            Text("Mac approval enabled").font(.subheadline.bold())
-                            Button("Turn off Mac approval") {
-                                let id = device.rowId
-                                model.ask("Turn off Mac approval?", "New requests will need this phone. The Mac stays paired.", "Turn off", done: "Mac approval turned off.", from: .roster) {
-                                    try await $0?.disableMacApproval(id)
-                                }
-                            }.buttonStyle(LinkButton(color: Palette.danger))
-                        }
-                        Button("Remove computer") {
-                            let (id, name) = (device.rowId, device.s("name"))
-                            model.ask("Remove this computer?", "\(name) must pair again. Removing it also revokes every open lease.", "Remove and revoke leases", done: "Computer removed.", from: .roster) { try await $0?.removeDevice(id) }
+                        Button("Compare fingerprint") { model.message = ""; model.route = .pairing(device.rowId, fromRoster: true) }.buttonStyle(LinkButton())
+                    } else if !phone && device["mac_approval"] as? Bool == true {
+                        Text("Mac approval enabled").font(.subheadline.bold())
+                        Button("Turn off Mac approval") {
+                            let id = device.rowId
+                            model.ask("Turn off Mac approval?", "New requests will need this phone. The Mac stays paired.", "Turn off", done: "Mac approval turned off.", from: .roster) {
+                                try await $0?.disableMacApproval(id)
+                            }
                         }.buttonStyle(LinkButton(color: Palette.danger))
                     }
                 }
             }
-            Button("Scan a computer’s code") { model.message = ""; model.route = .scan }.buttonStyle(SolidButton()).accessibilityIdentifier("scan-computer")
+            ScanButton()
             Button("Use a typed invite instead") {
                 if let invite = model.phone?.invite() { model.message = ""; model.route = .invite("secret-agent join " + invite) }
             }.buttonStyle(OutlineButton())
@@ -1077,34 +1398,33 @@ struct Roster: View {
 // MARK: - pairing by scanning the code a computer shows
 
 struct ScanView: View {
+    let fromHome: Bool
     @EnvironmentObject var model: AppModel
     @State private var pasted = ""
     @State private var cameraProblem: String?
 
     private func read(_ text: String) {
+        guard model.route == .scan(fromHome: fromHome) else { return }
         do {
             if text.hasPrefix("sa-mac1."), let code = try model.phone?.readMacCode(text) {
                 model.message = ""
-                model.route = .macApproval(code)
+                model.route = .macApproval(code, fromHome: fromHome)
                 return
             }
             guard let code = try model.phone?.readPairCode(text) else { return }
             model.message = ""
-            model.route = .scanned(code)
+            model.route = .scanned(code, fromHome: fromHome)
         } catch {
-            model.message = error.localizedDescription
-            model.messageOK = false
+            model.notify(error.localizedDescription)
         }
     }
 
     var body: some View {
-        Sheet(back: ("Back to roster", .roster)) {
-            Legend("Pair a computer")
-            Heading("Scan its code")
+        Sheet {
             Text("On the computer, run “secret-agent pair” or open the desktop app. Point this phone at the code it shows.")
             if let cameraProblem {
                 Notice(text: cameraProblem)
-            } else {
+            } else if model.route == .scan(fromHome: fromHome) {
                 CodeCamera(found: { text in if text.hasPrefix("sa2.") || text.hasPrefix("sa-mac1.") { read(text) } }, problem: { cameraProblem = $0 })
                     .aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity).background(Palette.panel)
                     .clipShape(RoundedRectangle(cornerRadius: 20))
@@ -1130,17 +1450,18 @@ struct MacApprovalReview: View {
     @State private var matched = false
 
     var body: some View {
-        Sheet(back: ("Back to roster", .roster)) {
+        ReviewSheet {
             Heading("Let this Mac approve requests?")
             Text(model.phone?.computerName(code.computer) ?? "").font(.title3.bold())
             Text("This gives the Mac access to the vault key after local authentication. It can approve its own requests without this phone. Only continue if you opened the code in Secret Agent on a Mac you trust.")
             Receipt(label: "Match this fingerprint on the Mac", icon: "touchid") {
                 Text(code.fingerprint).font(.system(.headline, design: .monospaced))
             }
-            Toggle("I checked every group on my Mac", isOn: $matched)
-            Button("Allow Mac approval") {
-                model.act(done: "Mac approval enabled.", then: .roster) { try await $0?.enableMacApproval(code) }
-            }.buttonStyle(SolidButton()).disabled(model.busy || !matched)
+            Toggle("I checked every group on my Mac", isOn: $matched).frame(minHeight: 44)
+        } actions: {
+            ActionButton("Allow Mac approval") {
+                model.act(done: "Mac approval enabled.", then: .post, feedback: .success) { try await $0?.enableMacApproval(code) }
+            }.buttonStyle(SolidButton()).disabled(!matched)
             Button("Cancel") { model.route = .roster }.buttonStyle(OutlineButton())
         }
     }
@@ -1149,18 +1470,19 @@ struct MacApprovalReview: View {
 struct ScannedReview: View {
     @EnvironmentObject var model: AppModel
     let code: PairCode
+    let fromHome: Bool
     var body: some View {
-        Sheet(back: ("Back to roster", .roster)) {
+        ReviewSheet {
             Legend("Read from its screen")
-            Heading("Pair this computer?")
             Receipt(label: "Name supplied by computer", icon: "laptopcomputer") { Text(code.name).fontWeight(.semibold).accessibilityIdentifier("scanned-name") }
             Text("The code carried this computer’s keys, so there is no fingerprint to compare. Pair it only if you just scanned the screen of a computer you control.")
             Receipt(label: "Key fingerprint", icon: "checkmark.seal") { Text(code.fingerprint).font(.system(.body, design: .monospaced).weight(.semibold)) }
-            Button("Pair this computer") {
+        } actions: {
+            ActionButton("Pair this computer") {
                 let code = code
-                model.act(done: "Computer paired.", then: .roster) { try await $0?.pairScanned(code) }
-            }.buttonStyle(SolidButton()).disabled(model.busy).accessibilityIdentifier("pair-scanned")
-            Button("Scan a different code") { model.message = ""; model.route = .scan }.buttonStyle(OutlineButton())
+                model.act(done: "Computer paired.", then: .post, feedback: .success) { try await $0?.pairScanned(code) }
+            }.buttonStyle(SolidButton()).accessibilityIdentifier("pair-scanned")
+            Button("Scan a different code") { model.message = ""; model.route = .scan(fromHome: fromHome) }.buttonStyle(OutlineButton())
         }
     }
 }
@@ -1169,15 +1491,14 @@ struct InviteView: View {
     @EnvironmentObject var model: AppModel
     let command: String
     var body: some View {
-        Sheet(back: ("Back to roster", .roster)) {
-            Legend("Pair a computer")
+        Sheet {
             Heading("Run the invite")
-            Text("Run this command on the computer you want to pair. Return to the post to compare fingerprints.")
+            Text("Run this command on the computer you want to pair. Return home to compare fingerprints.")
             Text(command).font(.system(.footnote, design: .monospaced)).lineSpacing(4)
                 .textSelection(.enabled).foregroundStyle(Palette.signal).padding(16)
                 .surface(radius: 12, fill: Palette.terminal, border: Palette.metal).accessibilityIdentifier("invite")
-            Button("Copy join command") { UIPasteboard.general.string = command; model.message = "Join command copied."; model.messageOK = true }.buttonStyle(SolidButton())
-            Button("Return to post") { model.message = ""; model.route = .post }.buttonStyle(OutlineButton())
+            Button("Copy join command") { UIPasteboard.general.string = command; model.notify("Join command copied.", success: true) }.buttonStyle(SolidButton())
+            Button("Return home") { model.message = ""; model.route = .post }.buttonStyle(OutlineButton())
         }
     }
 }
@@ -1186,8 +1507,7 @@ struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var alerts = Alerts.shared
     var body: some View {
-        Sheet(back: ("Back to post", .post)) {
-            Heading("Phone settings")
+        Sheet {
             VStack(spacing: 0) {
                 Receipt(label: "Connected hub", color: Palette.action, icon: "network", bottomRule: false) {
                     Text(model.phone?.state.hub ?? "").font(.system(.callout, design: .monospaced))
@@ -1208,12 +1528,12 @@ struct SettingsView: View {
                         }.buttonStyle(LinkButton()).accessibilityIdentifier("open-phone-settings")
                     } else {
                         let on = alerts.state == .on
-                        Button(on ? "Disable request alerts" : "Enable request alerts") {
+                        ActionButton(on ? "Disable request alerts" : "Enable request alerts") {
                             model.act(done: on ? "Request alerts are off." : "Request alerts are on.") { phone in
                                 guard let phone else { return }
                                 if on { try await Alerts.shared.disable(phone) } else { try await Alerts.shared.enable(phone) }
                             }
-                        }.buttonStyle(LinkButton()).disabled(model.busy).accessibilityIdentifier("toggle-push")
+                        }.buttonStyle(LinkButton()).accessibilityIdentifier("toggle-push")
                     }
                 }
                 Receipt(label: "Delete this vault", color: Palette.danger, icon: "trash") {
@@ -1230,35 +1550,61 @@ struct SettingsView: View {
 struct Journal: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .caption) private var dateWidth: CGFloat = 84
-    private static let names = ["request_created": "Access requested", "request_approved": "Access granted", "request_denied": "Access refused",
-        "request_cancelled": "Request closed", "lease_used": "Lease used", "lease_ended": "Lease closed", "lease_revoked": "Lease revoked",
-        "secret_saved": "Key saved", "secret_deleted": "Key erased", "deposit_created": "Incoming key received", "device_pending": "Pairing requested",
-        "mac_approval_changed": "Mac approval changed", "device_approved": "Computer paired", "device_admitted": "Computer admitted by hub host", "device_removed": "Computer removed", "vault_created": "Vault registered", "vault_recovered": "Vault recovered"]
-    private static let day: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMd"); return f }()
-    private static let hour: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
+    @Environment(\.calendar) private var calendar
+    private static let kinds = [
+        "request_created": ("Access requested", "hand.raised"),
+        "request_approved": ("Access granted", "checkmark.shield"),
+        "request_denied": ("Access refused", "xmark.shield"),
+        "request_cancelled": ("Request closed", "minus.circle"),
+        "lease_used": ("Lease used", "lock.open"),
+        "lease_ended": ("Lease closed", "lock"),
+        "lease_revoked": ("Lease revoked", "nosign"),
+        "secret_saved": ("Key saved", "key"),
+        "secret_deleted": ("Key erased", "trash"),
+        "deposit_created": ("Incoming key received", "tray.and.arrow.down"),
+        "device_pending": ("Pairing requested", "laptopcomputer"),
+        "mac_approval_changed": ("Mac approval changed", "touchid"),
+        "device_approved": ("Computer paired", "link"),
+        "device_admitted": ("Computer admitted by hub host", "checkmark.circle"),
+        "device_removed": ("Computer removed", "minus.circle.fill"),
+        "vault_created": ("Vault registered", "lock.shield"),
+        "vault_recovered": ("Vault recovered", "arrow.counterclockwise")
+    ]
 
     var body: some View {
-        Sheet(back: ("Back to post", .post)) {
-            Heading("Event journal")
-            let recent = Array(model.events.suffix(120).reversed())
-            if recent.isEmpty { EmptyRow(text: "The hub has recorded no events.") }
-            ForEach(Array(recent.enumerated()), id: \.offset) { _, e in
-                let date = Date(timeIntervalSince1970: TimeInterval(e.i("at")))
-                let subject = e["all"] as? Bool == true ? "All leases" : [e.s("secret_id"), e.s("name"), e.s("lease_id")].first { !$0.isEmpty } ?? ""
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                    : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-                layout {
-                    Text("\(Self.day.string(from: date))\n\(Self.hour.string(from: date))").font(.system(.caption, design: .monospaced)).foregroundStyle(Palette.muted).frame(width: typeSize.isAccessibilitySize ? nil : dateWidth, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(Self.names[e.s("type")] ?? e.s("type")).fontWeight(.semibold).foregroundStyle(e.s("type") == "request_denied" ? Palette.danger : Palette.ink)
-                        Text([subject, e.s("mode"), oneLine(e.s("target"), 60), oneLine(e.s("detail"), 80)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+        let days = Dictionary(grouping: model.events.suffix(120).reversed()) { calendar.startOfDay(for: $0.eventDate) }
+        Sheet {
+            if days.isEmpty { EmptyRow(text: "The hub has recorded no events.") }
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                    Text(calendar.isDateInToday(day) ? "Today" : calendar.isDateInYesterday(day) ? "Yesterday" : day.formatted(date: .abbreviated, time: .omitted))
+                        .sectionTitle().padding(.top, 4)
+                    ForEach(days[day] ?? [], id: \.eventSequence) { event in
+                        Rule()
+                        row(event)
                     }
                 }
-                .padding(.top, 16).frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .top) { Rule() }
             }
         }
+    }
+
+    private func row(_ event: JSON) -> some View {
+        let kind = event.s("type")
+        let (name, icon) = Self.kinds[kind] ?? (kind, "doc.text")
+        let subject = event["all"] as? Bool == true ? "All leases" : [event.s("secret_id"), event.s("name"), event.s("lease_id")].first { !$0.isEmpty } ?? ""
+        let details = [subject, event.s("mode"), oneLine(event.s("target"), 60), oneLine(event.s("detail"), 80)].filter { !$0.isEmpty }.joined(separator: " · ")
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+        return layout {
+            Image(systemName: icon).frame(width: 28).accessibilityHidden(true)
+                .foregroundStyle(kind == "request_denied" ? Palette.danger : Palette.action)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).fontWeight(.semibold).foregroundStyle(kind == "request_denied" ? Palette.danger : Palette.ink)
+                if !details.isEmpty { Text(details).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Text(event.eventDate, style: .time).font(.footnote.monospacedDigit()).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: true, vertical: false)
+        }.accessibilityElement(children: .combine)
     }
 }

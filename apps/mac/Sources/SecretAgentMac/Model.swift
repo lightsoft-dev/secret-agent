@@ -58,6 +58,7 @@ struct Waiting: Identifiable {
     let id: String
     let secret: String, mode: String, target: String, session: String
     let asksFor: String
+    var reason = ""
 }
 
 enum Pairing: Equatable {
@@ -166,7 +167,8 @@ final class Model: ObservableObject {
             let secs = ($0["secs"] as? NSNumber)?.intValue ?? 0
             return Waiting(id: $0["id"] as? String ?? UUID().uuidString, secret: $0["secret"] as? String ?? "", mode: $0["mode"] as? String ?? "",
                            target: $0["target"] as? String ?? "", session: $0["session"] as? String ?? "",
-                           asksFor: once ? "One use" : "\(max(1, secs / 60)) min")
+                           asksFor: once ? "One use" : "\(max(1, secs / 60)) min",
+                           reason: ($0["reason"] as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " "))
         }
     }
 
@@ -295,5 +297,6 @@ final class Model: ObservableObject {
     }
 
     var mcpCommand: String { "claude mcp add secret-agent -- \"\(Agent.binary?.path ?? "secret-agent")\" mcp" }
+    static let skillCommand = "npx skills add lightsoft-dev/secret-agent -g"
     var cliPath: String { Agent.binary?.path ?? "" }
 }

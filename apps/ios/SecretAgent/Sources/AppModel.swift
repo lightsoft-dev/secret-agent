@@ -2,11 +2,52 @@ import Foundation
 import SecretAgentKit
 import SwiftUI
 
-extension Phone: @unchecked Sendable {}
+extension SecretAgentKit.Phone: @unchecked Swift.Sendable {}
 
-/// One screen at a time: the post, one decision, or one of the post's controls.
-enum Route: Equatable {
-    case post, access(String), pairing(String), incoming(String), keys, newKey, roster, scan, scanned(PairCode), macApproval(MacApprovalCode), invite(String), journal, settings
+/// The current route owns the entire stack, including where a native back gesture returns.
+enum Route: Hashable {
+    case post, access(String), pairing(String, fromRoster: Bool = false), incoming(String)
+    case keys, newKey, roster, invite(String), journal, settings
+    case scan(fromHome: Bool = false), scanned(PairCode, fromHome: Bool = false), macApproval(MacApprovalCode, fromHome: Bool = false)
+
+    var path: [Route] {
+        switch self {
+        case .post: return []
+        case .newKey: return [.keys, self]
+        case .invite, .pairing(_, true), .scan(false): return [.roster, self]
+        case .scanned(_, let home), .macApproval(_, let home): return Route.scan(fromHome: home).path + [self]
+        default: return [self]
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .post: return "Secret Agent"
+        case .access: return "Access request"
+        case .pairing: return "Compare fingerprints"
+        case .incoming: return "Incoming key"
+        case .keys: return "Key inventory"
+        case .newKey: return "New vault key"
+        case .roster: return "Device roster"
+        case .scan: return "Scan a computer’s code"
+        case .scanned: return "Pair this computer?"
+        case .macApproval: return "Mac approval"
+        case .invite: return "Pair a computer"
+        case .journal: return "Event journal"
+        case .settings: return "Phone settings"
+        }
+    }
+
+    // The kit's scan values are Equatable. Keep full equality and hash their identifying fields.
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        switch self {
+        case .access(let id), .pairing(let id, _), .incoming(let id): hasher.combine(id)
+        case .scanned(let code, _): hasher.combine(code.code)
+        case .macApproval(let code, _): hasher.combine(code.computer)
+        default: break
+        }
+    }
 }
 
 /// A destructive change waits on its own screen until it is confirmed.
@@ -23,10 +64,14 @@ final class AppModel: ObservableObject {
     @Published var events: [JSON] = []
     @Published var recovery: String?
     @Published var message = ""
-    @Published var messageOK = false
+    @Published private(set) var messageOK = false
+    @Published private(set) var connectionProblem: String?
+    private var dismissMessage: Task<Void, Never>?
     @Published var busy = false
     @Published var now = Date()
     @Published var route: Route = .post
+    /// The incoming key that was approved on home: its screen opens it at once instead of waiting for another tap.
+    var openOnArrival: String?
     @Published var confirm: Confirm?
     private var following = false
 
@@ -72,7 +117,7 @@ final class AppModel: ObservableObject {
         if args.contains("-skiprecovery") { recovery = nil }
         if args.contains("-decide"), let phone, let next = queue.first {
             switch next.route {
-            case .pairing(let id): if let d = pendingDevices.first(where: { $0["id"] as? String == id }) { try? await phone.approveDevice(d) }
+            case .pairing(let id, _): if let d = pendingDevices.first(where: { $0["id"] as? String == id }) { try? await phone.approveDevice(d) }
             case .access(let id): if let r = list("requests").first(where: { $0["id"] as? String == id }) { _ = try? await phone.decide(r, .seconds(900)) }
             case .incoming(let id):
                 if let d = list("deposits").first(where: { $0["id"] as? String == id }) {
@@ -103,7 +148,7 @@ final class AppModel: ObservableObject {
             case "review": if let next = queue.first { route = next.route }
             case "keys": route = .keys
             case "roster": route = .roster
-            case "scan": route = .scan
+            case "scan": route = .scan()
             case "journal": route = .journal
             case "settings": route = .settings
             case "delete": route = .settings; askDeleteVault()
@@ -119,9 +164,24 @@ final class AppModel: ObservableObject {
             async let r = phone.remote()
             async let e = phone.events(after: 0)
             (remote, events) = try await (r, e)
+            connectionProblem = nil
         } catch {
-            message = error.localizedDescription
-            messageOK = false
+            if remote == nil { connectionProblem = error.localizedDescription }
+            else { notify(error.localizedDescription) }
+        }
+    }
+
+    func notify(_ text: String, success: Bool = false) {
+        dismissMessage?.cancel()
+        messageOK = success
+        message = text
+        guard !text.isEmpty else { return }
+        UIAccessibility.post(notification: .announcement, argument: text)
+        if success {
+            dismissMessage = Task { [weak self] in
+                guard (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+                self?.message = ""
+            }
         }
     }
 
@@ -155,7 +215,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Runs an action off the main thread (the device unlock blocks while it is on screen), then refreshes.
-    func act(done: String = "", then: Route? = nil, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
+    func act(done: String = "", then: Route? = nil, feedback: UINotificationFeedbackGenerator.FeedbackType? = nil, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
         guard !busy else { return }
         busy = true
         message = ""
@@ -163,10 +223,10 @@ final class AppModel: ObservableObject {
         Task.detached {
             var text = done, ok = true
             do { try await work(phone) } catch { text = error.localizedDescription; ok = false }
-            await MainActor.run {
+            await MainActor.run { [text, ok] in
                 self.busy = false
-                self.message = text
-                self.messageOK = ok
+                self.notify(text, success: ok)
+                if ok, let feedback { UINotificationFeedbackGenerator().notificationOccurred(feedback) }
                 if ok, let then { self.confirm = nil; self.route = then }
             }
             await self.refresh()
@@ -183,7 +243,7 @@ final class AppModel: ObservableObject {
             "Delete the vault for good", done: "The vault was deleted from the hub and from this phone.", from: .post) { [weak self] phone in
             try await phone?.deleteVault()
             KeyStore.wipe()
-            await MainActor.run { self?.forgetVault() }
+            await self?.forgetVault()
         }
     }
 
@@ -191,6 +251,7 @@ final class AppModel: ObservableObject {
         Alerts.shared.forget()
         phone = nil
         remote = nil
+        connectionProblem = nil
         events = []
         recovery = nil
     }
