@@ -111,7 +111,11 @@ const NOTICES = {
   request_created: (e) => ({ title: "Approve access?", body: `${clip(e.secret_id, 64)} · ${e.mode === "run" ? "run a command" : `${clip(e.mode, 8)} ${clip(e.target, 60)}`}` }),
   device_pending: (e) => ({ title: "A computer wants to join", body: clip(e.name) }),
   deposit_created: (e) => ({ title: "New key from a computer", body: clip(e.name) }),
+  // Only for a use that nobody was just asked about: see usedUnasked.
+  lease_used: (e) => e.unasked && ({ title: "Key used", body: `${clip(e.secret_id, 64)} · ${clip(e.detail)}`, tag: `used ${clip(e.secret_id, 64)}` }),
 };
+/** After an alert about a key's use, more uses of that key are only in the journal for this long. */
+const USE_ALERT_SECS = 60;
 
 // --------------------------------------------------------------------- worker
 
@@ -340,8 +344,23 @@ export class Vault extends DurableObject {
     if (text) this.ctx.waitUntil(this.notify({ type, ...text }));
   }
 
-  /** Tells the vault's phones that something is waiting. A browser's push service sees only
-   *  ciphertext; Apple, for the iPhone app, sees only the kind of thing that waits. */
+  /** Whether the phone should hear about this use: it was not asked, because the key was turned on
+   *  ahead or the lease was already used once, and the key has had no alert in the last minute. */
+  usedUnasked(secret, lease) {
+    // The report comes from a computer. Alerts are limited to one for each stored key and minute.
+    if (typeof secret !== "string" || !this.get("secret", secret)) return false;
+    const quiet = this.env.DEV_SHOW_CODES === "1" && Number(this.env.USE_ALERT_SECS) || USE_ALERT_SECS;
+    if (this.get("use_alert", secret)?.at > now() - quiet) return false;
+    const has = (query) => this.sql.exec(`SELECT EXISTS(${query}) AS found`, String(lease)).one().found === 1;
+    // The first use under a lease is the one that was just approved.
+    if (has("SELECT 1 FROM docs WHERE kind = 'request' AND json_extract(body, '$.delivery.lease.lease_id') = ?")
+      && !has("SELECT 1 FROM events WHERE json_extract(body, '$.type') = 'lease_used' AND json_extract(body, '$.lease_id') = ?")) return false;
+    this.put("use_alert", secret, { at: now() });
+    return true;
+  }
+
+  /** Tells the vault's phones that something is waiting, or that a key was used without asking. A browser's push service sees only
+   *  ciphertext; Apple, for the iPhone app, sees only which of these it is. */
   async notify(message) {
     const vapid = push.vapidFrom(this.env);
     const apple = apns.apnsFrom(this.env);
@@ -542,6 +561,7 @@ export class Vault extends DurableObject {
       case "POST secrets/*/delete": {
         const refused = phoneOnly(); if (refused) return refused;
         this.del("secret", decodeURIComponent(a));
+        this.del("use_alert", decodeURIComponent(a));
         this.closeAccess((l) => l.secret_id === decodeURIComponent(a));
         this.emit("secret_deleted", caller.id, { secret_id: decodeURIComponent(a) });
         return ok();
@@ -651,7 +671,9 @@ export class Vault extends DurableObject {
         return ok();
       case "POST report": {
         const refused = computerOnly(); if (refused) return refused;
-        this.emit(body.what === "ended" ? "lease_ended" : "lease_used", caller.id, { lease_id: body.lease_id ?? null, secret_id: body.secret_id ?? null, detail: body.detail ?? null });
+        const record = { lease_id: body.lease_id ?? null, secret_id: body.secret_id ?? null, detail: body.detail ?? null };
+        if (body.what === "ended") this.emit("lease_ended", caller.id, record);
+        else this.emit("lease_used", caller.id, this.usedUnasked(body.secret_id, body.lease_id) ? { ...record, unasked: true } : record);
         return ok();
       }
       default:

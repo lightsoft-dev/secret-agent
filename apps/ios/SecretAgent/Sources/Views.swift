@@ -1801,7 +1801,7 @@ struct SettingsView: View {
                 }
                 Receipt(label: "Request notifications", color: Palette.action, icon: "bell", bottomRule: false) {
                     switch alerts.state {
-                    case .on: Text("On. An alert says only that something is waiting. Names and commands stay in the app.")
+                    case .on: Text("On. You hear when something is waiting, and when a key is used without asking, at most once a minute for each key. Names and commands stay in the app.")
                     case .off: Text("Off. Keep the app open to see requests arrive.")
                     case .blocked: Text("Allow notifications for Secret Agent in this phone’s settings to receive requests.")
                     }

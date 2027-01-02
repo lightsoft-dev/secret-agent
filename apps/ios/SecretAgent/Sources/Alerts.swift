@@ -2,7 +2,7 @@ import SecretAgentKit
 import SwiftUI
 import UserNotifications
 
-/// Request alerts through Apple's push service. An alert says only that something waits;
+/// Request alerts through Apple's push service. An alert says only that something waits or that a key was used without asking;
 /// the app fetches what it is from the hub.
 @MainActor
 final class Alerts: NSObject, ObservableObject {
@@ -18,6 +18,8 @@ final class Alerts: NSObject, ObservableObject {
     private var token: CheckedContinuation<Data, Error>?
     /// Set when an alert is tapped, until the app has shown what waits.
     @Published var tapped = false
+    /// The tapped alert was about a key's use: nothing waits, the journal has the details.
+    fileprivate(set) var tappedUse = false
 
     /// Development builds get their alerts from Apple's sandbox.
     private var sandbox: Bool {
@@ -87,6 +89,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// The banner also shows while the app is open: the screen in front may not be the list of what waits.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await MainActor.run { Alerts.shared.tapped = true }
+        let use = response.notification.request.content.userInfo["type"] as? String == "lease_used"
+        await MainActor.run {
+            Alerts.shared.tappedUse = use
+            Alerts.shared.tapped = true
+        }
     }
 }

@@ -1,5 +1,5 @@
 // Notifications for the native iPhone app, through Apple's push service (APNs).
-// Apple can read these, so they say what kind of thing is waiting and nothing else:
+// Apple can read these, so they say what kind of thing is waiting or happened, and nothing else:
 // no secret, computer, command or address. The app fetches the rest itself.
 
 const te = new TextEncoder();
@@ -9,6 +9,7 @@ const TEXT = {
   request_created: "An agent is asking to use a key.",
   device_pending: "A computer wants to join your vault.",
   deposit_created: "A computer sent a new key to store.",
+  lease_used: "An agent used a key without asking, as you allowed.",
 };
 
 /** The hub's APNs settings from the environment, or null when they are not set up. */
@@ -41,6 +42,8 @@ async function senderToken(apns) {
 
 /** Sends one notification. Returns "gone" when the app no longer has this token. */
 export async function send(device, type, apns) {
+  // Nothing waits for an answer: no sound, one entry that the next use replaces, and still worth showing later.
+  const used = type === "lease_used";
   const origin = apns.origin || (device.sandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com");
   const res = await fetch(`${origin}/3/device/${device.token}`, {
     method: "POST",
@@ -50,9 +53,10 @@ export async function send(device, type, apns) {
       "apns-push-type": "alert",
       "apns-priority": "10",
       // A computer waits five minutes for an answer; later than that there is nothing to open.
-      "apns-expiration": String(Math.floor(Date.now() / 1000) + 300),
+      "apns-expiration": String(Math.floor(Date.now() / 1000) + (used ? 8 * 3600 : 300)),
+      ...(used && { "apns-collapse-id": type }),
     },
-    body: JSON.stringify({ aps: { alert: { title: "Secret Agent", body: TEXT[type] || "Something is waiting for you." }, sound: "default" } }),
+    body: JSON.stringify({ aps: { alert: { title: "Secret Agent", body: TEXT[type] || "Something is waiting for you." }, ...(!used && { sound: "default" }) }, type }),
   });
   if (res.ok) return "sent";
   const reason = (await res.json().catch(() => null))?.reason;

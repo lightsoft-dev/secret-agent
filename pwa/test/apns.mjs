@@ -1,6 +1,6 @@
 // Alerts for the native iPhone app, against a stand-in for Apple's push service. Start a hub first:
 //   cd hub-cf && wrangler dev --port 18871 --var DEV_SHOW_CODES:1 --var APNS_ORIGIN:http://127.0.0.1:18872 \
-//     --var APNS_KEY_ID:TESTKEY --var APNS_TEAM_ID:TESTTEAM --var "APNS_KEY:$(cat test-key.p8)"
+//     --var USE_ALERT_SECS:3 --var APNS_KEY_ID:TESTKEY --var APNS_TEAM_ID:TESTTEAM --var "APNS_KEY:$(cat test-key.p8)"
 //   APNS_TEST_KEY=test-key.p8 HUB_URL=http://127.0.0.1:18871 node pwa/test/apns.mjs     (after `cargo build`)
 // The key is any P-256 key: openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out test-key.p8
 import assert from "node:assert/strict";
@@ -9,6 +9,7 @@ import { createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import * as c from "../crypto.js";
 import { Phone } from "../phone.js";
 
 const HUB = process.env.HUB_URL || "http://127.0.0.1:18871", BIN = join(process.cwd(), "target/debug/secret-agent");
@@ -71,6 +72,41 @@ try {
   await phone.call("POST", "/v1/push/unsubscribe", {});
   await agent(["add", "d", "--modes", "run"], "value-value-4"); await arrives(5);
   console.log("ok  no alerts after the app is removed or alerts are turned off");
+
+  // Uses that nobody was asked about. (The hub's minute of quiet is three seconds here.)
+  await subscribe({ token, sandbox: false });
+  const store = async (name) => {
+    assert.equal((await agent(["add", name, "--modes", "run"], "value-" + name)).code, 0);
+    await phone.storeDeposit((await phone.remote()).deposits.find((d) => d.name === name), { modes: ["run"], hosts: [], maxSecs: 600 });
+  };
+  const run = (name) => agent(["run", "--need", name, "--reason", "r", "--minutes", "5", "--", "echo", "private-command"]);
+  await store("private.one"); await arrives(6);
+  const asked = run("private.one"); await arrives(7);
+  await phone.decide((await phone.remote()).requests.find((r) => r.secret_id === "private.one" && r.status === "pending"), { secs: 300 });
+  assert.equal((await asked).code, 0);
+  await arrives(7); // the approved use itself
+  assert.equal((await run("private.one")).code, 0);
+  sent = await arrives(8);
+  const alert = JSON.parse(sent.body);
+  assert.match(alert.aps.alert.body, /used a key without asking/);
+  assert.deepEqual([alert.type, alert.aps.sound, sent.headers["apns-collapse-id"]], ["lease_used", undefined, "lease_used"]);
+  assert.equal((await run("private.one")).code, 0); await arrives(8);
+  await sleep(4000);
+  assert.equal((await run("private.one")).code, 0); await arrives(9);
+
+  // A key turned on ahead: its first use is already one that nobody was asked about.
+  await store("private.two"); await arrives(10);
+  const remote = await phone.remote(), secret = remote.secrets.find((s) => s.id === "private.two"), ck = await phone.vaultKey(remote);
+  const [[computer, pinned]] = Object.entries(phone.state.computers), at = Math.floor(Date.now() / 1000);
+  const lease = { lease_id: c.randomId(), vault_id: phone.state.vaultLabel, secret_id: secret.id, computer_id: computer, session_id: "", mode: "run", target: "",
+    issued_at: at, expires_at: at + 600, max_uses: null, header: null, ahead: true };
+  const info = "secret-agent/delivery/v1\n" + c.canonicalJson(lease), sealed = await c.hpkeSeal(pinned.enc_pub, info, c.utf8("value-private.two"));
+  const signed = await c.sign(phone.signKey, c.concat(c.utf8(info), c.utf8("\n"), await c.sha256(c.utf8(`${sealed.enc}.${sealed.ct}`))));
+  await phone.call("POST", "/v1/access", { delivery: { lease, sealed, signature: signed } });
+  assert.equal((await run("private.two")).code, 0); await arrives(11);
+  for (const { body } of got) assert.doesNotMatch(body, /private|echo/i);
+  assert.equal((await phone.remote()).requests.filter((r) => r.secret_id === "private.two").length, 0);
+  console.log("ok  a use without asking alerts the phone: once a minute for a key, not for the use just approved");
 } catch (e) {
   failed = true;
   console.error("FAILED", e);
