@@ -14,8 +14,9 @@ there, and the access ends by itself. You see names and policies, never values.
 
 1. `secret-agent ls` lists the secrets: name, allowed modes, longest lease, and hosts. Run it before
    you ask the user for any credential. `secret-agent show NAME` gives one secret in full.
-2. If the command is missing (also try `~/.local/bin/secret-agent`), or it exits with 78 (this
-   computer is not paired), read [references/setup.md](references/setup.md).
+2. If the command is not found, try `~/.local/bin/secret-agent` and, on a Mac,
+   `"/Applications/Secret Agent.app/Contents/MacOS/secret-agent"`. If there is none, or it exits
+   with 78 (this computer is not paired), read [references/setup.md](references/setup.md).
 
 If you have the MCP tools `list_secrets`, `http_request`, `run_command` and `lease_status`, they do
 the same as the commands below, and the same rules apply.
