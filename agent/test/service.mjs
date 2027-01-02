@@ -43,8 +43,9 @@ const asked = async (phone) => {
   }
   throw new Error("no request arrived");
 };
-/** What one line to the daemon gets back, as the account that runs `node`. */
-const talk = `const s=require("net").connect(${JSON.stringify(SOCKET)},()=>s.write('{"op":"status"}\\n'));s.on("data",d=>console.log(String(d)));s.on("error",()=>{});s.on("close",()=>console.log("closed"));setTimeout(()=>process.exit(),3000)`;
+/** What one line to the daemon gets back. In Perl, because every account can
+ *  run the system's, and `node` may be in someone's home. */
+const talk = ["/usr/bin/perl", "-MIO::Socket::UNIX", "-e", `$SIG{PIPE} = "IGNORE"; my $s = IO::Socket::UNIX->new(Peer => "${SOCKET}") or die "no connection: $!"; syswrite $s, qq({"op":"status"}\n); my $r = <$s>; print defined $r ? $r : "closed"`];
 
 let hub, failed = false;
 try {
@@ -84,10 +85,10 @@ try {
 
   // Another account gets no answer, root included.
   for (const other of ["nobody", "root"]) {
-    const said = await exec("sudo", ["-n", "-u", other, process.execPath, "-e", talk]);
+    const said = await exec("sudo", ["-n", "-u", other, ...talk]);
     assert.equal(said.stdout.trim(), "closed", `${other} is not answered: ${said.stderr}`);
   }
-  assert.match((await exec(process.execPath, ["-e", talk])).stdout, /"ok":true/);
+  assert.match((await exec(talk[0], talk.slice(1))).stdout, /"ok":true/);
 
   // A value and an SSH key, through the separate daemon.
   execFileSync("ssh-keygen", ["-q", "-N", "", "-t", "ed25519", "-f", join(dir, "ed")]);
