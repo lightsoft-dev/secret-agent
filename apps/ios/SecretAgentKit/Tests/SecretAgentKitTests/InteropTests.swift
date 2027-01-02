@@ -164,6 +164,19 @@ final class InteropTests: XCTestCase {
         XCTAssertEqual(viaPhone, 0)
     }
 
+    func testRequestsOfOneCommand() {
+        func request(_ id: String, _ key: String, _ batch: String?, _ more: JSON = [:]) -> JSON {
+            var r: JSON = ["id": id, "secret_id": key, "computer": "mac", "session": "s", "target": "make", "reason": "why", "once": true, "secs": 0]
+            r["batch"] = batch
+            return r.merging(more) { $1 }
+        }
+        let rows = { (list: [JSON]) in Phone.together(list).map { $0.map { $0["id"] as? String ?? "" } } }
+        XCTAssertEqual(rows([request("1", "a", "x"), request("2", "b", nil), request("3", "c", "x"), request("4", "d", nil)]), [["1", "3"], ["2"], ["4"]])
+        // Another command, computer or key count under the same mark is shown by itself.
+        XCTAssertEqual(rows([request("1", "a", "x"), request("2", "b", "x", ["target": "rm"]), request("3", "c", "x", ["computer": "other"]),
+                             request("4", "d", "x", ["once": false, "secs": 900]), request("5", "a", "x")]), [["1"], ["2"], ["3"], ["4"], ["5"]])
+    }
+
     func testGroups() throws {
         // A state saved before groups existed still loads.
         let old = Data(#"{"hub":"h","name":"n","vaultLabel":"l","hubVaultId":"v","deviceId":"d","computers":{}}"#.utf8)

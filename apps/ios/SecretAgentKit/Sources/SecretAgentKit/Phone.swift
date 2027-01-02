@@ -433,6 +433,42 @@ public final class Phone {
         return try await grant(request, choice, secret: secret!, ck: try vaultKey(remote))
     }
 
+    /// Requests that one command made together, in their order; any other request is alone.
+    /// Only what is the same in everything but the key goes together, whatever the computer claims.
+    public static func together(_ requests: [JSON]) -> [[JSON]] {
+        var rows: [[JSON]] = [], at: [[String]: Int] = [:]
+        for request in requests {
+            guard let batch = request["batch"] as? String, !batch.isEmpty else { rows.append([request]); continue }
+            let key = [batch] + ["computer", "session", "target", "reason"].map { request[$0] as? String ?? "" }
+                + ["\(request["once"] as? Bool ?? false)", "\((request["secs"] as? NSNumber)?.intValue ?? 0)"]
+            if let i = at[key], !rows[i].contains(where: { $0["secret_id"] as? String == request["secret_id"] as? String }) { rows[i].append(request) } else {
+                at[key] = rows.count
+                rows.append([request])
+            }
+        }
+        return rows
+    }
+
+    /// Answers the requests one command made together, under one unlock. The command needs all of them,
+    /// so every one is checked before any is allowed.
+    public func decideAll(_ requests: [(request: JSON, choice: Choice)]) async throws {
+        let remote = try await remote()
+        let secrets = remote["secrets"] as? [JSON] ?? [], waiting = Set((remote["requests"] as? [JSON] ?? []).compactMap { $0["id"] as? String })
+        var secretOf: [String: JSON] = [:]
+        for (request, _) in requests {
+            let id = request["id"] as? String ?? "", name = request["secret_id"] as? String ?? ""
+            guard waiting.contains(id) else { throw KitError.message("The request for \(name) is no longer waiting.") }
+            let secret = secrets.first { $0["id"] as? String == name }
+            let meta = (secret?["meta"] as? String).flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? JSON }
+            if let why = refusal(request, meta: meta) { throw KitError.message("\(name): \(why)") }
+            secretOf[id] = secret
+        }
+        let ck = try vaultKey(remote, using: encKey.session())
+        for (request, choice) in requests {
+            _ = try await grant(request, choice, secret: secretOf[request["id"] as? String ?? ""]!, ck: ck)
+        }
+    }
+
     /// Signs and sends the lease for a request that policy allows.
     private func grant(_ request: JSON, _ choice: Choice, secret: JSON, ck: Data) async throws -> Int {
         let metaText = secret["meta"] as? String ?? "", secretId = request["secret_id"] as? String ?? ""

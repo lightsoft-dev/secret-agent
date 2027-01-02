@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use secret_agent_client::{now, Hub, HubError};
+use secret_agent_client::{delivery::Pending, now, Hub, HubError};
 use secret_agent_core::{
     encoding::{b64u, canonical_json, random_id, unb64u},
     item,
@@ -52,12 +52,33 @@ fn hub_failure(e: HubError) -> Failure {
     }
 }
 
-/// Takes a request off the waiting list however the wait ends.
-struct Waiting<'a>(&'a Daemon, String);
+/// What a command or a call wants to do with its secrets.
+struct Use<'a> {
+    target: &'a str,
+    session: &'a str,
+    reason: &'a str,
+    secs: Option<u64>,
+}
 
-impl Drop for Waiting<'_> {
+/// A request on the phone. However the wait for it ends, it leaves the waiting
+/// list, and one that nobody decided is taken back.
+struct Asked<'a> {
+    daemon: &'a Daemon,
+    id: String,
+    secret: String,
+    mode: Mode,
+    request: Value,
+    pending: Option<Pending>,
+    deadline: u64,
+    decided: bool,
+}
+
+impl Drop for Asked<'_> {
     fn drop(&mut self) {
-        self.0.waiting.lock().unwrap().retain(|w| w["id"] != self.1.as_str());
+        self.daemon.waiting.lock().unwrap().retain(|w| w["id"] != self.id.as_str());
+        if !self.decided {
+            let _ = self.daemon.hub.post(&format!("/v1/requests/{}/cancel", self.id), &json!({}));
+        }
     }
 }
 
@@ -207,52 +228,122 @@ impl Daemon {
         }
     }
 
+    /// Takes one use of a lease that covers this, if there is one.
+    fn take(&self, secret: &str, mode: Mode, target: &str, session: &str) -> Option<(Vec<u8>, Lease)> {
+        let (mut leases, t) = (self.leases.lock().unwrap(), now());
+        let held = leases.iter_mut().find(|h| {
+            let l = h.active.lease();
+            l.secret_id == secret && l.covers(mode, target, session) && h.active.is_live(t)
+        })?;
+        let value = held.active.use_for(mode, target, t).ok()?.to_vec();
+        Some((value, held.active.lease().clone()))
+    }
+
     /// Returns the secret's value for one use under a lease, asking the phone
     /// for a new lease when none covers this use.
     fn acquire(&self, secret: &str, mode: Mode, target: &str, session: &str, reason: &str, secs: Option<u64>) -> Result<(Vec<u8>, Lease), Failure> {
+        self.acquire_all(&[(secret, mode)], &Use { target, session, reason, secs })?.pop().ok_or((70, "nothing was asked for".to_string()))
+    }
+
+    /// The same for several secrets, in their order. What no lease covers is
+    /// asked for together, so that the phone can answer it in one step.
+    fn acquire_all(&self, wanted: &[(&str, Mode)], what: &Use) -> Result<Vec<(Vec<u8>, Lease)>, Failure> {
         self.sweep();
-        let take = |leases: &mut Vec<Held>| -> Option<(Vec<u8>, Lease)> {
-            let t = now();
-            let held = leases.iter_mut().find(|h| {
-                let l = h.active.lease();
-                l.secret_id == secret && l.covers(mode, target, session) && h.active.is_live(t)
-            })?;
-            let value = held.active.use_for(mode, target, t).ok()?.to_vec();
-            Some((value, held.active.lease().clone()))
-        };
-        if let Some(found) = take(&mut self.leases.lock().unwrap()) {
-            return Ok(found);
-        }
-        // The phone may have opened this key a moment ago.
-        self.sync_access();
-        if let Some(found) = take(&mut self.leases.lock().unwrap()) {
-            return Ok(found);
-        }
-
-        // What the stored policy plainly forbids fails here, without ringing
-        // the phone. (The phone checks again: it does not trust this copy.)
-        if let Some(meta) = self.meta_of(&self.hub.get("/v1/state").map_err(hub_failure)?, secret) {
-            let mode_name = serde_json::to_value(mode).unwrap_or_default();
-            if !meta["modes"].as_array().is_some_and(|m| m.contains(&mode_name)) {
-                return fail(77, format!("{secret}'s policy does not allow {}", mode_name.as_str().unwrap_or("this use")));
+        let take = |&(secret, mode): &(&str, Mode)| self.take(secret, mode, what.target, what.session);
+        let mut found: Vec<Option<(Vec<u8>, Lease)>> = wanted.iter().map(take).collect();
+        if found.iter().any(Option::is_none) {
+            // The phone may have opened these a moment ago.
+            self.sync_access();
+            for (slot, want) in found.iter_mut().zip(wanted) {
+                if slot.is_none() {
+                    *slot = take(want);
+                }
             }
-            // An empty host list is a key with no destination limit.
-            if !matches!(mode, Mode::Run | Mode::Ssh | Mode::Otp) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
-                return fail(77, format!("{secret}'s policy does not allow {target}"));
-            }
-        } else {
-            return fail(66, format!("no secret named {secret}"));
         }
+        let missing: Vec<usize> = (0..wanted.len()).filter(|i| found[*i].is_none()).collect();
+        if !missing.is_empty() {
+            let state = self.hub.get("/v1/state").map_err(hub_failure)?;
+            for &i in &missing {
+                self.allowed(&state, wanted[i].0, wanted[i].1, what.target)?;
+            }
+            let batch = (missing.len() > 1).then(random_id);
+            let mut asked = Vec::new();
+            for &i in &missing {
+                // One that cannot be asked for takes the others back: dropping them cancels them.
+                asked.push((i, self.ask(wanted[i].0, wanted[i].1, what, batch.as_deref())?));
+            }
+            // Each answer is taken up as it comes. Until all are there the leases
+            // stay in the list, where a revocation finds them.
+            let first_failure: Mutex<Option<Failure>> = Mutex::new(None);
+            let (ids, first) = (asked.iter().map(|(_, a)| a.id.clone()).collect::<Vec<_>>(), &first_failure);
+            let direct: Vec<(usize, Option<(Vec<u8>, Lease)>)> = std::thread::scope(|scope| {
+                let waits: Vec<_> = asked
+                    .into_iter()
+                    .map(|(i, asked)| {
+                        let ids = &ids;
+                        scope.spawn(move || match self.settle(asked, what) {
+                            Ok(value) => (i, value),
+                            Err(e) => {
+                                let mut first = first.lock().unwrap();
+                                if first.is_none() {
+                                    *first = Some(e);
+                                    drop(first);
+                                    // The command will not run, so nobody has to answer the rest.
+                                    for id in ids {
+                                        let _ = self.hub.post(&format!("/v1/requests/{id}/cancel"), &json!({}));
+                                    }
+                                }
+                                (i, None)
+                            }
+                        })
+                    })
+                    .collect();
+                waits.into_iter().filter_map(|w| w.join().ok()).collect()
+            });
+            if let Some(e) = first_failure.into_inner().unwrap() {
+                return Err(e);
+            }
+            for (i, value) in direct {
+                found[i] = value;
+            }
+            for &i in &missing {
+                if found[i].is_none() {
+                    found[i] = take(&wanted[i]);
+                }
+            }
+        }
+        found.into_iter().zip(wanted).map(|(f, (secret, _))| f.ok_or_else(|| (70, format!("the access to {secret} ended before it could be used")))).collect()
+    }
 
+    /// What the stored policy plainly forbids fails here, without ringing the
+    /// phone. (The phone checks again: it does not trust this copy.)
+    fn allowed(&self, state: &Value, secret: &str, mode: Mode, target: &str) -> Result<(), Failure> {
+        let Some(meta) = self.meta_of(state, secret) else { return fail(66, format!("no secret named {secret}")) };
+        let mode_name = serde_json::to_value(mode).unwrap_or_default();
+        if !meta["modes"].as_array().is_some_and(|m| m.contains(&mode_name)) {
+            return fail(77, format!("{secret}'s policy does not allow {}", mode_name.as_str().unwrap_or("this use")));
+        }
+        // An empty host list is a key with no destination limit.
+        if !matches!(mode, Mode::Run | Mode::Ssh | Mode::Otp) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
+            return fail(77, format!("{secret}'s policy does not allow {target}"));
+        }
+        Ok(())
+    }
+
+    /// Puts a request on the phone. `batch` is shared by the requests of one command.
+    fn ask(&self, secret: &str, mode: Mode, what: &Use, batch: Option<&str>) -> Result<Asked<'_>, Failure> {
+        let &Use { target, session, reason, secs } = what;
         let deadline = now() + APPROVAL_WAIT_SECS;
         let mut request = json!({
             "secret_id": secret, "mode": mode, "target": target, "reason": reason, "session": session,
             "secs": secs.unwrap_or(0), "once": secs.is_none(),
         });
+        if let Some(batch) = batch {
+            request["batch"] = json!(batch);
+        }
         // A delegated Mac can issue one use only, for this exact local request.
-        let nonce = random_id();
         if self.config.profile.prefix() == "sa1" {
-            request["mac_nonce"] = json!(nonce);
+            request["mac_nonce"] = json!(random_id());
         }
         let pending = self.config.profile
             .start(self.hub.key(), &self.config.device_id, &mut request, deadline)
@@ -260,14 +351,21 @@ impl Daemon {
         let made = self.hub.post("/v1/requests", &request).map_err(hub_failure)?;
         let id = made["id"].as_str().unwrap_or_default().to_string();
         self.waiting.lock().unwrap().push(json!({ "id": id, "reason": reason, "mac_nonce": request["mac_nonce"], "secret": secret, "mode": mode, "target": target, "session": session, "since": now(), "once": secs.is_none(), "secs": secs }));
-        let _clear = Waiting(self, id.clone());
+        Ok(Asked { daemon: self, id, secret: secret.into(), mode, request, pending: Some(pending), deadline, decided: false })
+    }
+
+    /// Waits for the answer to a request. An approved lease goes on the list; only
+    /// a single approval from this Mac comes back directly, with its value.
+    fn settle(&self, mut asked: Asked, what: &Use) -> Result<Option<(Vec<u8>, Lease)>, Failure> {
+        let &Use { target, session, .. } = what;
+        let (id, secret, mode) = (asked.id.clone(), asked.secret.clone(), asked.mode);
         let decided = loop {
             let doc = self.hub.get(&format!("/v1/requests/{id}?wait=25")).map_err(hub_failure)?;
             if doc["status"] != "pending" {
+                asked.decided = true;
                 break doc;
             }
-            if now() >= deadline {
-                let _ = self.hub.post(&format!("/v1/requests/{id}/cancel"), &json!({}));
+            if now() >= asked.deadline {
                 return fail(75, "nobody answered on the phone within 5 minutes");
             }
         };
@@ -285,15 +383,15 @@ impl Daemon {
 
         // Reject an unrelated lease before decrypting. open authenticates these fields.
         let l = &decided["delivery"]["lease"];
-        if l["secret_id"] != secret || l["mode"] != request["mode"] || l["target"] != target || l["session_id"] != session {
+        if l["secret_id"] != secret.as_str() || l["mode"] != asked.request["mode"] || l["target"] != target || l["session_id"] != session {
             return fail(70, "the delivery is for something other than what was asked");
         }
         let approver = if decided["mac_decision"] == true {
             // Ask for the current grant, never accept a signer from the delivery.
             let me = self.hub.get("/v1/me").map_err(hub_failure)?;
             let grant = &me["mac_approval"]["grant"];
-            if me["status"] != "active" || me["admitted"] == false || request["mac_nonce"] != nonce
-                || l["lease_id"] != nonce || l["vault_id"] != grant["vault"] || l["max_uses"] != 1
+            if me["status"] != "active" || me["admitted"] == false || !asked.request["mac_nonce"].is_string()
+                || l["lease_id"] != asked.request["mac_nonce"] || l["vault_id"] != grant["vault"] || l["max_uses"] != 1
                 || !matches!((l["issued_at"].as_u64(), l["expires_at"].as_u64()), (Some(start), Some(end)) if end <= start.saturating_add(60)) {
                 return fail(77, "not a one-use approval for this Mac request");
             }
@@ -301,17 +399,17 @@ impl Daemon {
         } else {
             self.phone_sign.clone()
         };
+        let pending = asked.pending.take().ok_or((70, "this request was already answered".to_string()))?;
         let mut active = pending
             .open(decided["delivery"].clone(), &self.enc, &self.config.device_id, &approver, now())
             .map_err(|e| (70, format!("the delivery was rejected: {e}")))?;
         if decided["mac_decision"] == true {
             // Never let a concurrent matching call take this single approval.
             let value = active.use_for(mode, target, now()).map_err(|_| (77, "Mac approval expired".to_string()))?.to_vec();
-            return Ok((value, active.lease().clone()));
+            return Ok(Some((value, active.lease().clone())));
         }
-        let mut leases = self.leases.lock().unwrap();
-        leases.push(Held { active, pid: session_pid(session) });
-        take(&mut leases).ok_or((70, "the new lease does not cover this use".to_string()))
+        self.leases.lock().unwrap().push(Held { active, pid: session_pid(session) });
+        Ok(None)
     }
 
     // ------------------------------------------------------------ operations
@@ -400,9 +498,10 @@ impl Daemon {
         let mut items = serde_json::Map::new();
         let mut codes: Vec<(&str, Otp)> = Vec::new();
         let mut serving: Option<Serving> = None;
-        for name in names {
-            let mode = mode_of(name)?;
-            let (value, lease) = self.acquire(name, mode, command, session, req["reason"].as_str().unwrap_or(""), req["secs"].as_u64())?;
+        let wanted = names.into_iter().map(|name| Ok((name, mode_of(name)?))).collect::<Result<Vec<_>, Failure>>()?;
+        let what = Use { target: command, session, reason: req["reason"].as_str().unwrap_or(""), secs: req["secs"].as_u64() };
+        let values = self.acquire_all(&wanted, &what)?;
+        for ((name, mode), (value, lease)) in wanted.into_iter().zip(values) {
             let value = zeroize::Zeroizing::new(value);
             let signed = lease.item.as_ref().and_then(|i| i["type"].as_str()).map_or(Ok(Mode::Run), item::mode_of);
             if signed != Ok(mode) {
@@ -412,8 +511,7 @@ impl Daemon {
             let mut item = lease.item.clone().unwrap_or_else(|| json!({}));
             if mode == Mode::Ssh {
                 let key = ssh::Key::new(lease, &value).map_err(|e| (65, e))?;
-                // Listed before the next secret is asked for: a revocation that
-                // comes while the phone is still deciding that one counts here.
+                // Listed at once, so that a revocation from now on counts here.
                 if serving.is_none() {
                     let dir = crate::socket_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
                     let agent = ssh::Agent::start(dir).map_err(|e| (74, format!("cannot start the SSH agent: {e}")))?;
