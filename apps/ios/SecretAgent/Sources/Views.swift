@@ -361,10 +361,11 @@ struct Plate<Content: View>: View {
 struct ActionButton: View {
     @EnvironmentObject var model: AppModel
     let title: String
+    let spoken: String
     let action: () -> Void
     @State private var started = false
 
-    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
+    init(_ title: String, spoken: String? = nil, action: @escaping () -> Void) { self.title = title; self.spoken = spoken ?? title; self.action = action }
 
     var body: some View {
         let running = started && model.busy
@@ -376,7 +377,7 @@ struct ActionButton: View {
                 .overlay { if running { ProgressView().tint(Palette.muted) } }
         }
         .disabled(model.busy)
-        .accessibilityLabel(Text(title))
+        .accessibilityLabel(Text(spoken))
         .accessibilityValue(running ? "In progress" : "")
         .onChange(of: model.busy) { _, busy in if !busy { started = false } }
     }
@@ -890,7 +891,6 @@ struct LeaseEntry: View {
 struct AccessReview: View {
     @EnvironmentObject var model: AppModel
     let id: String
-    @State private var pick: Int? = nil  // nil until chosen; 0 means one use
 
     var body: some View {
         if let request = model.list("requests").first(where: { $0.rowId == id }) { page(request) } else { ReviewEnded() }
@@ -903,7 +903,6 @@ struct AccessReview: View {
         let device = model.list("devices").first { $0.rowId == request.s("computer") }
         let match = device.map { $0.s("status") == "active" && model.phone?.state.computers[$0.rowId] != nil && model.phone?.keyChanged($0) == false } ?? false
         let refusal = !match ? "The computer’s current keys could not be matched to a paired computer." : model.phone?.refusal(request, meta: meta)
-        let chosen = pick ?? GrantDuration.asked(request, maxSecs)
         return ReviewSheet {
             Text(request.s("secret_id")).font(.system(.title, design: .monospaced, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
@@ -918,32 +917,16 @@ struct AccessReview: View {
             if let refusal { Notice(text: refusal) }
         } actions: {
             if refusal == nil {
-                GrantDuration(maxSecs: maxSecs, chosen: chosen) { pick = $0 }
-            }
-            DecisionRow {
-                ActionButton("Refuse access") {
+                GrantButtons(title: "Tap a time to allow", verb: "Grant", maxSecs: maxSecs, asked: GrantDuration.asked(request, maxSecs)) { secs in
                     let request = SendableJSON(request)
-                    model.act(done: "Access refused.", then: .post, feedback: .warning) { _ = try await $0?.decide(request.value, .deny) }
-                }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
-                if refusal == nil {
-                    ActionButton(chosen == 0 ? "Grant one use" : "Grant \(duration(chosen))") {
-                        let request = SendableJSON(request)
-                        model.act(done: "Access granted.", then: .post, feedback: .success) { _ = try await $0?.decide(request.value, chosen == 0 ? .once : .seconds(chosen)) }
-                    }.buttonStyle(SolidButton()).accessibilityIdentifier("grant").id(chosen)
+                    model.act(done: "Access granted.", then: .post, feedback: .success) { _ = try await $0?.decide(request.value, secs == 0 ? .once : .seconds(secs)) }
                 }
             }
+            ActionButton("Refuse access") {
+                let request = SendableJSON(request)
+                model.act(done: "Access refused.", then: .post, feedback: .warning) { _ = try await $0?.decide(request.value, .deny) }
+            }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
         }
-    }
-}
-
-private struct DecisionRow<Content: View>: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ViewBuilder var content: Content
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 10))
-        layout { content }
     }
 }
 
@@ -1005,6 +988,31 @@ struct GrantDuration: View {
         Text("Grant duration · Key limit \(duration(maxSecs))").font(.subheadline.weight(.semibold))
         Choices(options: Self.options(maxSecs), selected: chosen, pick: pick)
         if chosen == 0 { Note("One use expires after \(duration(min(300, maxSecs))).") }
+    }
+}
+
+/// Each time is the decision itself: one tap allows it, and the phone asks for its unlock at once.
+/// The time the agent asked for stands out.
+private struct GrantButtons: View {
+    let title: String, verb: String
+    let maxSecs: Int, asked: Int
+    let grant: (Int) -> Void
+
+    private var buttons: some View {
+        ForEach(GrantDuration.options(maxSecs), id: \.self) { secs in
+            let name = secs == 0 ? "One use" : duration(secs)
+            let button = ActionButton(name, spoken: "\(verb) \(secs == 0 ? "one use" : name)") { grant(secs) }
+                .accessibilityIdentifier(secs == asked ? "grant" : "grant-\(secs)")
+            if secs == asked { button.buttonStyle(SolidButton()) } else { button.buttonStyle(OutlineButton()) }
+        }
+    }
+    var body: some View {
+        Text("\(title) · Key limit \(duration(maxSecs))").font(.subheadline.weight(.semibold))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(spacing: 8) { buttons }
+        }.id(maxSecs)
+        Note("One use expires after \(duration(min(300, maxSecs))).")
     }
 }
 
@@ -1109,9 +1117,14 @@ struct IncomingReview: View {
                     let solid = exists ? SolidButton(fill: Palette.danger, ink: Palette.ground) : SolidButton()
                     if let use {
                         let limit = policy.maxSecs, chosen = pick ?? GrantDuration.asked(use, limit)
-                        if refusal == nil {
+                        if refusal == nil, !exists {
+                            GrantButtons(title: "Tap a time to save and allow", verb: "Save key and allow", maxSecs: limit, asked: GrantDuration.asked(use, limit)) {
+                                store(deposit, granting: use, $0 == 0 ? .once : .seconds($0))
+                            }
+                        } else if refusal == nil {
+                            // Replacing a stored key cannot be undone, so choosing a time does not do it.
                             GrantDuration(maxSecs: limit, chosen: chosen) { pick = $0 }
-                            ActionButton("\(exists ? "Replace" : "Save") key and allow \(chosen == 0 ? "one use" : duration(chosen))") {
+                            ActionButton("Replace key and allow \(chosen == 0 ? "one use" : duration(chosen))") {
                                 store(deposit, granting: use, chosen == 0 ? .once : .seconds(chosen))
                             }.buttonStyle(solid).accessibilityIdentifier("accept-and-grant").id(exists)
                         }
