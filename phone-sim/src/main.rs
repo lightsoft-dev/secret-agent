@@ -36,8 +36,8 @@ const USAGE: &str = "secret-agent-phone: the phone's role, in a terminal
   approve ID [--secs N | --once]   approve a request (default: once)
   deny ID
   open NAME... [--secs N] [--computer ID]
-                                   allow keys ahead of any request (default: 900 s, on
-                                   the only computer); end it with revoke
+                                   allow keys ahead of any request (default: 900 s, at
+                                   most 8 h, on the only computer); end it with revoke
   approve-device ID                after comparing the fingerprint with the computer's
   remove-device ID
   devices
@@ -295,6 +295,9 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
     recipient.grant(phone.hub.key(), &device, lease, &value).map_err(|e| e.to_string())
 }
 
+/// The longest that access opened ahead lasts.
+const MAX_AHEAD_SECS: u64 = 8 * 3600;
+
 /// Opens one key to one computer before any request: a lease for each way its
 /// policy allows, for every agent session there. Returns when it ends.
 fn open_ahead(phone: &Phone, remote: &Value, ck: &VaultKey, name: &str, computer: &str, secs: u64) -> Result<u64, String> {
@@ -306,7 +309,7 @@ fn open_ahead(phone: &Phone, remote: &Value, ck: &VaultKey, name: &str, computer
     let meta: Value = serde_json::from_str(meta_json).map_err(|_| "the secret's policy is unreadable")?;
     let device: EncPublicKey = serde_json::from_value(phone.state["computers"][computer]["enc_pub"].clone()).map_err(|_| "this computer was not approved on this phone")?;
     let issued_at = now();
-    let expires_at = issued_at + secs.min(meta["max_lease_secs"].as_u64().unwrap_or(900)).max(1);
+    let expires_at = issued_at + secs.clamp(1, MAX_AHEAD_SECS);
     for mode in meta["modes"].as_array().into_iter().flatten() {
         let mode: Mode = serde_json::from_value(mode.clone()).map_err(|_| "unknown mode")?;
         let http = mode == Mode::Http;

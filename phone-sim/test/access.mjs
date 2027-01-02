@@ -64,15 +64,15 @@ try {
   await phone(["add", "other", "--hosts", ECHO], "value-of-the-other-key");
 
   // Opened ahead: every agent session on that computer uses it, with no request.
-  await phone(["open", "api", "--computer", ids.a, "--secs", "9999"]);
+  await phone(["open", "api", "--computer", ids.a, "--secs", "99999"]);
   await until("the access arrives", async () => /api\s+run\s+any command/.test(await status("a")));
   for (const session of [`one:${process.pid}`, `two:${process.pid}`]) assert.equal(await asks(() => get("a", "api", session)), false);
   const ran = await agent("a", ["run", "--need", "api", "--reason", "test", "--", "sh", "-c", "echo got ${#API}"]);
   assert.equal(ran.stdout.trim(), "got 20", ran.stderr);
   const left = /lease\s+api\s+http\s+\S+\s+(\d+):/.exec(await status("a"));
-  assert.ok(left && Number(left[1]) <= 10, "never longer than the key's own limit");
+  assert.ok(left && Number(left[1]) >= 479 && Number(left[1]) <= 480, "the chosen time, up to eight hours");
   assert.match(await phone(["log"]), /used\s+api · one:\d+ · GET/, "the record names the session");
-  console.log("ok  a key opened ahead is used without asking, by any session, up to its own limit");
+  console.log("ok  a key opened ahead is used without asking, by any session, for the chosen time");
 
   // Nothing beyond it: another key, another computer, a host outside the policy.
   assert.equal(await asks(() => get("a", "other")), true);

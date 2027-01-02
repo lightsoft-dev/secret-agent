@@ -84,7 +84,7 @@ So:
 - Several secrets in one command: `--need A,B`. Each secret is its own approval, one after another,
   so name only what the command needs.
 - End a lease you no longer need: `secret-agent revoke NAME`.
-- The user can also allow keys ahead of time on the phone. `secret-agent status` shows those as
+- The user can also turn keys on ahead of time on the phone. `secret-agent status` shows those as
   `any agent`. Call as usual: it returns without asking. Don't revoke them, the user set them for
   every agent on this computer, and use them only for what the user asked you to do.
 

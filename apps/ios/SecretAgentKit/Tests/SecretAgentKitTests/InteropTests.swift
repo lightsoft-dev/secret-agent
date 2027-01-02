@@ -164,6 +164,26 @@ final class InteropTests: XCTestCase {
         XCTAssertEqual(viaPhone, 0)
     }
 
+    func testGroups() throws {
+        // A state saved before groups existed still loads.
+        let old = Data(#"{"hub":"h","name":"n","vaultLabel":"l","hubVaultId":"v","deviceId":"d","computers":{}}"#.utf8)
+        var saved: PhoneState?
+        let phone = Phone(state: try JSONDecoder().decode(PhoneState.self, from: old), signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { saved = $0 })
+        XCTAssertEqual(phone.groups, [])
+        var work = KeyGroup(name: "Work", keys: ["a", "b"], computers: ["pc"])
+        let home = KeyGroup(name: "Home", keys: ["b", "c"])
+        phone.save(group: work)
+        phone.save(group: home)
+        XCTAssertEqual(phone.groups.map(\.keys), [["a"], ["b", "c"]], "a key is in one group")
+        phone.setGroup(work.id, of: "c")
+        phone.setGroup(nil, of: "b")
+        XCTAssertEqual(phone.groups.map(\.keys), [["a", "c"], []])
+        work.name = "Deploys"; work.keys = ["c"]
+        phone.save(group: work)
+        phone.deleteGroup(home.id)
+        XCTAssertEqual(saved?.groups, [work])
+    }
+
     func testAgainstTheRealHubAndDaemon() async throws {
         XCTAssertEqual(recoveryText(Data(count: 32)), Array(repeating: "AAAA", count: 13).joined(separator: "-"))
 
@@ -203,7 +223,7 @@ final class InteropTests: XCTestCase {
         let atlas = try XCTUnwrap(pending["id"] as? String)
         let once = CountingEncKey(phone.encKey)
         let counted = Phone(state: phone.state, signKey: phone.signKey, encKey: once, save: { _ in })
-        try await counted.openAhead(["test.api"], on: [atlas], secs: 9999)
+        try await counted.openAhead(["test.api"], on: [atlas], secs: 99_999)
         XCTAssertEqual(once.uses, 1)
         let (c4, open) = await agent(["http", "--secret", "test.api", "--reason", "ahead", "http://\(echo)/v1/ahead"])
         XCTAssertEqual(c4, 0)
@@ -215,7 +235,7 @@ final class InteropTests: XCTestCase {
         XCTAssertEqual(rows.count, 1, "both uses of the key are one row")
         XCTAssertEqual(rows.first?.ids.count, 2)
         XCTAssertEqual(rows.first?.uses, 2)
-        XCTAssertEqual(rows.first.map { $0.expiresAt - $0.issuedAt <= 601 }, true, "never longer than the key's own limit")
+        XCTAssertEqual(rows.first.map { $0.expiresAt - $0.issuedAt == maxAheadSecs }, true, "the chosen time, up to eight hours")
         // Turned on again it replaces the first, and then it is turned off.
         try await phone.openAhead(["test.api"], on: [atlas], secs: 60, replacing: rows)
         rows = grouped(liveLeases(try await phone.events(after: 0)))

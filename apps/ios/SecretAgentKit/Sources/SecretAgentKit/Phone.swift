@@ -18,6 +18,9 @@ public struct PhoneState: Codable, Equatable {
     public var hubVaultId: String
     public var deviceId: String
     public var computers: [String: Computer] = [:]
+    /// Kept on this phone only: the hub does not learn them and cannot put a key in one.
+    /// Optional, so a state saved before groups existed still loads.
+    public var groups: [KeyGroup]?
 
     public struct Computer: Codable, Equatable {
         public var name: String
@@ -25,6 +28,18 @@ public struct PhoneState: Codable, Equatable {
         public var signPub: String
     }
 }
+
+/// Keys that are turned on together for some hours, and the computers that get them.
+public struct KeyGroup: Codable, Equatable, Identifiable, Sendable {
+    public var id: String, name: String
+    public var keys: [String], computers: [String]
+    public init(id: String = randomId(), name: String, keys: [String] = [], computers: [String] = []) {
+        self.id = id; self.name = name; self.keys = keys; self.computers = computers
+    }
+}
+
+/// The longest that access opened ahead lasts.
+public let maxAheadSecs = 8 * 3600
 
 /// What a computer's pairing code carries.
 public struct PairCode: Equatable, Sendable {
@@ -235,6 +250,7 @@ public final class Phone {
     public func removeDevice(_ id: String) async throws {
         _ = try await call("POST", "/v1/devices/\(id)/remove", [:])
         state.computers[id] = nil
+        for i in (state.groups ?? []).indices { state.groups?[i].computers.removeAll { $0 == id } }
         save(state)
         try? await revoke(["all": true])
     }
@@ -280,6 +296,36 @@ public final class Phone {
     public func deleteSecret(_ name: String) async throws {
         _ = try await call("POST", "/v1/secrets/\(name)/delete", [:])
         try? await revoke(["secret_id": name])
+        // A new key that takes this name later does not join the group by itself.
+        setGroup(nil, of: name)
+    }
+
+    // MARK: groups
+
+    public var groups: [KeyGroup] { state.groups ?? [] }
+
+    /// Adds or replaces a group. A key is in one group at most, so its keys leave any other.
+    public func save(group: KeyGroup) {
+        var all = groups
+        for i in all.indices { all[i].keys.removeAll { group.keys.contains($0) } }
+        if let i = all.firstIndex(where: { $0.id == group.id }) { all[i] = group } else { all.append(group) }
+        state.groups = all
+        save(state)
+    }
+
+    public func setGroup(_ id: String?, of key: String) {
+        var all = groups
+        for i in all.indices {
+            all[i].keys.removeAll { $0 == key }
+            if all[i].id == id { all[i].keys.append(key) }
+        }
+        state.groups = all
+        save(state)
+    }
+
+    public func deleteGroup(_ id: String) {
+        state.groups = groups.filter { $0.id != id }
+        save(state)
     }
 
     /// A key a computer sealed for this phone.
@@ -409,7 +455,8 @@ public final class Phone {
 
 extension Phone {
     /// Opens keys to computers before any request, under one device unlock. Every agent there can
-    /// then use them for what each key's policy allows, never longer than the key's own limit.
+    /// then use them for what each key's policy allows. The time is the owner's own choice here, not
+    /// an agent's wish, so the key's usual limit does not shorten it.
     /// Access in `current` to the same key on the same computer is replaced.
     public func openAhead(_ names: [String], on computers: [String], secs: Int, replacing current: [LiveLease] = []) async throws {
         let remote = try await remote()
@@ -423,7 +470,6 @@ extension Phone {
                   let meta = (try? JSONSerialization.jsonObject(with: Data(metaText.utf8))) as? JSON, meta["name"] as? String == name else {
                 throw KitError.message("\(name) does not open: its policy was changed outside this phone.")
             }
-            let limit = (meta["max_lease_secs"] as? NSNumber)?.intValue ?? 900
             for computer in computers {
                 guard let pinned = state.computers[computer] else { throw KitError.message("This computer was not approved on this phone.") }
                 for mode in meta["modes"] as? [String] ?? [] where ["http", "run", "ssh"].contains(mode) {
@@ -431,7 +477,7 @@ extension Phone {
                     var lease: JSON = [
                         "lease_id": randomId(), "vault_id": state.vaultLabel, "secret_id": name, "computer_id": computer,
                         "session_id": "", "mode": mode, "target": "", "ahead": true,
-                        "issued_at": issued, "expires_at": issued + max(1, min(secs, limit)), "max_uses": NSNull(), "header": NSNull(),
+                        "issued_at": issued, "expires_at": issued + max(1, min(secs, maxAheadSecs)), "max_uses": NSNull(), "header": NSNull(),
                     ]
                     if mode == "http" {
                         lease["header"] = meta["header"] as? String ?? "Authorization: Bearer {}"

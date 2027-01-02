@@ -93,7 +93,7 @@ A phone can open a stored key to one computer before anything asks for it. The d
 
 - `ahead` is `true`, and `target` and `session_id` are empty. Other leases leave `ahead` out, so their bytes do not change, and a daemon that does not know the field rejects the signature.
 - In `http` mode `hosts` is the policy's host list, as the phone authenticated it. An empty list means any host. A missing list allows none.
-- `max_uses` is null. `expires_at` is never later than the key's `max_lease_secs` allows.
+- `max_uses` is null. The phone's owner picks the time, at most 8 hours. `max_lease_secs` limits what a request can be given and does not shorten it.
 
 Such a lease covers every agent session on that computer: in `http` mode any request to one of its `hosts`, in `run` and `ssh` mode any command. A key with more than one mode gets one lease for each.
 

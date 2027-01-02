@@ -7,7 +7,7 @@ extension SecretAgentKit.Phone: @unchecked Swift.Sendable {}
 /// The current route owns the entire stack, including where a native back gesture returns.
 enum Route: Hashable {
     case post, access(String), pairing(String, fromRoster: Bool = false), incoming(String)
-    case ahead, keys, newKey, roster, invite(String), journal, settings
+    case group(String, adding: String? = nil), keys, newKey, roster, invite(String), journal, settings
     case scan(fromHome: Bool = false), scanned(PairCode, fromHome: Bool = false), macApproval(MacApprovalCode, fromHome: Bool = false)
 
     var path: [Route] {
@@ -26,7 +26,7 @@ enum Route: Hashable {
         case .access: return "Access request"
         case .pairing: return "Compare fingerprints"
         case .incoming: return "Incoming key"
-        case .ahead: return "Allow keys ahead"
+        case .group: return "Key group"
         case .keys: return "Key inventory"
         case .newKey: return "New vault key"
         case .roster: return "Device roster"
@@ -46,6 +46,7 @@ enum Route: Hashable {
         case .access(let id), .pairing(let id, _), .incoming(let id): hasher.combine(id)
         case .scanned(let code, _): hasher.combine(code.code)
         case .macApproval(let code, _): hasher.combine(code.computer)
+        case .group(let id, let key): hasher.combine(id); hasher.combine(key)
         default: break
         }
     }
@@ -147,7 +148,7 @@ final class AppModel: ObservableObject {
         if let i = args.firstIndex(of: "-open"), args.count > i + 1 {
             switch args[i + 1] {
             case "review": if let next = queue.first { route = next.route }
-            case "ahead": route = .ahead
+            case "group": route = .group("")
             case "keys": route = .keys
             case "roster": route = .roster
             case "scan": route = .scan()
@@ -189,6 +190,12 @@ final class AppModel: ObservableObject {
             guard page.count >= 500, let last = page.last else { return new }
             after = sequence(last)
         }
+    }
+
+    func changeGroups(_ change: (Phone) -> Void) {
+        guard let phone else { return }
+        objectWillChange.send()
+        change(phone)
     }
 
     /// The computers that can be given access: paired here, active, and with the keys pinned here.
@@ -277,7 +284,6 @@ final class AppModel: ObservableObject {
 
     private func forgetVault() {
         Alerts.shared.forget()
-        AheadView.forget()
         phone = nil
         remote = nil
         connectionProblem = nil
