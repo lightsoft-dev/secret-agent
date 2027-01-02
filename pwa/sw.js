@@ -17,14 +17,15 @@ self.addEventListener("fetch", (e) => {
   }).catch(() => caches.match(e.request)));
 });
 
-// A notification from the hub: something is waiting for a decision. The
+// A notification from the hub: something is waiting for a decision, or a key was used without asking. The
 // hub's message was encrypted for this browser; the push service could not read it.
 self.addEventListener("push", (e) => {
   let message = {};
   try { message = e.data.json(); } catch { /* an empty push still means "open the app" */ }
   e.waitUntil(self.registration.showNotification(message.title || "secret-agent", {
     body: message.body || "Something is waiting for you.",
-    tag: message.type || "secret-agent",
+    tag: message.tag || message.type || "secret-agent",
+    silent: message.type === "lease_used",
     icon: "icon-192.png",
     badge: "icon-192.png",
   }));
