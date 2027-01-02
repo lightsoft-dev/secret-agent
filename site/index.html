@@ -333,17 +333,17 @@ secret-agent-hub admit ID --db hub.db</pre>
       <div class="part-head split">
         <div>
           <p class="legend">For coding agents</p>
-          <h2 id="agent-title">Connect your agent over MCP.</h2>
+          <h2 id="agent-title">Teach your agent to ask.</h2>
         </div>
-        <p>The command line tool is also an MCP server. Add it to your agent once it is paired. If your agent does not find the command, give it the full path: the installer puts it in <code>~/.local/bin</code> (in a JSON file, write out your home folder instead of <code>~</code>).</p>
+        <p>Install the skill once. Your agent then looks in the vault by itself, asks your phone for what a task needs, and bundles calls so that you approve as rarely as possible. An agent that cannot run commands can use the same tool as an MCP server. If it does not find the command, give it the full path: the installer puts it in <code>~/.local/bin</code> (in a JSON file, write out your home folder instead of <code>~</code>).</p>
       </div>
       <div class="grid2">
         <div>
-          <h3>Claude Code</h3>
-<pre>claude mcp add secret-agent -- secret-agent mcp</pre>
+          <h3>Skill: Claude Code, Codex, Cursor and others</h3>
+<pre>npx skills add lightsoft-dev/secret-agent -g</pre>
         </div>
         <div>
-          <h3>Other MCP clients</h3>
+          <h3>MCP</h3>
 <pre>{
   "mcpServers": {
     "secret-agent": {
@@ -354,7 +354,7 @@ secret-agent-hub admit ID --db hub.db</pre>
 }</pre>
         </div>
       </div>
-      <p class="tools">Tools it offers: <code>list_secrets</code> (names, modes and hosts, never values), <code>http_request</code>, <code>run_command</code> and <code>lease_status</code>.</p>
+      <p class="tools">The skill is <a href="https://github.com/lightsoft-dev/secret-agent/blob/main/skills/secret-agent/SKILL.md">one text file you can read first</a>. MCP in Claude Code: <code>claude mcp add secret-agent -- secret-agent mcp</code>. Tools the MCP server offers: <code>list_secrets</code> (names, modes and hosts, never values), <code>http_request</code>, <code>run_command</code> and <code>lease_status</code>.</p>
     </div>
   </section>
 </main>
