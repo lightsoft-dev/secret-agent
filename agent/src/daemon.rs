@@ -13,7 +13,7 @@ use std::{
     },
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
@@ -29,7 +29,7 @@ use secret_agent_core::{
 };
 use serde_json::{json, Value};
 
-use crate::{ssh, Config};
+use crate::{enroll, service, ssh, Config};
 
 /// How long a request waits for the phone.
 const APPROVAL_WAIT_SECS: u64 = 300;
@@ -497,6 +497,7 @@ impl Daemon {
             "device_id": self.config.device_id,
             "hub": self.config.hub,
             "fingerprint": secret_agent_core::keys::fingerprint(&self.hub.key().public(), &self.enc.public()),
+            "separate_account": service::is_daemon(),
             "mac_supported": self.config.profile.prefix() == "sa1" && me.as_ref().is_ok_and(|d| d["mac_supported"] == true),
             "mac_signer": me.as_ref().ok().and_then(|doc| self.mac_signer(&doc["mac_approval"]).ok()),
             "enrollment": match &me { Ok(doc) if doc["status"] == "active" && doc["admitted"] == false => json!("waiting for the hub's host"), Ok(doc) => doc["status"].clone(), Err(HubError::Unreachable(_)) => json!("hub unreachable"), Err(_) => json!("not enrolled") },
@@ -621,14 +622,45 @@ fn lease_summary(lease: &Lease, live: Option<(u32, u64)>) -> Value {
     v
 }
 
-fn serve(daemon: &Arc<Daemon>, stream: UnixStream) {
+/// Enrolls this computer from inside the daemon, so that its key is never in
+/// a process of the user's. Pairing answers twice: the code, then the result.
+fn enroll(slot: &Slot, stream: &UnixStream, req: &Value) -> Result<Value, Failure> {
+    let text = |k: &str| req[k].as_str().unwrap_or_default();
+    let reply = if req["op"] == "join" {
+        json!({ "fingerprint": enroll::join(text("invite"), text("name"))? })
+    } else {
+        let pairing = enroll::Pairing::start(text("hub"), text("name"))?;
+        let _ = (&*stream).write_all(format!("{}\n", json!({ "ok": true, "code": pairing.code() })).as_bytes());
+        // The caller hangs up to cancel.
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+        let phone = pairing.finish(|| !matches!((&*stream).read(&mut [0u8; 1]), Ok(0)))?;
+        json!({ "phone_name": phone })
+    };
+    let daemon = Daemon::start(crate::read_config()?)?;
+    let _ = slot.set(daemon);
+    Ok(reply)
+}
+
+/// The daemon, once this computer is enrolled.
+type Slot = Arc<OnceLock<Arc<Daemon>>>;
+
+fn serve(slot: &Slot, stream: UnixStream) {
     let mut line = String::new();
     if BufReader::new(&stream).read_line(&mut line).unwrap_or(0) == 0 {
         return;
     }
     let mut serving = None;
+    let mut answer = |req: &Value| match (slot.get(), req["op"].as_str()) {
+        (_, Some("pair" | "join")) if service::is_daemon() => enroll(slot, &stream, req),
+        (None, _) => fail(78, "this computer is not enrolled: run `secret-agent pair`"),
+        (Some(daemon), Some("acquire")) => daemon.op_acquire(req).map(|(v, s)| {
+            serving = s;
+            v
+        }),
+        (Some(daemon), _) => daemon.handle(req),
+    };
     let reply = match serde_json::from_str::<Value>(&line) {
-        Ok(req) => match if req["op"] == "acquire" { daemon.op_acquire(&req).map(|(v, s)| { serving = s; v }) } else { daemon.handle(&req) } {
+        Ok(req) => match answer(&req) {
             Ok(mut v) => {
                 v["ok"] = json!(true);
                 v
@@ -646,44 +678,54 @@ fn serve(daemon: &Arc<Daemon>, stream: UnixStream) {
     }
 }
 
-pub fn run(config: Config) -> ! {
-    let key = |b: &str| unb64u(b).unwrap_or_default();
-    let (Ok(sign), Ok(enc)) = (SignKeyPair::from_private_bytes(&key(&config.sign_priv)), EncKeyPair::from_private_bytes(&key(&config.enc_priv))) else {
-        crate::die(78, "device.json is damaged");
-    };
+impl Daemon {
+    fn start(config: Config) -> Result<Arc<Self>, Failure> {
+        let key = |b: &str| unb64u(b).unwrap_or_default();
+        let (Ok(sign), Ok(enc)) = (SignKeyPair::from_private_bytes(&key(&config.sign_priv)), EncKeyPair::from_private_bytes(&key(&config.enc_priv))) else {
+            return fail(78, "device.json is damaged");
+        };
+        let daemon = Arc::new(Self {
+            hub: Hub::new(&config.hub, &config.device_id, sign),
+            enc,
+            phone_sign: SignPublicKey(config.phone_sign_pub.clone()),
+            phone_enc: EncPublicKey(config.phone_enc_pub.clone()),
+            leases: Mutex::new(Vec::new()),
+            waiting: Mutex::new(Vec::new()),
+            sent: Mutex::new(HashMap::new()),
+            agents: Mutex::new(Vec::new()),
+            revocations: AtomicU64::new(0),
+            closed: Mutex::new(HashSet::new()),
+            config,
+        });
+        eprintln!("secret-agent: daemon for {} is running", daemon.config.name);
+        let follower = daemon.clone();
+        std::thread::spawn(move || follower.follow_events());
+        let sweeper = daemon.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(2));
+            sweeper.sweep();
+        });
+        Ok(daemon)
+    }
+}
+
+/// Only the daemon with an account of its own runs before this computer is enrolled.
+pub fn run() -> ! {
+    let slot: Slot = Arc::new(OnceLock::new());
     let socket = crate::socket_path();
     if UnixStream::connect(&socket).is_ok() {
         crate::die(73, "a daemon is already running");
     }
+    if !service::is_daemon() || crate::home().join("device.json").exists() {
+        let daemon = crate::read_config().and_then(Daemon::start).unwrap_or_else(|(code, e)| crate::die(code, e));
+        let _ = slot.set(daemon);
+    }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).unwrap_or_else(|e| crate::die(74, format!("cannot listen on {}: {e}", socket.display())));
-    let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
-
-    let daemon = Arc::new(Daemon {
-        hub: Hub::new(&config.hub, &config.device_id, sign),
-        enc,
-        phone_sign: SignPublicKey(config.phone_sign_pub.clone()),
-        phone_enc: EncPublicKey(config.phone_enc_pub.clone()),
-        leases: Mutex::new(Vec::new()),
-        waiting: Mutex::new(Vec::new()),
-        sent: Mutex::new(HashMap::new()),
-        agents: Mutex::new(Vec::new()),
-        revocations: AtomicU64::new(0),
-        closed: Mutex::new(HashSet::new()),
-        config,
-    });
-    eprintln!("secret-agent: daemon for {} is running", daemon.config.name);
-
-    let follower = daemon.clone();
-    std::thread::spawn(move || follower.follow_events());
-    let sweeper = daemon.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
-        sweeper.sweep();
-    });
-    for stream in listener.incoming().flatten() {
-        let daemon = daemon.clone();
-        std::thread::spawn(move || serve(&daemon, stream));
+    let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(service::socket_mode()));
+    for stream in listener.incoming().flatten().filter(service::answers) {
+        let slot = slot.clone();
+        std::thread::spawn(move || serve(&slot, stream));
     }
     std::process::exit(0)
 }

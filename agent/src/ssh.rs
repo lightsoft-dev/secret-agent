@@ -173,7 +173,7 @@ impl Agent {
         // Short, so that it fits in a socket address.
         let path = dir.join(format!("s{}", &random_id()[..12]));
         let listener = UnixListener::bind(&path)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(crate::service::socket_mode()))?;
         let agent = Arc::new(Self { path, keys: Mutex::new(Vec::new()), closed: AtomicBool::new(false) });
         let serving = agent.clone();
         std::thread::spawn(move || {
@@ -182,6 +182,9 @@ impl Agent {
                     break;
                 }
                 let Ok(stream) = stream else { continue };
+                if !crate::service::answers(&stream) {
+                    continue;
+                }
                 let agent = serving.clone();
                 std::thread::spawn(move || agent.serve(stream));
             }

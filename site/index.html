@@ -241,7 +241,7 @@
           <h3><span class="serial">Does not hold yet</span></h3>
           <ul class="holds no">
             <li><b>The browser, not the phone’s secure chip, protects the phone app’s device key.</b> And the app is only as trustworthy as whoever serves it: on secret-agent.dev, that is the hub. Native apps will close both gaps.</li>
-            <li><b>The daemon runs as your user,</b> so an agent running as you can read its key file. A separate service account is planned.</li>
+            <li><b>The daemon runs as your user by default,</b> so an agent running as you can read its key file. <code>sudo secret-agent service install</code> gives the daemon an account of its own and closes that gap.</li>
             <li><b>The hub sees secret names and policy in plaintext.</b> Values stay encrypted. The self-hosted hub speaks plain HTTP: put it behind HTTPS.</li>
             <li><b>Testing is still thin.</b> The phone app has been tested in Chrome, not yet on a real phone. The computer side has not been tested on Linux yet.</li>
           </ul>

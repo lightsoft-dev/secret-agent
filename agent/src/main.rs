@@ -1,8 +1,10 @@
 //! secret-agent: the computer side.
 
 mod daemon;
+mod enroll;
 mod handoff;
 mod mcp;
+mod service;
 mod ssh;
 
 use std::{
@@ -14,11 +16,10 @@ use std::{
     time::Duration,
 };
 
-use secret_agent_client::{delivery::Profile, Hub};
+use secret_agent_client::delivery::Profile;
 use secret_agent_core::{
     encoding::{b64u, unb64u},
     item,
-    keys::{fingerprint, EncKeyPair, SignKeyPair},
 };
 use serde_json::{json, Value};
 
@@ -58,6 +59,9 @@ const USAGE: &str = "secret-agent: use secrets that you approve on your phone
   secret-agent revoke [NAME]               end leases now (all of them, or one secret's)
   secret-agent mcp                         MCP server on stdio, for agents
   secret-agent daemon                      run the daemon in the foreground
+  sudo secret-agent service install        run the daemon as an account of its own, so that
+                                           programs running as you cannot read its key
+  sudo secret-agent service uninstall      remove it, its account and this computer's key
 
 Without --minutes a request asks for a single use. A lease belongs to the agent session that
 asked for it and ends with it.
@@ -71,6 +75,9 @@ pub fn die(code: i32, message: impl AsRef<str>) -> ! {
 }
 
 pub fn home() -> PathBuf {
+    if service::is_daemon() {
+        return service::state_dir();
+    }
     match std::env::var_os("SECRET_AGENT_HOME") {
         Some(dir) => PathBuf::from(dir),
         None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".secret-agent"),
@@ -80,6 +87,9 @@ pub fn home() -> PathBuf {
 /// The daemon's socket. Unix socket paths are short (104 bytes on macOS), so
 /// a long home directory gets a private directory under /tmp instead.
 pub fn socket_path() -> PathBuf {
+    if service::in_use() {
+        return service::socket();
+    }
     let direct = home().join("agent.sock");
     if direct.as_os_str().len() < 100 {
         return direct;
@@ -102,16 +112,16 @@ pub struct Config {
     pub phone_enc_pub: String,
 }
 
-fn load_config() -> Config {
-    let text = fs::read_to_string(home().join("device.json")).unwrap_or_else(|_| die(78, "this computer is not enrolled: run `secret-agent pair`"));
-    let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| die(78, "device.json is damaged"));
+pub fn read_config() -> Result<Config, (i32, String)> {
+    let text = fs::read_to_string(home().join("device.json")).map_err(|_| (78, "this computer is not enrolled: run `secret-agent pair`".to_string()))?;
+    let v: Value = serde_json::from_str(&text).map_err(|_| (78, "device.json is damaged".to_string()))?;
     let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-    let profile = Profile::load(&v).unwrap_or_else(|e| die(78, e.to_string()));
-    Config {
+    let profile = Profile::load(&v).map_err(|e| (78, e.to_string()))?;
+    Ok(Config {
         profile, hub: s("hub"), device_id: s("device_id"), name: s("name"),
         sign_priv: s("sign_priv"), enc_priv: s("enc_priv"),
         phone_sign_pub: s("phone_sign_pub"), phone_enc_pub: s("phone_enc_pub"),
-    }
+    })
 }
 
 struct Args(Vec<String>);
@@ -174,39 +184,51 @@ pub fn call_daemon(request: &Value) -> Result<Value, (i32, String)> {
 /// The same, and returns the connection: an SSH agent that the reply names
 /// runs for as long as it stays open.
 fn call_daemon_held(request: &Value) -> Result<(Value, UnixStream), (i32, String)> {
-    let socket = socket_path();
-    let stream = match UnixStream::connect(&socket) {
-        Ok(s) => s,
-        Err(_) => {
-            load_config();
-            let log = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(home().join("daemon.log")).map_err(|e| (74, e.to_string()))?;
-            let exe = std::env::current_exe().map_err(|e| (74, e.to_string()))?;
-            Command::new(exe)
-                .arg("daemon")
-                .stdin(Stdio::null())
-                .stdout(log.try_clone().map_err(|e| (74, e.to_string()))?)
-                .stderr(log)
-                .spawn()
-                .map_err(|e| (74, format!("cannot start the daemon: {e}")))?;
-            let mut tries = 0;
-            loop {
-                std::thread::sleep(Duration::from_millis(100));
-                match UnixStream::connect(&socket) {
-                    Ok(s) => break s,
-                    Err(_) if tries < 50 => tries += 1,
-                    Err(e) => return Err((69, format!("the daemon did not start: {e}"))),
-                }
-            }
-        }
-    };
+    let stream = connect()?;
     (&stream).write_all(format!("{request}\n").as_bytes()).map_err(|e| (69, e.to_string()))?;
+    let reply = read_reply(&mut BufReader::new(&stream))?;
+    Ok((reply, stream))
+}
+
+fn read_reply(from: &mut impl BufRead) -> Result<Value, (i32, String)> {
     let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line).map_err(|e| (69, e.to_string()))?;
+    from.read_line(&mut line).map_err(|e| (69, e.to_string()))?;
     let reply: Value = serde_json::from_str(&line).map_err(|_| (69, "the daemon stopped answering".to_string()))?;
     if reply["ok"] == true {
-        Ok((reply, stream))
+        Ok(reply)
     } else {
         Err((reply["code"].as_i64().unwrap_or(70) as i32, reply["error"].as_str().unwrap_or("failed").to_string()))
+    }
+}
+
+fn connect() -> Result<UnixStream, (i32, String)> {
+    let socket = socket_path();
+    if let Ok(stream) = UnixStream::connect(&socket) {
+        return Ok(stream);
+    }
+    // The system starts the daemon that has its own account; nothing else may stand in for it.
+    let separate = service::in_use();
+    if !separate {
+        read_config()?;
+        let log = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(home().join("daemon.log")).map_err(|e| (74, e.to_string()))?;
+        let exe = std::env::current_exe().map_err(|e| (74, e.to_string()))?;
+        Command::new(exe)
+            .arg("daemon")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(|e| (74, e.to_string()))?)
+            .stderr(log)
+            .spawn()
+            .map_err(|e| (74, format!("cannot start the daemon: {e}")))?;
+    }
+    let mut tries = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        match UnixStream::connect(&socket) {
+            Ok(stream) => return Ok(stream),
+            Err(_) if tries < 60 => tries += 1,
+            Err(e) if separate => return Err((69, format!("the daemon is not running ({e}): sudo secret-agent service install"))),
+            Err(e) => return Err((69, format!("the daemon did not start: {e}"))),
+        }
     }
 }
 
@@ -331,104 +353,60 @@ pub fn run_with_secrets(names: &[String], argv: &[String], reason: &str, secs: O
     Ok(status.ok().and_then(|s| s.code()).unwrap_or(1))
 }
 
-fn join(mut args: Args) {
-    let name = args.option("--name").unwrap_or_else(|| {
+fn computer_name(args: &mut Args) -> String {
+    args.option("--name").unwrap_or_else(|| {
         let out = Command::new("hostname").arg("-s").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
         out.filter(|s| !s.is_empty()).unwrap_or_else(|| "computer".into())
-    });
-    let invite = args.0.first().cloned().unwrap_or_else(|| die(64, "join needs the invite from the phone"));
-    let (prefix, body) = invite.split_once('.').unwrap_or_else(|| die(65, "that is not an invite"));
-    let decoded = unb64u(body).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_else(|| die(65, "that is not an invite"));
-    let hub_url = decoded["hub"].as_str().unwrap_or_default();
-    let profile = Profile::parse(prefix, hub_url).unwrap_or_else(|e| die(65, e.to_string()));
-    let path = home().join("device.json");
-    if path.exists() {
-        die(73, format!("this computer is already enrolled ({}). Remove that file to enroll again.", path.display()));
-    }
-    let (sign, enc) = (SignKeyPair::generate(), EncKeyPair::generate());
-    let hub = Hub::new(hub_url, "self", SignKeyPair::from_private_bytes(&sign.to_private_bytes()).unwrap());
-    let made = hub
-        .post("/v1/join", &json!({ "vault_id": decoded["vault_id"], "name": name, "sign_pub": sign.public(), "enc_pub": enc.public() }))
-        .unwrap_or_else(|e| die(69, e.to_string()));
-    fs::create_dir_all(home()).ok();
-    fs::set_permissions(home(), fs::Permissions::from_mode(0o700)).ok();
-    let mut state = json!({
-        "hub": hub_url, "device_id": made["device_id"], "name": name,
-        "sign_priv": b64u(&sign.to_private_bytes()), "enc_priv": b64u(&enc.to_private_bytes()),
-        // Pinned from the invite, which came from the phone and not from the hub.
-        "phone_sign_pub": decoded["phone_sign_pub"], "phone_enc_pub": decoded["phone_enc_pub"],
-    });
-    profile.store(&mut state);
-    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap_or_else(|e| die(74, e.to_string()));
-    f.write_all(serde_json::to_string_pretty(&state).unwrap().as_bytes()).unwrap();
-    println!("{name} asked to join the vault.\n\n  fingerprint  {}\n\nApprove it on the phone after checking that the phone shows the same fingerprint.", fingerprint(&sign.public(), &enc.public()));
+    })
 }
 
-/// Pairing by scan: this computer shows a code, the phone app scans it. The
-/// code carries this computer's public keys, so the phone needs no
-/// fingerprint comparison; what the phone sends back is sealed to those keys.
-fn pair(mut args: Args) {
-    use secret_agent_core::{encoding::pair_rendezvous, seal::{hpke_open, Sealed}};
-    let name = args.option("--name").unwrap_or_else(|| {
-        let out = Command::new("hostname").arg("-s").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-        out.filter(|s| !s.is_empty()).unwrap_or_else(|| "computer".into())
-    });
-    let hub_url = args.option("--hub").unwrap_or_else(|| "https://secret-agent.dev".into()).trim_end_matches('/').to_string();
-    let code_only = args.flag("--code-only");
-    let path = home().join("device.json");
-    if path.exists() {
-        die(73, format!("this computer is already enrolled ({}). Remove that file to enroll again.", path.display()));
-    }
-    let (sign, enc) = (SignKeyPair::generate(), EncKeyPair::generate());
-    let secret = {
-        let mut f = fs::File::open("/dev/urandom").unwrap_or_else(|e| die(74, e.to_string()));
-        let mut b = [0u8; 16];
-        f.read_exact(&mut b).unwrap_or_else(|e| die(74, e.to_string()));
-        b64u(&b)
-    };
-    let code = format!("sa2.{}", b64u(json!({ "hub": hub_url, "name": name, "sign_pub": sign.public(), "enc_pub": enc.public(), "code": secret }).to_string().as_bytes()));
-    if code_only {
-        // For the desktop app, which draws the code itself.
-        println!("{code}");
+fn join(mut args: Args) {
+    let name = computer_name(&mut args);
+    let invite = args.0.first().cloned().unwrap_or_else(|| die(64, "join needs the invite from the phone"));
+    let joined = if service::in_use() {
+        call_daemon(&json!({ "op": "join", "invite": invite, "name": name })).map(|r| r["fingerprint"].as_str().unwrap_or_default().to_string())
     } else {
-        let qr = qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::L).unwrap_or_else(|e| die(70, e.to_string()));
-        println!("{}", qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build());
-        println!("Scan this with the phone app: Device roster, then Scan a computer.");
-        println!("No camera? Paste this there instead:\n\n{code}\n");
-        println!("Waiting for the phone (10 minutes)…");
-    }
-    use std::io::Write as _;
-    std::io::stdout().flush().ok();
-
-    let url = format!("{hub_url}/v1/pair/{}", pair_rendezvous(&secret));
-    let started = std::time::Instant::now();
-    let reply = loop {
-        if started.elapsed().as_secs() > 600 {
-            die(75, "no phone scanned the code in 10 minutes");
-        }
-        match ureq::get(&url).timeout(std::time::Duration::from_secs(15)).call().ok().and_then(|r| r.into_string().ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-            Some(v) if v["sealed"].is_object() => break v["sealed"].clone(),
-            _ => std::thread::sleep(std::time::Duration::from_millis(1500)),
-        }
+        enroll::join(&invite, &name)
     };
-    let sealed: Sealed = serde_json::from_value(reply).unwrap_or_else(|_| die(65, "the hub sent something that is not a pairing reply"));
-    let opened = hpke_open(&enc, b"secret-agent/pair/v1", b"", &sealed).unwrap_or_else(|_| die(65, "the pairing reply was not sealed for this computer"));
-    let inner: Value = serde_json::from_slice(&opened).unwrap_or_else(|_| die(65, "the pairing reply is damaged"));
-    // Only someone who saw this screen knows the code.
-    if inner["code"] != secret.as_str() || !inner["device_id"].is_string() || !inner["phone_sign_pub"].is_string() || !inner["phone_enc_pub"].is_string() {
-        die(65, "the pairing reply does not match the code shown here");
-    }
-    fs::create_dir_all(home()).ok();
-    fs::set_permissions(home(), fs::Permissions::from_mode(0o700)).ok();
-    let state = json!({
-        "hub": hub_url, "device_id": inner["device_id"], "name": name,
-        "sign_priv": b64u(&sign.to_private_bytes()), "enc_priv": b64u(&enc.to_private_bytes()),
-        // Pinned from the reply, which only the phone that scanned this screen could seal.
-        "phone_sign_pub": inner["phone_sign_pub"], "phone_enc_pub": inner["phone_enc_pub"],
-    });
-    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap_or_else(|e| die(74, e.to_string()));
-    f.write_all(serde_json::to_string_pretty(&state).unwrap().as_bytes()).unwrap();
-    println!("{name} is paired with {}.", inner["phone_name"].as_str().unwrap_or("the phone"));
+    let fingerprint = joined.unwrap_or_else(|(code, e)| die(code, e));
+    println!("{name} asked to join the vault.\n\n  fingerprint  {fingerprint}\n\nApprove it on the phone after checking that the phone shows the same fingerprint.");
+}
+
+fn pair(mut args: Args) {
+    let name = computer_name(&mut args);
+    let hub = args.option("--hub").unwrap_or_else(|| "https://secret-agent.dev".into());
+    let code_only = args.flag("--code-only");
+    let show = |code: &str| {
+        if code_only {
+            // For the desktop app, which draws the code itself.
+            println!("{code}");
+        } else {
+            let qr = qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::L).unwrap_or_else(|e| die(70, e.to_string()));
+            println!("{}", qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build());
+            println!("Scan this with the phone app: Device roster, then Scan a computer.");
+            println!("No camera? Paste this there instead:\n\n{code}\n");
+            println!("Waiting for the phone (10 minutes)…");
+        }
+        std::io::stdout().flush().ok();
+    };
+    let paired = || -> Result<String, (i32, String)> {
+        if !service::in_use() {
+            let pairing = enroll::Pairing::start(&hub, &name)?;
+            show(&pairing.code());
+            return pairing.finish(|| {
+                std::thread::sleep(Duration::from_millis(1500));
+                true
+            });
+        }
+        // The daemon makes the keys and waits. If this process ends, it stops.
+        let stream = connect()?;
+        (&stream).write_all(format!("{}\n", json!({ "op": "pair", "hub": hub, "name": name })).as_bytes()).map_err(|e| (69, e.to_string()))?;
+        let mut replies = BufReader::new(&stream);
+        show(read_reply(&mut replies)?["code"].as_str().unwrap_or_default());
+        Ok(read_reply(&mut replies)?["phone_name"].as_str().unwrap_or("the phone").to_string())
+    };
+    let phone = paired().unwrap_or_else(|(code, e)| die(code, e));
+    println!("{name} is paired with {phone}.");
 }
 
 fn http(mut args: Args) {
@@ -488,13 +466,23 @@ fn main() {
     match command.as_str() {
         "join" => join(args),
         "pair" => pair(args),
-        "daemon" => daemon::run(load_config()),
+        "daemon" => {
+            if args.flag("--service") {
+                service::become_daemon();
+            }
+            daemon::run()
+        }
+        "service" => match args.0.first().map(String::as_str) {
+            Some("install") => service::install(),
+            Some("uninstall") => service::uninstall(),
+            _ => die(64, "service needs install or uninstall"),
+        },
         "mcp" => mcp::serve(),
         // One JSON request on stdin, the daemon's JSON answer on stdout: for the desktop app.
         "rpc" => {
             let mut text = String::new();
             std::io::stdin().read_to_string(&mut text).ok();
-            let reply = if !home().join("device.json").exists() {
+            let reply = if !service::in_use() && !home().join("device.json").exists() {
                 json!({ "ok": false, "code": 78, "error": "not enrolled" })
             } else {
                 match serde_json::from_str::<Value>(&text) {
@@ -577,6 +565,7 @@ fn main() {
             let s = daemon_or_die(json!({ "op": "status" }));
             println!("computer   {} ({})", s["computer"].as_str().unwrap_or(""), s["enrollment"].as_str().unwrap_or("?"));
             println!("hub        {}", s["hub"].as_str().unwrap_or(""));
+            println!("daemon     {}", if s["separate_account"] == true { "runs as an account of its own" } else { "runs as you: a program running as you could read its key (sudo secret-agent service install)" });
             let leases = s["leases"].as_array().cloned().unwrap_or_default();
             if leases.is_empty() {
                 println!("leases     none");
