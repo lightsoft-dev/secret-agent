@@ -377,7 +377,7 @@ impl Hub {
                     &caller.vault,
                     "request_created",
                     &caller.id,
-                    json!({ "request": id, "secret_id": secret_id, "mode": doc["mode"], "target": doc["target"], "session": doc["session"], "reason": doc["reason"] }),
+                    json!({ "request": id, "secret_id": secret_id, "mode": doc["mode"], "target": doc["target"], "session": doc["session"], "reason": doc["reason"], "batch": doc["batch"] }),
                 );
                 ok(json!({ "id": id }))
             }),

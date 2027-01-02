@@ -108,7 +108,8 @@ async function sendCode(env, email, code) {
 const clip = (s, n = 80) => String(s ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
 /** Events a phone should hear about at once, and what the notification says. */
 const NOTICES = {
-  request_created: (e) => ({ title: "Approve access?", body: `${clip(e.secret_id, 64)} · ${e.mode === "run" ? "run a command" : `${clip(e.mode, 8)} ${clip(e.target, 60)}`}` }),
+  // The keys of one command are asked for together, and ring once.
+  request_created: (e) => !e.joins && ({ title: "Approve access?", body: `${clip(e.secret_id, 64)} · ${e.mode === "run" ? "run a command" : `${clip(e.mode, 8)} ${clip(e.target, 60)}`}` }),
   device_pending: (e) => ({ title: "A computer wants to join", body: clip(e.name) }),
   deposit_created: (e) => ({ title: "New key from a computer", body: clip(e.name) }),
   // Only for a use that nobody was just asked about: see usedUnasked.
@@ -586,8 +587,9 @@ export class Vault extends DurableObject {
         if (!this.get("secret", body.secret_id) && !this.list("deposit").some((d) => d.name === body.secret_id && d.computer === caller.id)) return fail(404, "no such secret");
         if (this.list("request").filter((r) => r.status === "pending" && !this.expireIfStale(r)).length >= LIMITS.pendingRequests) return fail(429, "too many requests are waiting on the phone");
         const id = randomId();
+        const joins = typeof body.batch === "string" && this.list("request").some((r) => r.batch === body.batch && r.computer === caller.id && r.status === "pending");
         this.put("request", id, { ...body, id, computer: caller.id, status: "pending", vault: this.vault, created: now() });
-        this.emit("request_created", caller.id, { request: id, secret_id: body.secret_id, mode: body.mode, target: body.target, session: body.session, reason: body.reason });
+        this.emit("request_created", caller.id, { request: id, secret_id: body.secret_id, mode: body.mode, target: body.target, session: body.session, reason: body.reason, batch: body.batch, joins: joins || undefined });
         // Old decided requests are not needed once the computer has had time to fetch them.
         for (const r of this.list("request")) if (r.status !== "pending" && now() > r.created + 3600) this.del("request", r.id);
         return ok({ id });

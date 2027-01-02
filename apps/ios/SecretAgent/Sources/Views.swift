@@ -591,6 +591,7 @@ struct RootView: View {
         switch route {
         case .post: HomeView()
         case .access(let id): AccessReview(id: id)
+        case .accessAll(let id): AccessAllReview(id: id)
         case .pairing(let id, _): PairingReview(id: id)
         case .incoming(let id): IncomingReview(id: id)
         case .group(let id, let key): GroupEditor(id: id, adding: key)
@@ -731,6 +732,8 @@ struct Waiting {
     let request: JSON?
     /// The key a computer sent, for an incoming key.
     var deposit: JSON?
+    /// The requests of one command that needs several keys, decided together.
+    var requests: [JSON] = []
 }
 
 /// The settings a computer suggests for a key it sent. The review starts from them; Approve on home uses them as they are.
@@ -772,9 +775,11 @@ extension AppModel {
         }
         // A use of a key that is itself still waiting is decided together with the key.
         let together = Set(incoming.compactMap { $0.request?.rowId })
-        let access = requests.filter { !together.contains($0.rowId) }.map {
-            Waiting(route: .access($0.rowId), kind: "Key access", name: $0.s("secret_id"), created: $0.i("created"),
-                    computer: phone?.computerName($0.s("computer")), request: $0)
+        let access = Phone.together(requests.filter { !together.contains($0.rowId) }).map { batch in
+            let first = batch[0], all = batch.count > 1
+            return Waiting(route: all ? .accessAll(first.rowId) : .access(first.rowId), kind: all ? "Access to \(batch.count) keys" : "Key access",
+                           name: batch.map { oneLine($0.s("secret_id"), 120) }.joined(separator: "\n"), created: first.i("created"),
+                           computer: phone?.computerName(first.s("computer")), request: first, requests: all ? batch : [])
         }
         let pairing = pendingDevices.map {
             Waiting(route: .pairing($0.rowId), kind: "Computer pairing", name: $0.s("name"), created: $0.i("created"),
@@ -852,6 +857,22 @@ extension AppModel {
         }
     }
 
+    /// What this phone can check about several requests that are decided together. The time is the shortest of their limits.
+    func check(_ requests: [JSON]) -> (maxSecs: Int, refusal: String?, warning: String?) {
+        let checks = requests.map { (name: $0.s("secret_id"), mode: $0.s("mode"), check: check($0)) }
+        return (checks.map(\.check.maxSecs).min() ?? 0,
+                checks.lazy.compactMap { entry in entry.check.refusal.map { "\(entry.name): \($0)" } }.first,
+                checks.lazy.compactMap { entry in destinationWarning(entry.mode, entry.check.meta) }.first)
+    }
+
+    /// Allows all of a command's keys for this long, under one unlock; 0 means one use.
+    func grantAll(_ requests: [JSON], _ secs: Int) {
+        let batch = requests.map(SendableJSON.init)
+        act(done: "\(batch.count) keys allowed for \(secs == 0 ? "one use" : duration(secs)).", then: .post, feedback: .success, handling: batch.map(\.value.rowId)) {
+            try await $0?.decideAll(batch.map { ($0.value, secs == 0 ? .once : .seconds(secs)) })
+        }
+    }
+
     func ask(_ heading: String, _ detail: String, _ label: String, done: String, from: Route, destroys: Bool = true, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
         message = ""
         confirm = Confirm(from: from, heading: heading, detail: detail, label: label, done: done, destroys: destroys, work: work)
@@ -889,7 +910,8 @@ private struct RequestCard: View {
                     Text(entry.name).font(.system(first ? .title2 : .title3, design: .monospaced, weight: .bold))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let request = entry.request {
-                        let mode = request.s("mode")
+                        // A command gets every key it needs in its own way: as a value, an SSH agent or a code.
+                        let mode = entry.requests.isEmpty ? request.s("mode") : "run"
                         VStack(alignment: .leading, spacing: 3) {
                             Text(modeLabels[mode] ?? mode).font(.subheadline).foregroundStyle(muted)
                             Text(oneLine(request.s("target"), .max)).font(mono).lineLimit(approval == nil ? 2 : nil)
@@ -931,6 +953,10 @@ private struct RequestCard: View {
             if let why = entry.request.flatMap({ model.phone?.refusal($0, meta: draftMeta(policy)) }) { return why }
             return destinationWarning(entry.request?.s("mode") ?? (policy.type == nil && !policy.commandsOnly ? "http" : "run"), draftMeta(policy))
         }
+        if !entry.requests.isEmpty {
+            let check = model.check(entry.requests)
+            return check.refusal ?? check.warning
+        }
         guard let request = entry.request else { return nil }
         let check = model.check(request)
         return check.refusal ?? destinationWarning(request.s("mode"), check.meta)
@@ -947,6 +973,12 @@ private struct RequestCard: View {
             let secs = GrantDuration.asked(use, policy.maxSecs)
             return (secs, { model.accept(deposit, policy, allowing: use, secs) })
         }
+        if let request = entry.requests.first {
+            let check = model.check(entry.requests)
+            guard check.refusal == nil else { return nil }
+            let secs = GrantDuration.asked(request, check.maxSecs)
+            return (secs, { model.grantAll(entry.requests, secs) })
+        }
         guard case .access = entry.route, let request = entry.request else { return nil }
         let check = model.check(request)
         guard check.refusal == nil else { return nil }
@@ -958,8 +990,9 @@ private struct RequestCard: View {
         let solid = first ? SolidButton(fill: Palette.waiting, ink: Palette.panel) : SolidButton()
         if let approval {
             let time = approval.secs.map { $0 == 0 ? "one use" : duration($0) }
-            let review = Button("Review", action: open).accessibilityLabel("Review \(entry.name)")
-            let approve = ActionButton(approval.secs == 0 ? "Approve once" : time.map { "Approve \($0)" } ?? "Approve", spoken: "Approve \(entry.name)\(time.map { " for \($0)" } ?? "")", action: approval.run)
+            let spoken = entry.requests.isEmpty ? entry.name : "\(entry.requests.count) keys"
+            let review = Button("Review", action: open).accessibilityLabel("Review \(spoken)")
+            let approve = ActionButton(approval.secs == 0 ? "Approve once" : time.map { "Approve \($0)" } ?? "Approve", spoken: "Approve \(spoken)\(time.map { " for \($0)" } ?? "")", action: approval.run)
                 .buttonStyle(solid).accessibilityIdentifier(first ? "approve-next" : "approve")
             let buttons = Group {
                 if first { review.buttonStyle(SolidButton(fill: Palette.panelInk.opacity(0.12), ink: Palette.panelInk)) } else { review.buttonStyle(OutlineButton()) }
@@ -1174,6 +1207,60 @@ struct AccessReview: View {
             ActionButton("Refuse access") {
                 let request = SendableJSON(request)
                 model.act(done: "Access refused.", then: .post, feedback: .warning, handling: [request.value.rowId]) { _ = try await $0?.decide(request.value, .deny) }
+            }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
+        }
+    }
+}
+
+/// One command that needs several keys: all of them or none.
+struct AccessAllReview: View {
+    @EnvironmentObject var model: AppModel
+    let id: String
+
+    var body: some View {
+        if let entry = model.queue.first(where: { $0.route == .accessAll(id) }) { page(entry.requests) } else { ReviewEnded() }
+    }
+
+    private func page(_ requests: [JSON]) -> some View {
+        let first = requests[0], check = model.check(requests), match = model.keysMatch(first.s("computer"))
+        return ReviewSheet {
+            Text("\(requests.count) keys for one command").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(requests, id: \.rowId) { request in
+                    let meta = model.check(request).meta, mode = request.s("mode")
+                    if request.rowId != first.rowId { Rule() }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(oneLine(request.s("secret_id"), 120)).font(.system(.callout, design: .monospaced, weight: .semibold))
+                        Text("\(itemLabel(meta) ?? modeLabels[mode] ?? mode) · up to \(duration(meta?.i("max_lease_secs") ?? 0))").font(.footnote).foregroundStyle(Palette.muted)
+                    }.padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.padding(.horizontal, 16).surface()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("The command that gets them").font(.subheadline.weight(.medium)).foregroundStyle(Palette.muted)
+                Text(oneLine(first.s("target"), .max)).font(mono)
+            }
+            if let warning = check.warning { Text(warning).font(.footnote).foregroundStyle(Palette.danger) }
+            Note("Requested duration · \(first["once"] as? Bool == true ? "one use" : duration(first.i("secs")))")
+            AgentWords(request: first)
+            VStack(alignment: .leading, spacing: 5) {
+                Legend(match ? "Paired keys match" : "Computer unverified", color: match ? Palette.action : Palette.danger,
+                       icon: match ? "checkmark.shield" : "exclamationmark.shield")
+                Text(model.phone?.computerName(first.s("computer")) ?? "").font(.headline)
+                Text("Session · \(oneLine(first.s("session")).isEmpty ? "unspecified" : oneLine(first.s("session")))")
+                    .font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+            }
+            if let refusal = check.refusal { Notice(text: refusal) }
+        } actions: {
+            if check.refusal == nil {
+                GrantButtons(title: "Tap a time to allow all", verb: "Grant all", maxSecs: check.maxSecs, asked: GrantDuration.asked(first, check.maxSecs)) { model.grantAll(requests, $0) }
+            }
+            ActionButton("Refuse access") {
+                let batch = requests.map(SendableJSON.init)
+                model.act(done: "Access refused.", then: .post, feedback: .warning, handling: batch.map(\.value.rowId)) { phone in
+                    _ = try await phone?.decide(batch[0].value, .deny)
+                    // The computer takes the others back itself when it hears of the first.
+                    for request in batch.dropFirst() { _ = try? await phone?.decide(request.value, .deny) }
+                }
             }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
         }
     }

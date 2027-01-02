@@ -107,6 +107,17 @@ try {
   for (const { body } of got) assert.doesNotMatch(body, /private|echo/i);
   assert.equal((await phone.remote()).requests.filter((r) => r.secret_id === "private.two").length, 0);
   console.log("ok  a use without asking alerts the phone: once a minute for a key, not for the use just approved");
+
+  // One command that needs two keys rings once.
+  for (const name of ["x", "y"]) { await store(name); }
+  await arrives(13);
+  const several = run("x,y");
+  await arrives(14); await sleep(500); await arrives(14);
+  const pending = (await phone.remote()).requests.filter((r) => r.status === "pending");
+  assert.deepEqual([pending.length, pending[0].batch === pending[1].batch, typeof pending[0].batch], [2, true, "string"]);
+  for (const r of pending) await phone.decide(r, { once: true });
+  assert.equal((await several).code, 0);
+  console.log("ok  the keys of one command ring once");
 } catch (e) {
   failed = true;
   console.error("FAILED", e);

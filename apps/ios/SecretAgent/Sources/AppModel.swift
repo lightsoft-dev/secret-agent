@@ -6,7 +6,7 @@ extension SecretAgentKit.Phone: @unchecked Swift.Sendable {}
 
 /// The current route owns the entire stack, including where a native back gesture returns.
 enum Route: Hashable {
-    case post, access(String), pairing(String, fromRoster: Bool = false), incoming(String)
+    case post, access(String), accessAll(String), pairing(String, fromRoster: Bool = false), incoming(String)
     case group(String, adding: String? = nil), keys, newKey, roster, invite(String), journal, settings
     case scan(fromHome: Bool = false), scanned(PairCode, fromHome: Bool = false), macApproval(MacApprovalCode, fromHome: Bool = false)
 
@@ -23,7 +23,7 @@ enum Route: Hashable {
     var title: String {
         switch self {
         case .post: return "Secret Agent"
-        case .access: return "Access request"
+        case .access, .accessAll: return "Access request"
         case .pairing: return "Compare fingerprints"
         case .incoming: return "Incoming key"
         case .group: return "Key group"
@@ -43,7 +43,7 @@ enum Route: Hashable {
     func hash(into hasher: inout Hasher) {
         hasher.combine(title)
         switch self {
-        case .access(let id), .pairing(let id, _), .incoming(let id): hasher.combine(id)
+        case .access(let id), .accessAll(let id), .pairing(let id, _), .incoming(let id): hasher.combine(id)
         case .scanned(let code, _): hasher.combine(code.code)
         case .macApproval(let code, _): hasher.combine(code.computer)
         case .group(let id, let key): hasher.combine(id); hasher.combine(key)
@@ -122,6 +122,7 @@ final class AppModel: ObservableObject {
             switch next.route {
             case .pairing(let id, _): if let d = pendingDevices.first(where: { $0["id"] as? String == id }) { try? await phone.approveDevice(d) }
             case .access(let id): if let r = list("requests").first(where: { $0["id"] as? String == id }) { _ = try? await phone.decide(r, .seconds(900)) }
+            case .accessAll: try? await phone.decideAll(next.requests.map { ($0, .seconds(900)) })
             case .incoming(let id):
                 if let d = list("deposits").first(where: { $0["id"] as? String == id }) {
                     let suggested = d["suggested"] as? JSON ?? [:]
