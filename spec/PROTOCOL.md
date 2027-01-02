@@ -42,10 +42,14 @@ A plain value has no `type` in its metadata. A typed secret adds two entries, bo
 | --- | --- | --- | --- |
 | `ssh` | `public_key`, `host`, `port`, `username` | An OpenSSH private key without a passphrase | `["ssh"]` |
 | `file` | `filename` | The file's bytes | `["run"]` |
+| `login` | `username`, `url` (optional) | The password, one line of UTF-8 text | `["run"]` |
+| `totp` | `username` (optional) | An `otpauth://totp/` address, or a base32 setup key alone | `["otp"]` |
 
-- The value is at most 64 KiB. `hosts` is empty for both types.
+- The value is at most 64 KiB. `hosts` is empty for every type.
 - The type decides the mode. A phone refuses any other mode for a typed secret.
 - The phone derives `public_key` from the private key when it stores the secret. It never takes it from the computer.
+- A `url` is stored without its query and fragment, because the hub sees the fields and those parts can carry a token. One with a user name or password in it is refused.
+- A `totp` value follows RFC 6238: SHA1 (the default), SHA256 or SHA512, 6 to 8 digits, a period of 10 to 300 seconds, and a key of 8 to 128 bytes. Counter-based codes are refused. Cases are in `core/tests/data/otp.json`.
 - A phone refuses a `host` or `username` that starts with `-`, and a `filename` with a path in it, because an agent puts them in commands.
 
 ## Recovery code
@@ -58,13 +62,13 @@ A lease is what a phone approved:
 
 ```json
 {"computer_id":"…","expires_at":0,"issued_at":0,"lease_id":"…","max_uses":null,
- "header":"Authorization: Bearer {}","mode":"http|ssh|fill|run","secret_id":"…","session_id":"…",
+ "header":"Authorization: Bearer {}","mode":"http|ssh|otp|fill|run","secret_id":"…","session_id":"…",
  "target":"…","vault_id":"…"}
 ```
 
 For a typed secret the lease also has `item`: `{"type", "fields"}`, copied by the phone from the metadata it authenticated. A plain value's lease has no `item`, so its bytes are the same as before typed secrets existed. A daemon takes the type and fields from the signed lease only, never from the hub.
 
-`target` is the host for `http`, and the command line for `run` and `ssh`. The `host` of an SSH key is a note: neither the phone nor the daemon can enforce where a command connects.
+`target` is the host for `http`, and the command line for `run`, `ssh` and `otp`. The `host` of an SSH key is a note: neither the phone nor the daemon can enforce where a command connects.
 
 A delivery is `{"lease", "sealed", "signature"}`:
 
@@ -79,6 +83,8 @@ The computer's daemon, before using a delivery:
 4. opens `sealed` with its device key.
 
 It then holds the value in memory only, counts uses against `max_uses`, allows only the lease's `mode` and `target`, and wipes the value at `expires_at`, on revocation, or when the agent session ends. It does this without asking the hub.
+
+For `otp` the daemon hands the command one code and never the value that makes it. It makes the code after every secret of the command is approved, and waits for the next code when the current one has less than 5 seconds left.
 
 For `ssh` the daemon never hands out the value. It opens an ssh-agent socket (0600, in its own directory) for the one approved command, which:
 
@@ -95,7 +101,7 @@ A phone can open a stored key to one computer before anything asks for it. The d
 - In `http` mode `hosts` is the policy's host list, as the phone authenticated it. An empty list means any host. A missing list allows none.
 - `max_uses` is null. The phone's owner picks the time, at most 8 hours. `max_lease_secs` limits what a request can be given and does not shorten it.
 
-Such a lease covers every agent session on that computer: in `http` mode any request to one of its `hosts`, in `run` and `ssh` mode any command. A key with more than one mode gets one lease for each.
+Such a lease covers every agent session on that computer: in `http` mode any request to one of its `hosts`, in `run`, `ssh` and `otp` mode any command. A key with more than one mode gets one lease for each.
 
 The phone sends each delivery with `POST /v1/access {delivery}`. The hub stores it, records `access_opened`, and returns the computer's own ones from `GET /v1/access` until they expire. It drops them on a matching revocation, when the key or the computer is removed, and when the vault is recovered or deleted. The daemon fetches them when it starts, when it hears `access_opened`, and before it asks the phone. It accepts only a lease with `ahead` set, signed by the phone it pinned. A Mac with local approval cannot open access ahead.
 

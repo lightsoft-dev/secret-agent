@@ -39,6 +39,9 @@ const USAGE: &str = "secret-agent: use secrets that you approve on your phone
   secret-agent run --need A[,B] --reason \"why\" [--minutes N] [--temp-files] -- command [args...]
       Runs the command with each secret in its environment as $NAME (uppercased, punctuation
       as _). The values are masked in its output.
+      A login: $NAME_USERNAME, $NAME_PASSWORD, and $NAME_URL where it has one.
+      A one-time password: $NAME_CODE, the code of this moment. What makes the codes stays in
+      the daemon.
       An SSH key: ssh, git, scp and rsync sign in with it through SSH_AUTH_SOCK, and the key
       itself stays in the daemon. Also $NAME_IDENTITY (its public key file, for ssh -i),
       $NAME_PUBLIC_KEY, $NAME_HOST, $NAME_PORT and $NAME_USERNAME, where the item has them.
@@ -48,6 +51,8 @@ const USAGE: &str = "secret-agent: use secrets that you approve on your phone
   secret-agent add NAME [--hosts a.example.com] [--modes http,run] [--header 'X-Api-Key: {}']
       Reads a value from stdin, seals it for the phone on this computer and sends it. It is
       stored only when you confirm it on the phone.
+  secret-agent add NAME --type login --username U [--url https://example.com]    (the password)
+  secret-agent add NAME --type totp [--username U]    (the setup key or the otpauth:// address)
   secret-agent add NAME --type ssh [--host H] [--port N] [--username U] < ~/.ssh/key
   secret-agent add NAME --type file --filename sa.json < sa.json          (up to 64 KiB)
 
@@ -231,12 +236,14 @@ fn daemon_or_die(request: Value) -> Value {
     call_daemon(&request).unwrap_or_else(|(code, e)| die(code, e))
 }
 
-/// A typed item in a few words: `ssh git@example.com`, `file sa.json`.
+/// A typed item in a few words: `ssh git@example.com`, `login me https://example.com`.
 fn describe(secret: &Value) -> Option<String> {
     let field = |k: &str| secret["fields"][k].as_str().unwrap_or("");
     match secret["type"].as_str()? {
         "ssh" => Some(format!("ssh {}{}{}", field("username"), if field("username").is_empty() || field("host").is_empty() { "" } else { "@" }, field("host"))),
         "file" => Some(format!("file {}", field("filename"))),
+        "login" => Some(format!("login {} {}", field("username"), field("url")).trim_end().to_string()),
+        "totp" => Some(format!("one-time password {}", field("username")).trim_end().to_string()),
         other => Some(other.to_string()),
     }
 }
@@ -280,12 +287,17 @@ pub fn run_with_secrets(names: &[String], argv: &[String], reason: &str, secs: O
         }
         let bytes = item["value"].as_str().and_then(|v| unb64u(v).ok()).ok_or((70, "bad value".to_string()))?;
         masks.extend(masks_of(&String::from_utf8_lossy(&bytes)));
-        if item["type"] == "file" {
+        let text = || String::from_utf8_lossy(&bytes).into_owned();
+        if item["type"] == "login" {
+            env.push((format!("{var}_PASSWORD"), text()));
+        } else if item["type"] == "totp" {
+            env.push((format!("{var}_CODE"), text()));
+        } else if item["type"] == "file" {
             let filename = item["fields"]["filename"].as_str().unwrap_or("file");
             let path = if temp_files { files.file(filename, &bytes) } else { files.pipe(bytes) }.map_err(failed)?;
             env.push((format!("{var}_FILE"), path));
         } else {
-            env.push((var, String::from_utf8_lossy(&bytes).into_owned()));
+            env.push((var, text()));
         }
     }
     if let Some(socket) = got["ssh_auth_sock"].as_str() {
@@ -512,7 +524,7 @@ fn main() {
             let mut value = Vec::new();
             std::io::stdin().read_to_end(&mut value).ok();
             // A file is kept byte for byte.
-            while kind.is_none() && value.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+            while !matches!(kind.as_deref(), Some("file" | "ssh")) && value.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
                 value.pop();
             }
             if value.is_empty() {
@@ -523,7 +535,7 @@ fn main() {
                     value = ssh::normalize(&value).unwrap_or_else(|e| die(65, e)).to_vec();
                 }
                 let mut given = json!({});
-                for field in ["host", "port", "username", "filename"] {
+                for field in ["host", "port", "username", "filename", "url"] {
                     if let Some(v) = args.option(&format!("--{field}")) {
                         given[field] = json!(v);
                     }

@@ -52,7 +52,7 @@ public struct Policy {
     public var allowRun: Bool
     public var header: String
     public var maxSecs: Int
-    /// "ssh" or "file" for a typed item, with its visible fields. The type then decides the use.
+    /// "login", "totp", "ssh" or "file" for a typed item, with its visible fields. The type then decides the use.
     public var type: String?
     public var fields: [String: String] = [:]
     public init(type: String, fields: [String: String], maxSecs: Int = 3600) {
@@ -396,7 +396,7 @@ public final class Phone {
         if !(meta["modes"] as? [String] ?? []).contains(mode) { return "This secret's policy does not allow \(mode)." }
         // An empty host list is a key with no destination limit.
         let hosts = meta["hosts"] as? [String] ?? []
-        if !["run", "ssh"].contains(mode), !hosts.isEmpty, !hosts.contains(target) { return "This secret's policy does not allow \(target)." }
+        if !["run", "ssh", "otp"].contains(mode), !hosts.isEmpty, !hosts.contains(target) { return "This secret's policy does not allow \(target)." }
         if state.computers[request["computer"] as? String ?? ""] == nil { return "This computer was not approved on this phone." }
         return nil
     }
@@ -472,7 +472,7 @@ extension Phone {
             }
             for computer in computers {
                 guard let pinned = state.computers[computer] else { throw KitError.message("This computer was not approved on this phone.") }
-                for mode in meta["modes"] as? [String] ?? [] where ["http", "run", "ssh"].contains(mode) {
+                for mode in meta["modes"] as? [String] ?? [] where ["http", "run", "ssh", "otp"].contains(mode) {
                     let issued = Int(Date().timeIntervalSince1970)
                     var lease: JSON = [
                         "lease_id": randomId(), "vault_id": state.vaultLabel, "secret_id": name, "computer_id": computer,

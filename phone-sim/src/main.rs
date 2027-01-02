@@ -171,7 +171,7 @@ fn meta_from(name: &str, args: &mut Args, suggested: &Value, value: &[u8]) -> St
         // The type decides the use, and the fields are checked against the value here.
         let mode = item::mode_of(&kind).unwrap_or_else(|e| die(64, e.to_string()));
         let mut given = json!({});
-        for field in ["host", "port", "username", "filename"] {
+        for field in ["host", "port", "username", "filename", "url"] {
             given[field] = json!(args.option(&format!("--{field}")).or_else(|| suggested["fields"][field].as_str().map(String::from)).unwrap_or_default());
         }
         let fields = item::fields(&kind, &given, value).unwrap_or_else(|e| die(65, e.to_string()));
@@ -231,6 +231,7 @@ fn describe(phone: &Phone, request: &Value) -> String {
     let what = match request["mode"].as_str().unwrap_or_default() {
         "http" => format!("HTTP request to {}", request["target"].as_str().unwrap_or("?")),
         "ssh" => format!("sign in over SSH, for: {}", request["target"].as_str().unwrap_or("?")),
+        "otp" => format!("get a one-time password, for: {}", request["target"].as_str().unwrap_or("?")),
         "fill" => format!("fill a password on {}", request["target"].as_str().unwrap_or("?")),
         _ => format!("run: {}", request["target"].as_str().unwrap_or("?")),
     };
@@ -259,7 +260,7 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
     }
     let target = request["target"].as_str().unwrap_or_default();
     // An empty host list is a key with no destination limit.
-    if !matches!(mode, Mode::Run | Mode::Ssh) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
+    if !matches!(mode, Mode::Run | Mode::Ssh | Mode::Otp) && meta["hosts"].as_array().is_some_and(|h| !h.is_empty() && !h.iter().any(|h| h == target)) {
         return Err(format!("this secret's policy does not allow {target}"));
     }
     // The computer's key is the one pinned when it was approved here, not

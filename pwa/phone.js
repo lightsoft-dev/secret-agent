@@ -362,7 +362,7 @@ export class Phone {
     if (!meta) return "The secret no longer exists.";
     if (!meta.modes.includes(request.mode)) return `This secret's policy does not allow ${request.mode}.`;
     // An empty host list is a key with no destination limit.
-    if (!["run", "ssh"].includes(request.mode) && meta.hosts.length && !meta.hosts.includes(request.target)) return `This secret's policy does not allow ${request.target}.`;
+    if (!["run", "ssh", "otp"].includes(request.mode) && meta.hosts.length && !meta.hosts.includes(request.target)) return `This secret's policy does not allow ${request.target}.`;
     if (!pinned) return "This computer was not approved on this phone.";
     return null;
   }
@@ -425,10 +425,40 @@ export class Phone {
 // ----------------------------------------------------------- typed items
 // The same rules as core/src/item.rs.
 
-function itemMode(type) {
-  if (type === "ssh") return "ssh";
-  if (type === "file") return "run";
-  throw new Error("This item type is not supported.");
+export function itemMode(type) {
+  const mode = { ssh: "ssh", totp: "otp", login: "run", file: "run" }[type];
+  if (!mode) throw new Error("This item type is not supported.");
+  return mode;
+}
+
+/** Reads what a site hands out for two-step sign-in: the otpauth:// address
+ *  behind its QR code, or the setup key alone. Checks it, and returns only
+ *  what may be shown. */
+export function readOtp(value) {
+  const bad = () => new Error("Enter the setup key, or the otpauth://totp/ address. A 6-digit code is not enough.");
+  const text = c.text(value).trim();
+  let key = text, account = "", digits = "6", period = "30", algorithm = "SHA1";
+  if (text.includes(":")) {
+    const m = /^otpauth:\/\/totp\/([^?]*)\?(.*)$/is.exec(text);
+    if (!m) throw bad();
+    key = "";
+    try {
+      const label = decodeURIComponent(m[1]);
+      account = label.slice(label.indexOf(":") + 1).trim();
+      for (const pair of m[2].split("&")) {
+        const at = pair.indexOf("="), name = at < 0 ? pair : pair.slice(0, at), v = at < 0 ? "" : decodeURIComponent(pair.slice(at + 1));
+        if (name === "secret") key = v;
+        if (name === "algorithm") algorithm = v.toUpperCase();
+        if (name === "digits") digits = v;
+        if (name === "period") period = v;
+      }
+    } catch { throw bad(); }
+  }
+  key = key.replace(/=+$/, "").replace(/[ -]/g, "");
+  const bytes = Math.floor(key.length * 5 / 8);
+  if (!/^[A-Za-z2-7]+$/.test(key) || bytes < 8 || bytes > 128 || !["SHA1", "SHA256", "SHA512"].includes(algorithm) ||
+      !/^[678]$/.test(digits) || !/^[0-9]{1,3}$/.test(period) || Number(period) < 10 || Number(period) > 300) throw bad();
+  return { account, digits: Number(digits), period: Number(period) };
 }
 
 /** The public key inside an OpenSSH private key file, as "type base64". */
@@ -471,7 +501,7 @@ export function sshPublicKey(value) {
 /** Checks the visible fields. The public key always comes from the key itself. */
 function itemFields(type, given = {}, value) {
   itemMode(type);
-  if (!value?.length || value.length > MAX_ITEM_BYTES) throw new Error("An SSH key or a file can be up to 64 KiB, and not empty.");
+  if (!value?.length || value.length > MAX_ITEM_BYTES) throw new Error("A value can be up to 64 KiB, and not empty.");
   const get = (k) => (typeof given[k] === "string" ? given[k].trim() : "");
   if (type === "file") {
     const filename = get("filename");
@@ -479,6 +509,22 @@ function itemFields(type, given = {}, value) {
       throw new Error("A file name is letters, digits, spaces, dots, dashes and underscores.");
     }
     return { filename };
+  }
+  const fitsUser = (s) => /^(?!-)[A-Za-z0-9@._+-]{1,254}$/.test(s);
+  const needUser = () => new Error("A user name is letters, digits and @ . _ + -");
+  if (type === "login") {
+    // What follows the path can carry a session or a token, and the hub sees this field.
+    const user = get("username"), url = get("url").split(/[?#]/)[0];
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(c.text(value))) throw new Error("A password is one line of text.");
+    if (!fitsUser(user)) throw user ? needUser() : new Error("Enter the user name.");
+    if (url && !/^(?!-)[A-Za-z0-9.:/_~%-]{1,512}$/.test(url)) throw new Error("Enter the website as an address, such as https://example.com.");
+    return url ? { url, username: user } : { username: user };
+  }
+  if (type === "totp") {
+    const { account } = readOtp(value), user = get("username");
+    if (user && !fitsUser(user)) throw needUser();
+    // The name inside the setup address is a help, so one that does not fit is left out.
+    return user || fitsUser(account) ? { username: user || account } : {};
   }
   const fields = { public_key: sshPublicKey(value) };
   const [host, port, username] = [get("host"), get("port"), get("username")];
@@ -492,12 +538,18 @@ function itemFields(type, given = {}, value) {
 }
 
 /** What to compare before storing an item: an SSH key's fingerprint as
- *  `ssh-keygen -l` prints it, or a file's size and the start of its SHA-256. */
+ *  `ssh-keygen -l` prints it, a file's size and the start of its SHA-256, or
+ *  the length of a password. */
 export async function itemHint(type, bytes) {
   if (type === "ssh") {
     const [name, blob] = sshPublicKey(bytes).split(" ");
     const digest = await c.sha256(Uint8Array.from(atob(blob), (ch) => ch.charCodeAt(0)));
     return `${name} SHA256:${btoa(String.fromCharCode(...digest)).replace(/=+$/, "")}`;
+  }
+  if (type === "login") return `${[...c.text(bytes)].length} characters`;
+  if (type === "totp") {
+    const { digits, period } = readOtp(bytes);
+    return `${digits} digits, new every ${period} s`;
   }
   const digest = [...(await c.sha256(bytes)).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return `${bytes.length} bytes, SHA-256 ${digest}`;
@@ -510,6 +562,8 @@ export function itemLabel(meta) {
     const where = [f.username, f.host].filter(Boolean).join("@") + (f.host && f.port ? ":" + f.port : "");
     return "SSH key" + (where ? " · " + where : "");
   }
+  if (meta?.type === "login") return ["Login", f.username, f.url].filter(Boolean).join(" · ");
+  if (meta?.type === "totp") return ["One-time password", f.username].filter(Boolean).join(" · ");
   return meta?.type === "file" ? "File · " + f.filename : null;
 }
 
