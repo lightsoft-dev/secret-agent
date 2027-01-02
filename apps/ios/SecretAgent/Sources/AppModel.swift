@@ -70,6 +70,8 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var now = Date()
     @Published var route: Route = .post
+    /// The incoming key that was approved on home: its screen opens it at once instead of waiting for another tap.
+    var openOnArrival: String?
     @Published var confirm: Confirm?
     private var following = false
 
