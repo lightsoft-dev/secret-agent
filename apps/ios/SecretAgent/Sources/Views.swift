@@ -17,7 +17,10 @@ private func duration(_ secs: Int) -> String {
     secs % 3600 == 0 ? "\(secs / 3600) h" : secs >= 60 ? "\(secs / 60) min" : "\(secs) s"
 }
 
-private let modeLabels = ["http": "Send an HTTP header", "ssh": "Sign in over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
+private let defaultHeader = "Authorization: Bearer {}"
+
+/// An http approval covers every request to the host. The daemon attaches the key and hides it in the answer.
+private let modeLabels = ["http": "Send requests to this API", "ssh": "Sign in over SSH", "fill": "Fill a password", "run": "Pass the value to a command"]
 
 /// JSON values cross to the background task that talks to the hub.
 struct SendableJSON: @unchecked Sendable {
@@ -471,20 +474,36 @@ struct PolicyFields: View {
     @Binding var header: String
     @Binding var maxSecs: Int
     @Binding var allowRun: Bool
+    @State private var advanced = false
+    /// A format other than the usual one is never folded away: the computer may have suggested it.
+    private var custom: Bool { header.trimmingCharacters(in: .whitespaces) != defaultHeader }
     var body: some View {
         Group {
             Field(label: "Limit to these hosts (optional, comma separated)") {
                 input("Any host", text: $hosts).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            }
-            Field(label: "HTTP header template") {
-                input("Authorization: Bearer {}", text: $header).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Longest lease").font(.subheadline.weight(.semibold))
                 Choices(options: [900, 3600, 28800], selected: maxSecs) { maxSecs = $0 }
             }
             Check(label: "Also pass the value to a command", on: $allowRun)
+            if custom || advanced {
+                Field(label: "How the key is attached to a request") {
+                    input(defaultHeader, text: $header).font(mono).textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                Note(custom ? "This is not the usual format. Check it against the API’s documentation. {} is where the key goes."
+                            : "This is the usual format. Change it only if the API asks for another header, such as X-Api-Key: {}.")
+            }
+            if !custom {
+                Button { advanced.toggle() } label: {
+                    HStack {
+                        Text(advanced ? "Hide advanced" : "Advanced")
+                        Image(systemName: advanced ? "chevron.up" : "chevron.down").font(.caption).accessibilityHidden(true)
+                    }
+                }.buttonStyle(LinkButton())
+            }
         }
+        .onChange(of: custom, initial: true) { _, custom in if custom { advanced = true } }
     }
     static func hostList(_ text: String) -> [String] { text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
 }
@@ -997,6 +1016,7 @@ struct RequestedUse: View {
             // In full: a cut command could hide what it does.
             Text(oneLine(request.s("target"), .max)).font(mono)
         }
+        if mode == "http" { Note("The agent never sees the key. Covers any request to this address.") }
         if let label = itemLabel(meta) { Note(label) }
         if let warning = destinationWarning(mode, meta) { Text(warning).font(.footnote).foregroundStyle(Palette.danger) }
         Note("Requested duration · \(request["once"] as? Bool == true ? "one use" : duration(request.i("secs")))")
@@ -1101,7 +1121,7 @@ struct IncomingReview: View {
     @EnvironmentObject var model: AppModel
     let id: String
     @State private var hosts = ""
-    @State private var header = "Authorization: Bearer {}"
+    @State private var header = defaultHeader
     @State private var maxSecs = 3600
     @State private var allowRun = false
     /// Set when the computer sent an SSH key or a file.
@@ -1308,7 +1328,7 @@ struct NewKey: View {
     @State private var name = ""
     @State private var value = ""
     @State private var hosts = ""
-    @State private var header = "Authorization: Bearer {}"
+    @State private var header = defaultHeader
     @State private var maxSecs = 3600
     @State private var allowRun = false
 

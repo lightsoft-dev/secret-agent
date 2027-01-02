@@ -207,7 +207,7 @@ private struct RequestReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Review request").font(.brandTitle).kerning(-0.6)
-            Text(request.mode == "run" ? "Pass the value to this command." : "Send an HTTP header to this host.")
+            Text(request.mode == "run" ? "Pass the value to this command." : "Send requests to this API. The agent never sees the key.")
                 .foregroundStyle(Color.muted)
         }
         Rule()
