@@ -17,6 +17,7 @@ const LIMITS = {
   pendingRequests: 20,
   deposits: 20,
   secrets: 500,
+  access: 200,
   eventsKept: 5000,
   vaultsPerAccount: 5,
   codesPerEmailPerHour: 5,
@@ -376,6 +377,9 @@ export class Vault extends DurableObject {
     return stale;
   }
 
+  /** Forgets access opened ahead whose lease the filter names. */
+  closeAccess(ends) { for (const { lease } of this.list("access")) if (ends(lease)) this.del("access", lease.lease_id); }
+
   allow(device) {
     const minute = Math.floor(now() / 60), entry = this.rate.get(device);
     if (!entry || entry.minute !== minute) { this.rate.set(device, { minute, n: 1 }); return true; }
@@ -491,6 +495,7 @@ export class Vault extends DurableObject {
         if (!doc) return fail(404, "no such device");
         if (doc.kind === "phone") return fail(409, "the vault's phone cannot be removed here");
         this.del("device", a);
+        this.closeAccess((l) => l.computer_id === a);
         this.emit("device_removed", caller.id, { device: a, name: doc.name });
         return ok();
       }
@@ -537,6 +542,7 @@ export class Vault extends DurableObject {
       case "POST secrets/*/delete": {
         const refused = phoneOnly(); if (refused) return refused;
         this.del("secret", decodeURIComponent(a));
+        this.closeAccess((l) => l.secret_id === decodeURIComponent(a));
         this.emit("secret_deleted", caller.id, { secret_id: decodeURIComponent(a) });
         return ok();
       }
@@ -617,8 +623,30 @@ export class Vault extends DurableObject {
         }
         return ok();
       }
+      // The phone opens a key to a computer before any request. The delivery is sealed and signed
+      // like any other, and waits here so that the computer also finds it after a restart.
+      case "POST access": {
+        const refused = phoneOnly(); if (refused) return refused;
+        const lease = body.delivery?.lease;
+        if (!lease || lease.ahead !== true || [lease.lease_id, lease.secret_id, lease.computer_id].some((v) => typeof v !== "string" || !v)) return fail(400, "a delivery opened ahead is required");
+        if (!(lease.expires_at > now())) return fail(400, "that access has already ended");
+        const computer = this.get("device", lease.computer_id);
+        if (computer?.kind !== "computer" || computer.status !== "active") return fail(404, "no such active computer");
+        if (!this.get("secret", lease.secret_id)) return fail(404, "no such secret");
+        this.closeAccess((l) => !(l.expires_at > now()));
+        if (this.count("access") >= LIMITS.access) return fail(429, `this vault already has ${LIMITS.access} keys opened ahead`);
+        this.put("access", lease.lease_id, body.delivery);
+        this.emit("access_opened", caller.id, { secret_id: lease.secret_id, computer: lease.computer_id, lease_id: lease.lease_id, expires_at: lease.expires_at, max_uses: lease.max_uses ?? null, mode: lease.mode, hosts: lease.hosts ?? null });
+        return ok();
+      }
+      case "GET access": {
+        const refused = computerOnly(); if (refused) return refused;
+        return ok({ deliveries: this.list("access").filter((d) => d.lease.computer_id === caller.id && d.lease.expires_at > now()) });
+      }
       // Anyone enrolled may revoke: it only ever reduces access.
       case "POST revoke":
+        // Before the event, so that a computer that hears it cannot fetch the access again.
+        this.closeAccess((l) => body.all === true || (body.secret_id && body.secret_id === l.secret_id) || (typeof body.lease_id === "string" && body.lease_id && l.lease_id.startsWith(body.lease_id)));
         this.emit("lease_revoked", caller.id, { lease_id: body.lease_id ?? null, secret_id: body.secret_id ?? null, all: body.all ?? null });
         return ok();
       case "POST report": {
@@ -675,6 +703,7 @@ export class Vault extends DurableObject {
     if (typeof body.enc_pub !== "string" || typeof body.name !== "string") return [400, { error: "name, sign_pub and enc_pub are required" }];
     for (const d of this.list("device")) this.del("device", d.id);
     for (const p of this.list("push")) this.del("push", p.id);
+    this.closeAccess(() => true);
     const device = this.newDevice("phone", "active", body);
     this.put("vault", this.vault, { ...vault, owner: device, umk_wraps: {} });
     this.emit("lease_revoked", device, { all: true });

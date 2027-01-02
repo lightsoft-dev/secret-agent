@@ -576,6 +576,7 @@ struct RootView: View {
         case .access(let id): AccessReview(id: id)
         case .pairing(let id, _): PairingReview(id: id)
         case .incoming(let id): IncomingReview(id: id)
+        case .group(let id, let key): GroupEditor(id: id, adding: key)
         case .keys: KeyInventory()
         case .newKey: NewKey()
         case .roster: Roster()
@@ -943,7 +944,8 @@ struct HomeView: View {
 
     var body: some View {
         let waiting = model.queue
-        let leases = liveLeases(model.events, now: Int(model.now.timeIntervalSince1970))
+        let leases = grouped(liveLeases(model.events, now: Int(model.now.timeIntervalSince1970)))
+        let groups = model.phone?.groups ?? []
         let layout = waiting.map { "\($0.route)" } + [model.message]
         Sheet {
             if !model.list("devices").contains(where: { $0.s("kind") == "computer" && $0.s("status") == "active" }) {
@@ -967,17 +969,36 @@ struct HomeView: View {
                     }
                 }
             }
-            if !leases.isEmpty {
+            if !model.computers.isEmpty, !model.list("secrets").isEmpty {
+                if groups.isEmpty {
+                    Button { model.message = ""; model.route = .group("") } label: {
+                        Label("Make a key group", systemImage: "folder.badge.plus")
+                    }.buttonStyle(OutlineButton()).accessibilityIdentifier("new-group")
+                        .accessibilityHint("Turn several keys on together for some hours")
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHead(title: "Key groups") {
+                            Button("New group") { model.message = ""; model.route = .group("") }.buttonStyle(LinkButton()).accessibilityIdentifier("new-group")
+                        }
+                        ForEach(groups) { group in
+                            GroupCard(group: group, on: leases.filter { $0.ahead && group.keys.contains($0.secret) }, settled: settledOn == layout)
+                        }
+                    }
+                }
+            }
+            // A group's card already shows its keys.
+            let single = leases.filter { lease in !(lease.ahead && groups.contains { $0.keys.contains(lease.secret) }) }
+            if !single.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     SectionHead(title: "Open leases") {
                         Button("End all leases") {
                             model.ask("End every lease?", "Every computer loses its current access to every key.", "End every lease", done: "All leases revoked.", from: .post) { try await $0?.revoke(["all": true]) }
                         }.buttonStyle(LinkButton(color: Palette.danger))
                     }
-                    ForEach(leases) { LeaseEntry(lease: $0) }
+                    ForEach(single) { LeaseEntry(lease: $0) }
                 }
                 .padding(.horizontal, 16).padding(.top, 8).surface()
-            } else if !waiting.isEmpty {
+            } else if leases.isEmpty, !waiting.isEmpty {
                 Label("All leases are closed.", systemImage: "lock").font(.subheadline).foregroundStyle(Palette.muted)
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -1014,7 +1035,7 @@ struct LeaseEntry: View {
     var body: some View {
         let left = max(0, lease.expiresAt - Int(model.now.timeIntervalSince1970))
         let computer = model.phone?.computerName(lease.computer) ?? ""
-        let place = lease.target.isEmpty ? modeLabels[lease.mode] ?? lease.mode : oneLine(lease.target, expanded ? .max : 80)
+        let place = lease.ahead ? "Turned on ahead · any agent" : lease.target.isEmpty ? modeLabels[lease.mode] ?? lease.mode : oneLine(lease.target, expanded ? .max : 80)
         VStack(alignment: .leading, spacing: 0) {
             Rule()
             HStack(spacing: 4) {
@@ -1033,7 +1054,7 @@ struct LeaseEntry: View {
                         if expanded {
                             Group {
                                 Text(modeLabels[lease.mode] ?? lease.mode)
-                                if !lease.session.isEmpty { Text("Session · \(oneLine(lease.session, 60))") }
+                                if !lease.ahead, !lease.session.isEmpty { Text("Session · \(oneLine(lease.session, 60))") }
                                 Text("\(lease.uses) use\(lease.uses == 1 ? "" : "s")\(lease.maxUses.map { " of \($0)" } ?? "")\(lease.last.isEmpty ? "" : " · " + oneLine(lease.last, 120))")
                             }.font(.footnote).foregroundStyle(Palette.muted)
                         }
@@ -1043,13 +1064,18 @@ struct LeaseEntry: View {
                 }
                 .buttonStyle(.plain).accessibilityHint(expanded ? "Hides the details" : "Shows the details")
                 Button {
+                    // Access turned on ahead is easy to turn on again, so ending it needs no second tap.
+                    if lease.ahead {
+                        let lease = lease
+                        return model.act(done: "\(lease.secret) is off.") { try await $0?.end(lease) }
+                    }
                     let id = lease.id
                     model.ask("End this lease?", "Close access to \(lease.secret) for \(computer).", "End this lease", done: "Lease revoked.", from: .post) { try await $0?.revoke(["lease_id": id]) }
                 } label: {
                     Image(systemName: "xmark.circle").font(.title3).foregroundStyle(Palette.danger)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("End lease for \(lease.secret)").padding(.trailing, -12)
+                .buttonStyle(.plain).accessibilityLabel(lease.ahead ? "Turn off \(lease.secret)" : "End lease for \(lease.secret)").padding(.trailing, -12)
             }
         }
     }
@@ -1345,6 +1371,178 @@ struct IncomingReview: View {
     }
 }
 
+// MARK: - key groups
+
+/// Ends access that was turned on ahead. It only reduces access, so one tap is enough.
+private struct TurnOff: View {
+    @EnvironmentObject var model: AppModel
+    let name: String
+    let leases: [LiveLease]
+    var body: some View {
+        ActionButton("Turn off", spoken: "Turn off \(name)") {
+            let leases = leases
+            model.act(done: "\(name) is off.") { phone in for lease in leases { try await phone?.end(lease) } }
+        }.buttonStyle(LinkButton(color: Palette.danger))
+    }
+}
+
+/// A group on home. Each time is the decision itself: one tap turns the group on, after the phone's unlock.
+private struct GroupCard: View {
+    @EnvironmentObject var model: AppModel
+    let group: KeyGroup
+    /// This group's keys that are on now.
+    let on: [LiveLease]
+    let settled: Bool
+
+    var body: some View {
+        let stored = Set(model.list("secrets").map(\.rowId))
+        let keys = group.keys.filter(stored.contains)
+        let targets = model.computers.map(\.rowId).filter(group.computers.contains)
+        VStack(alignment: .leading, spacing: 10) {
+            Button { edit() } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(group.name).font(.headline)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Palette.muted).accessibilityHidden(true)
+                    }
+                    Text(keys.isEmpty ? "No keys yet" : keys.joined(separator: ", ")).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+                    Text(targets.isEmpty ? "No computer yet" : targets.map { model.phone?.computerName($0) ?? "" }.joined(separator: ", ")).font(.footnote).foregroundStyle(Palette.muted)
+                }.multilineTextAlignment(.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Edit this group")
+            if let end = on.map(\.expiresAt).min() {
+                let uses = on.reduce(0) { $0 + $1.uses }, count = Set(on.map(\.secret)).count
+                HStack {
+                    Label {
+                        Text("\(count < keys.count ? "\(count) of \(keys.count) keys on" : "On") until \(Date(timeIntervalSince1970: TimeInterval(end)).formatted(date: .omitted, time: .shortened)) · \(uses) use\(uses == 1 ? "" : "s")")
+                    } icon: { Image(systemName: "lock.open") }.font(.subheadline.weight(.semibold)).foregroundStyle(Palette.action)
+                    Spacer(minLength: 0)
+                    TurnOff(name: group.name, leases: on)
+                }
+            }
+            if keys.isEmpty || targets.isEmpty {
+                Button(keys.isEmpty ? "Add keys" : "Choose a computer") { edit() }.buttonStyle(OutlineButton())
+            } else if on.count < keys.count * targets.count {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { times(keys, targets) }
+                    VStack(spacing: 8) { times(keys, targets) }
+                }.disabled(!settled)
+            }
+        }
+        .padding(16).surface()
+    }
+
+    private func edit() { model.message = ""; model.route = .group(group.id) }
+
+    private func times(_ keys: [String], _ targets: [String]) -> some View {
+        ForEach([3600, 4 * 3600, maxAheadSecs], id: \.self) { secs in
+            ActionButton(duration(secs), spoken: "Turn on \(group.name) for \(secs / 3600) hour\(secs == 3600 ? "" : "s")") {
+                let (name, on) = (group.name, on)
+                model.act(done: "\(name) is on for \(duration(secs)).", feedback: .success) {
+                    try await $0?.openAhead(keys, on: targets, secs: secs, replacing: on)
+                }
+            }.buttonStyle(OutlineButton()).accessibilityIdentifier("group-\(group.name)-\(secs)")
+        }
+    }
+}
+
+/// Names a group and picks its keys and computers. Nothing is turned on here.
+struct GroupEditor: View {
+    @EnvironmentObject var model: AppModel
+    let id: String
+    let adding: String?
+    @State private var draft: KeyGroup?
+    @State private var query = ""
+
+    var body: some View {
+        let machines = model.computers, secrets = model.list("secrets")
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = secrets.filter { term.isEmpty || $0.rowId.localizedCaseInsensitiveContains(term) }
+        let group = draft ?? KeyGroup(id: "", name: "")
+        let name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sheet = ReviewSheet {
+            Field(label: "Group name") { input("For example, Work", text: Binding(get: { group.name }, set: { draft?.name = $0 })) }
+            Note("When you turn a group on, every agent on its computers can use its keys without asking. It stays on for the time you tap, even if a key’s usual limit is shorter.")
+            if machines.count > 1 {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Computers").sectionTitle()
+                    ForEach(machines, id: \.rowId) { Check(label: $0.s("name"), on: member($0.rowId, \.computers)) }
+                }
+            }
+            Text("Keys").sectionTitle()
+            if shown.isEmpty { EmptyRow(text: secrets.isEmpty ? "The vault has no keys." : "No matching keys.") }
+            ForEach(shown, id: \.rowId) { row($0) }
+        } actions: {
+            ActionButton("Save group") {
+                guard var group = draft else { return }
+                group.name = name
+                if machines.count == 1 { group.computers = machines.map(\.rowId) }
+                model.changeGroups { $0.save(group: group) }
+                model.route = .post
+            }.buttonStyle(SolidButton()).disabled(name.isEmpty || group.keys.isEmpty).accessibilityIdentifier("save-group")
+            if !id.isEmpty {
+                ActionButton("Delete group") {
+                    let on = grouped(liveLeases(model.events)).filter { $0.ahead && (model.phone?.groups.first { $0.id == id }?.keys.contains($0.secret) ?? false) }
+                    let id = id
+                    model.ask("Delete this group?", "\(name) is turned off and removed. Its keys stay in the vault.", "Delete group", done: "Group deleted.", from: .post) { phone in
+                        for lease in on { try await phone?.end(lease) }
+                        phone?.deleteGroup(id)
+                    }
+                }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
+            }
+        }
+        .onAppear {
+            guard draft == nil else { return }
+            draft = model.phone?.groups.first { $0.id == id } ?? KeyGroup(name: "", keys: adding.map { [$0] } ?? [])
+        }
+        if secrets.count > 8 {
+            sheet.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search key names")
+        } else { sheet }
+    }
+
+    private func member(_ value: String, _ list: WritableKeyPath<KeyGroup, [String]>) -> Binding<Bool> {
+        Binding(get: { draft?[keyPath: list].contains(value) ?? false }, set: { on in
+            draft?[keyPath: list].removeAll { $0 == value }
+            if on { draft?[keyPath: list].append(value) }
+        })
+    }
+
+    private func row(_ secret: JSON) -> some View {
+        let meta = (try? JSONSerialization.jsonObject(with: Data(secret.s("meta").utf8))) as? JSON ?? [:]
+        let modes = meta["modes"] as? [String] ?? [], hosts = meta["hosts"] as? [String] ?? []
+        let use = itemLabel(meta) ?? (modes + hosts).joined(separator: " · ")
+        let warning = modes.contains("run") ? "Any command can read the value." : modes.contains("ssh") ? "Any command can sign in with it."
+            : hosts.isEmpty ? "No host limit: it can be sent anywhere." : nil
+        let other = model.phone?.groups.first { $0.id != id && $0.keys.contains(secret.rowId) }
+        return Entry {
+            Check(label: secret.rowId, on: member(secret.rowId, \.keys)).font(.system(.headline, design: .monospaced)).padding(.vertical, -8)
+            Text("\(use) · Usual limit \(duration(max(1, meta.i("max_lease_secs"))))").font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+            if let warning { Text(warning).font(.footnote).foregroundStyle(Palette.danger) }
+            if let other { Note("In \(other.name) now. Picking it here moves it.") }
+        }
+    }
+}
+
+/// The group of one key, in the inventory.
+private struct GroupMenu: View {
+    @EnvironmentObject var model: AppModel
+    let key: String
+    var body: some View {
+        let groups = model.phone?.groups ?? [], current = groups.first { $0.keys.contains(key) }
+        Menu {
+            ForEach(groups) { group in
+                Button { model.changeGroups { $0.setGroup(group.id, of: key) } } label: {
+                    if group.id == current?.id { Label(group.name, systemImage: "checkmark") } else { Text(group.name) }
+                }
+            }
+            if current != nil { Button("No group") { model.changeGroups { $0.setGroup(nil, of: key) } } }
+            Button { model.message = ""; model.route = .group("", adding: key) } label: { Label("New group", systemImage: "plus") }
+        } label: {
+            Label(current?.name ?? "Add to a group", systemImage: "folder").font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+        }.tint(Palette.action).accessibilityLabel("Group of \(key): \(current?.name ?? "none")")
+    }
+}
+
 // MARK: - vault controls
 
 private struct MoreMenu: View {
@@ -1400,6 +1598,7 @@ struct KeyInventory: View {
                         }
                     }.padding(.top, -8)
                     Text(parts.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.muted)
+                    GroupMenu(key: secret.rowId).padding(.vertical, -8)
                 }
             }
             Button("Enter a new key") { model.message = ""; model.route = .newKey }.buttonStyle(SolidButton())
@@ -1638,6 +1837,7 @@ struct Journal: View {
     private static let kinds = [
         "request_created": ("Access requested", "hand.raised"),
         "request_approved": ("Access granted", "checkmark.shield"),
+        "access_opened": ("Key turned on ahead", "lock.open"),
         "request_denied": ("Access refused", "xmark.shield"),
         "request_cancelled": ("Request closed", "minus.circle"),
         "lease_used": ("Lease used", "lock.open"),

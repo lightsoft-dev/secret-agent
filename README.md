@@ -108,7 +108,8 @@ Tests: `cargo test --workspace`, then after `cargo build`, `node pwa/test/e2e.mj
 
 ## What holds today
 
-- A lease is for one secret, one computer, one agent session, one mode and one target, and it ends: on time, after its uses, when the agent process exits, or when you revoke it from either side.
+- The iPhone app can turn keys on ahead of time. Put keys in a group, then turn the group on for 1, 4 or 8 hours with one tap and one device unlock. Until then every agent on the group's computers can use its keys without asking, within each key's hosts and modes. The time you tap counts, even if a key's longest lease is shorter. Groups are kept on the phone only, so a new phone starts without them. For a key that commands may read, that means any command. The daemon holds the value in memory for that time. Turn it off from the phone, or with `secret-agent revoke NAME`.
+- Any other lease is for one secret, one computer, one agent session, one mode and one target, and it ends: on time, after its uses, when the agent process exits, or when you revoke it from either side.
 - The phone can delete its vault: Phone settings → Delete this vault, in the web app and the iPhone app, or `secret-agent-phone delete-vault --yes` in a terminal. The hub erases every key, device, request and event, the recovery code stops working, and every computer's daemon ends its leases.
 - The hub cannot read a value, forge a lease, stretch one, or send one to another computer. The phone or its authorized Mac seals each value to the asking computer's key and signs the lease. The daemon checks both.
 - Stored policy (allowed hosts and modes, the credential header, the maximum lease) is bound into the secret's ciphertext. The host list is optional: a key that names no hosts may be sent to any host, and the phone says so on every request for it.

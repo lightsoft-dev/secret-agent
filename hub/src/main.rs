@@ -308,6 +308,7 @@ impl Hub {
                     return err(409, "the vault's phone cannot be removed here");
                 }
                 self.delete("device", id);
+                self.close_access(&caller.vault, |l| l["computer_id"] == *id);
                 self.emit(&caller.vault, "device_removed", &caller.id, json!({ "device": id, "name": doc["name"] }));
                 ok(json!({}))
             }
@@ -336,6 +337,7 @@ impl Hub {
             }),
             ("POST", ["v1", "secrets", id, "delete"]) => phone_only().unwrap_or_else(|| {
                 self.delete("secret", &format!("{}/{}", caller.vault, id));
+                self.close_access(&caller.vault, |l| l["secret_id"] == *id);
                 self.emit(&caller.vault, "secret_deleted", &caller.id, json!({ "secret_id": id }));
                 ok(json!({}))
             }),
@@ -419,8 +421,40 @@ impl Hub {
                 }
                 ok(json!({}))
             }
+            // The phone opens a key to a computer before any request. The
+            // delivery is sealed and signed like any other, and waits here so
+            // that the computer also finds it after a restart.
+            ("POST", ["v1", "access"]) => phone_only().unwrap_or_else(|| {
+                let lease = &body["delivery"]["lease"];
+                let (Some(id), Some(secret_id), Some(computer), true) = (lease["lease_id"].as_str(), lease["secret_id"].as_str(), lease["computer_id"].as_str(), lease["ahead"] == true) else {
+                    return err(400, "a delivery opened ahead is required");
+                };
+                if !lease["expires_at"].as_u64().is_some_and(|t| t > now()) {
+                    return err(400, "that access has already ended");
+                }
+                if !self.get("device", computer).is_some_and(|d| d["vault"] == caller.vault.as_str() && d["kind"] == "computer" && d["status"] == "active") {
+                    return err(404, "no such active computer");
+                }
+                if self.get("secret", &format!("{}/{secret_id}", caller.vault)).is_none() {
+                    return err(404, "no such secret");
+                }
+                self.close_access(&caller.vault, |l| l["expires_at"].as_u64().map_or(true, |t| t <= now()));
+                self.put("access", &format!("{}/{id}", caller.vault), &caller.vault, &body["delivery"]);
+                self.emit(&caller.vault, "access_opened", &caller.id, json!({ "secret_id": secret_id, "computer": computer, "lease_id": id, "expires_at": lease["expires_at"], "max_uses": lease["max_uses"], "mode": lease["mode"], "hosts": lease["hosts"] }));
+                ok(json!({}))
+            }),
+            ("GET", ["v1", "access"]) => computer_only().unwrap_or_else(|| {
+                let mine: Vec<Value> = self.list("access", &caller.vault).into_iter()
+                    .filter(|d| d["lease"]["computer_id"] == caller.id.as_str() && d["lease"]["expires_at"].as_u64().is_some_and(|t| t > now())).collect();
+                ok(json!({ "deliveries": mine }))
+            }),
             // Anyone enrolled may revoke: it only ever reduces access.
             ("POST", ["v1", "revoke"]) => {
+                // Before the event, so that a computer that hears it cannot fetch the access again.
+                self.close_access(&caller.vault, |l| {
+                    body["all"] == true || (body["secret_id"].is_string() && body["secret_id"] == l["secret_id"])
+                        || body["lease_id"].as_str().is_some_and(|id| !id.is_empty() && l["lease_id"].as_str().is_some_and(|l| l.starts_with(id)))
+                });
                 self.emit(&caller.vault, "lease_revoked", &caller.id, json!({ "lease_id": body["lease_id"], "secret_id": body["secret_id"], "all": body["all"] }));
                 ok(json!({}))
             }
@@ -445,6 +479,13 @@ impl Hub {
             self.emit(&vault, "request_cancelled", "hub", json!({ "request": id, "secret_id": doc["secret_id"] }));
         }
         stale
+    }
+
+    /// Forgets access opened ahead whose lease the filter names.
+    fn close_access(&self, vault: &str, ends: impl Fn(&Value) -> bool) {
+        for d in self.list("access", vault).iter().filter(|d| ends(&d["lease"])) {
+            self.delete("access", &format!("{vault}/{}", d["lease"]["lease_id"].as_str().unwrap_or_default()));
+        }
     }
 
     /// Erases a vault: every key, device, request, pairing reply and event.
@@ -516,6 +557,7 @@ impl Hub {
         for d in self.list("device", &vault_id) {
             self.delete("device", d["id"].as_str().unwrap_or_default());
         }
+        self.close_access(&vault_id, |_| true);
         let device = random_id();
         self.put(
             "device",
@@ -685,6 +727,7 @@ fn admin(command: &str, id: Option<&str>, db: &str) -> ! {
         }
     } else {
         hub.delete("device", id);
+        hub.close_access(&vault, |_| true);
         hub.emit(&vault, "lease_revoked", "hub", json!({ "all": true }));
         hub.emit(&vault, "device_removed", "hub", json!({ "device": id, "name": doc["name"] }));
         println!("removed {} ({})", doc["name"].as_str().unwrap_or(""), id);

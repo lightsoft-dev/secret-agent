@@ -67,6 +67,16 @@ pub struct Lease {
     /// keep the bytes they always had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<serde_json::Value>,
+    /// Opened on the phone ahead of any request: every agent session on the
+    /// computer may use it, for anything the secret's policy allows. `target`
+    /// and `session_id` are then empty. Absent from other leases, which keep
+    /// their bytes; a daemon that does not know it rejects the signature.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ahead: bool,
+    /// Only with `ahead`, in HTTP mode: the policy's hosts. An empty list is a
+    /// key with no destination limit; a missing one allows no host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Vec<String>>,
 }
 
 /// What travels phone → hub → computer.
@@ -109,6 +119,19 @@ impl Delivery {
 }
 
 impl Lease {
+    /// Whether this lease allows a use, leaving time and count aside.
+    pub fn covers(&self, mode: Mode, target: &str, session: &str) -> bool {
+        mode == self.mode && self.allows(target) && (self.ahead || self.session_id == session)
+    }
+
+    fn allows(&self, target: &str) -> bool {
+        match self.mode {
+            _ if !self.ahead => target == self.target,
+            Mode::Run | Mode::Ssh => true,
+            Mode::Http | Mode::Fill => self.hosts.as_ref().is_some_and(|h| h.is_empty() || h.iter().any(|h| h == target)),
+        }
+    }
+
     fn check(&self, computer_id: &str, now: u64) -> Result<()> {
         if self.computer_id != computer_id {
             return Err(Error::WrongComputer);
@@ -157,7 +180,7 @@ impl ActiveLease {
             self.end();
             return Err(Error::NoUsesLeft);
         }
-        if mode != self.lease.mode || target != self.lease.target {
+        if mode != self.lease.mode || !self.lease.allows(target) {
             return Err(Error::NotAllowed);
         }
         self.uses += 1;

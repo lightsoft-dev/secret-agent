@@ -28,7 +28,37 @@ fn lease(computer: &str, minutes: u64, max_uses: Option<u32>) -> Lease {
         max_uses,
         header: None,
         item: None,
+        ahead: false,
+        hosts: None,
     }
+}
+
+#[test]
+fn access_opened_ahead_covers_the_policy_and_no_more() {
+    let w = setup();
+    let open = |lease: Lease| approve(&w, lease).open(&w.device, "atlas", &w.phone_sign.public(), NOW + 5).unwrap();
+    let ahead = |mode, hosts: Option<Vec<String>>| Lease { mode, hosts, ahead: true, target: "".into(), session_id: "".into(), ..lease("atlas", 15, None) };
+
+    let mut http = open(ahead(Mode::Http, Some(vec!["api.stripe.com".into()])));
+    assert!(http.lease().covers(Mode::Http, "api.stripe.com", "any-session"));
+    assert!(http.use_for(Mode::Http, "api.stripe.com", NOW + 10).is_ok());
+    assert_eq!(http.use_for(Mode::Http, "evil.example", NOW + 10).unwrap_err(), Error::NotAllowed);
+    assert_eq!(http.use_for(Mode::Run, "api.stripe.com", NOW + 10).unwrap_err(), Error::NotAllowed);
+    assert_eq!(http.use_for(Mode::Http, "api.stripe.com", NOW + 15 * 60).unwrap_err(), Error::Expired);
+
+    // No host limit is said outright; a lease that leaves the hosts out allows none.
+    assert!(open(ahead(Mode::Http, Some(vec![]))).use_for(Mode::Http, "anywhere.example", NOW + 10).is_ok());
+    assert_eq!(open(ahead(Mode::Http, None)).use_for(Mode::Http, "anywhere.example", NOW + 10).unwrap_err(), Error::NotAllowed);
+    assert!(open(ahead(Mode::Run, None)).use_for(Mode::Run, "any command", NOW + 10).is_ok());
+
+    // An ordinary lease keeps its bytes and its session, and cannot be turned into an open one.
+    let plain = lease("atlas", 15, None);
+    let text = canonical_json(&plain).unwrap();
+    assert!(!text.contains("ahead") && !text.contains("hosts"));
+    assert!(!plain.covers(Mode::Http, "api.stripe.com", "another-session"));
+    let mut forged = approve(&w, plain);
+    forged.lease.ahead = true;
+    assert!(forged.open(&w.device, "atlas", &w.phone_sign.public(), NOW + 5).is_err());
 }
 
 struct World {

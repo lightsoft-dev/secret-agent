@@ -18,7 +18,7 @@ use secret_agent_core::{
     encoding::{b64u, canonical_json, random_id, unb64u},
     item,
     keys::{fingerprint, EncKeyPair, EncPublicKey, SignKeyPair, SignPublicKey},
-    lease::{Lease, Mode},
+    lease::{Delivery, Lease, Mode},
     recovery::RecoveryCode,
     seal::{hpke_open, Sealed},
     vault::{UserMasterKey, VaultKey},
@@ -35,6 +35,9 @@ const USAGE: &str = "secret-agent-phone: the phone's role, in a terminal
   pending                          list what is waiting for a decision
   approve ID [--secs N | --once]   approve a request (default: once)
   deny ID
+  open NAME... [--secs N] [--computer ID]
+                                   allow keys ahead of any request (default: 900 s, at
+                                   most 8 h, on the only computer); end it with revoke
   approve-device ID                after comparing the fingerprint with the computer's
   remove-device ID
   devices
@@ -283,11 +286,53 @@ fn grant(phone: &Phone, remote: &Value, request: &Value, secs: Option<u64>) -> R
         max_uses: once.then_some(1),
         header: (mode == Mode::Http).then(|| meta["header"].as_str().unwrap_or("Authorization: Bearer {}").to_string()),
         item: meta["type"].is_string().then(|| json!({ "type": meta["type"], "fields": meta["fields"] })),
+        ahead: false,
+        hosts: None,
     };
     let ck = phone.vault_key(remote);
     let boxed = serde_json::from_value(secret["box"].clone()).map_err(|_| "the stored secret is unreadable")?;
     let value = ck.open_secret(meta_json, &boxed).map_err(|_| "the stored secret does not open: its policy was changed outside this phone")?;
     recipient.grant(phone.hub.key(), &device, lease, &value).map_err(|e| e.to_string())
+}
+
+/// The longest that access opened ahead lasts.
+const MAX_AHEAD_SECS: u64 = 8 * 3600;
+
+/// Opens one key to one computer before any request: a lease for each way its
+/// policy allows, for every agent session there. Returns when it ends.
+fn open_ahead(phone: &Phone, remote: &Value, ck: &VaultKey, name: &str, computer: &str, secs: u64) -> Result<u64, String> {
+    let secret = remote["secrets"].as_array().and_then(|s| s.iter().find(|s| s["id"] == name)).ok_or_else(|| format!("no secret named {name}"))?;
+    let meta_json = secret["meta"].as_str().unwrap_or_default();
+    let boxed = serde_json::from_value(secret["box"].clone()).map_err(|_| "the stored secret is unreadable")?;
+    // Opening it also proves the policy used below.
+    let value = ck.open_secret(meta_json, &boxed).map_err(|_| "the stored secret does not open: its policy was changed outside this phone")?;
+    let meta: Value = serde_json::from_str(meta_json).map_err(|_| "the secret's policy is unreadable")?;
+    let device: EncPublicKey = serde_json::from_value(phone.state["computers"][computer]["enc_pub"].clone()).map_err(|_| "this computer was not approved on this phone")?;
+    let issued_at = now();
+    let expires_at = issued_at + secs.clamp(1, MAX_AHEAD_SECS);
+    for mode in meta["modes"].as_array().into_iter().flatten() {
+        let mode: Mode = serde_json::from_value(mode.clone()).map_err(|_| "unknown mode")?;
+        let http = mode == Mode::Http;
+        let lease = Lease {
+            lease_id: random_id(),
+            vault_id: phone.vault_id().to_string(),
+            secret_id: name.to_string(),
+            computer_id: computer.to_string(),
+            session_id: String::new(),
+            mode,
+            target: String::new(),
+            issued_at,
+            expires_at,
+            max_uses: None,
+            header: http.then(|| meta["header"].as_str().unwrap_or("Authorization: Bearer {}").to_string()),
+            item: meta["type"].is_string().then(|| json!({ "type": meta["type"], "fields": meta["fields"] })),
+            ahead: true,
+            hosts: http.then(|| meta["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(String::from)).collect()),
+        };
+        let delivery = Delivery::grant(phone.hub.key(), &device, lease, &value).map_err(|e| e.to_string())?;
+        phone.hub.post("/v1/access", &json!({ "delivery": delivery })).map_err(|e| e.to_string())?;
+    }
+    Ok(expires_at)
 }
 
 fn decide(phone: &Phone, remote: &Value, request: &Value, approve: Option<Option<u64>>) -> Result<String, String> {
@@ -363,6 +408,7 @@ fn print_event(e: &Value) {
     let text = match s("type").as_str() {
         "request_created" => format!("request   {} · {} {} · {}", s("secret_id"), s("mode"), s("target"), s("session")),
         "request_approved" => format!("approved  {} · lease {}", s("secret_id"), &s("lease_id").chars().take(8).collect::<String>()),
+        "access_opened" => format!("opened    {} · {} · lease {}", s("secret_id"), s("mode"), &s("lease_id").chars().take(8).collect::<String>()),
         "request_denied" => format!("denied    {}", s("secret_id")),
         "request_cancelled" => format!("cancelled {}", s("secret_id")),
         "lease_used" => format!("used      {} · {}", s("secret_id"), s("detail")),
@@ -456,6 +502,28 @@ fn main() {
             match decide(&phone, &remote, request, choice) {
                 Ok(text) => println!("{} {text}", request["secret_id"].as_str().unwrap_or("")),
                 Err(e) => die(77, e),
+            }
+        }
+        "open" => {
+            let phone = Phone::load();
+            let secs = args.option("--secs").map(|v| v.parse::<u64>().unwrap_or_else(|_| die(64, "--secs needs a number"))).unwrap_or(900);
+            let paired: Vec<String> = phone.state["computers"].as_object().map(|c| c.keys().cloned().collect()).unwrap_or_default();
+            let computer = match (args.option("--computer"), paired.as_slice()) {
+                (Some(id), _) => id,
+                (None, [only]) => only.clone(),
+                _ => die(64, "say which computer with --computer ID"),
+            };
+            if phone.profile.prefix() != "sa1" {
+                die(64, "the delivery experiment answers requests only");
+            }
+            if args.0.is_empty() {
+                die(64, "open needs the name of a key");
+            }
+            let remote = phone.remote();
+            let ck = phone.vault_key(&remote);
+            for name in &args.0 {
+                let until = open_ahead(&phone, &remote, &ck, name, &computer, secs).unwrap_or_else(|e| die(77, e));
+                println!("{name} is open to {} until {}.", device_name(&phone, &computer), clock(until));
             }
         }
         "approve-device" => {

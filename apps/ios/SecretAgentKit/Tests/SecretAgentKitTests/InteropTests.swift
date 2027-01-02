@@ -164,6 +164,26 @@ final class InteropTests: XCTestCase {
         XCTAssertEqual(viaPhone, 0)
     }
 
+    func testGroups() throws {
+        // A state saved before groups existed still loads.
+        let old = Data(#"{"hub":"h","name":"n","vaultLabel":"l","hubVaultId":"v","deviceId":"d","computers":{}}"#.utf8)
+        var saved: PhoneState?
+        let phone = Phone(state: try JSONDecoder().decode(PhoneState.self, from: old), signKey: SoftwareSignKey(), encKey: SoftwareEncKey(), save: { saved = $0 })
+        XCTAssertEqual(phone.groups, [])
+        var work = KeyGroup(name: "Work", keys: ["a", "b"], computers: ["pc"])
+        let home = KeyGroup(name: "Home", keys: ["b", "c"])
+        phone.save(group: work)
+        phone.save(group: home)
+        XCTAssertEqual(phone.groups.map(\.keys), [["a"], ["b", "c"]], "a key is in one group")
+        phone.setGroup(work.id, of: "c")
+        phone.setGroup(nil, of: "b")
+        XCTAssertEqual(phone.groups.map(\.keys), [["a", "c"], []])
+        work.name = "Deploys"; work.keys = ["c"]
+        phone.save(group: work)
+        phone.deleteGroup(home.id)
+        XCTAssertEqual(saved?.groups, [work])
+    }
+
     func testAgainstTheRealHubAndDaemon() async throws {
         XCTAssertEqual(recoveryText(Data(count: 32)), Array(repeating: "AAAA", count: 13).joined(separator: "-"))
 
@@ -198,6 +218,34 @@ final class InteropTests: XCTestCase {
         try await Task.sleep(nanoseconds: 1_200_000_000)
         let (_, status) = await agent(["status"])
         XCTAssertTrue(status.contains("none"), status)
+
+        // Opened ahead under one unlock: no request, any session, until it is turned off.
+        let atlas = try XCTUnwrap(pending["id"] as? String)
+        let once = CountingEncKey(phone.encKey)
+        let counted = Phone(state: phone.state, signKey: phone.signKey, encKey: once, save: { _ in })
+        try await counted.openAhead(["test.api"], on: [atlas], secs: 99_999)
+        XCTAssertEqual(once.uses, 1)
+        let (c4, open) = await agent(["http", "--secret", "test.api", "--reason", "ahead", "http://\(echo)/v1/ahead"])
+        XCTAssertEqual(c4, 0)
+        XCTAssertTrue(open.contains("/v1/ahead"), open)
+        let (c5, value) = await agent(["run", "--need", "test.api", "--reason", "ahead", "--", "sh", "-c", "echo ${#TEST_API}"])
+        XCTAssertEqual(c5, 0)
+        XCTAssertEqual(value.trimmingCharacters(in: .whitespacesAndNewlines), "24")
+        var rows = grouped(liveLeases(try await phone.events(after: 0)))
+        XCTAssertEqual(rows.count, 1, "both uses of the key are one row")
+        XCTAssertEqual(rows.first?.ids.count, 2)
+        XCTAssertEqual(rows.first?.uses, 2)
+        XCTAssertEqual(rows.first.map { $0.expiresAt - $0.issuedAt == maxAheadSecs }, true, "the chosen time, up to eight hours")
+        // Turned on again it replaces the first, and then it is turned off.
+        try await phone.openAhead(["test.api"], on: [atlas], secs: 60, replacing: rows)
+        rows = grouped(liveLeases(try await phone.events(after: 0)))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first.map { $0.expiresAt - $0.issuedAt <= 61 }, true)
+        try await phone.end(rows[0])
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        let (_, off) = await agent(["status"])
+        XCTAssertTrue(off.contains("none"), off)
+        do { try await phone.openAhead(["missing"], on: [atlas], secs: 60); XCTFail("opened a key that does not exist") } catch {}
 
         // Deny; then a command with the value masked.
         async let denied = agent(["http", "--secret", "test.api", "--reason", "no", "http://\(echo)/v1/d"])

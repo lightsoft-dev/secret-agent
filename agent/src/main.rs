@@ -571,16 +571,25 @@ fn main() {
             }
             for l in leases {
                 let left = l["seconds_left"].as_u64().unwrap_or(0);
+                // Opened ahead on the phone: no single target, and no session.
+                let hosts: Vec<&str> = l["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str()).collect();
+                let (target, session) = if l["ahead"] != true {
+                    (l["target"].as_str().unwrap_or("").to_string(), l["session"].as_str().unwrap_or(""))
+                } else if l["mode"] != "http" {
+                    ("any command".into(), "any agent")
+                } else {
+                    (if hosts.is_empty() { "any host".into() } else { hosts.join(",") }, "any agent")
+                };
                 println!(
                     "lease      {:<24} {:<5} {:<28} {:>2}:{:02} left · {} use(s){} · {}",
                     l["secret"].as_str().unwrap_or(""),
                     l["mode"].as_str().unwrap_or(""),
-                    l["target"].as_str().unwrap_or("").chars().take(28).collect::<String>(),
+                    target.chars().take(28).collect::<String>(),
                     left / 60,
                     left % 60,
                     l["uses"],
                     l["max_uses"].as_u64().map(|m| format!(" of {m}")).unwrap_or_default(),
-                    l["session"].as_str().unwrap_or("")
+                    session
                 );
             }
         }
