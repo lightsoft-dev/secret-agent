@@ -27,6 +27,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y openssh-server
       - run: node pwa/test/items.mjs
       - run: node agent/test/service.mjs
+      - run: node agent/test/import.mjs
 
   # The service is set up differently on a Mac: launchd and a hidden account.
   service-macos:

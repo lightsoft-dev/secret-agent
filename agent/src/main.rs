@@ -3,6 +3,7 @@
 mod daemon;
 mod enroll;
 mod handoff;
+mod import;
 mod mcp;
 mod service;
 mod ssh;
@@ -55,6 +56,10 @@ const USAGE: &str = "secret-agent: use secrets that you approve on your phone
   secret-agent add NAME --type totp [--username U]    (the setup key or the otpauth:// address)
   secret-agent add NAME --type ssh [--host H] [--port N] [--username U] < ~/.ssh/key
   secret-agent add NAME --type file --filename sa.json < sa.json          (up to 64 KiB)
+
+  secret-agent import assentd [NAME...] [--dry-run]
+      Moves the secrets of an assentd vault here: one approval there, then you decide on each
+      on the phone. --dry-run only says what would move. assentd keeps its copies.
 
   secret-agent revoke [NAME]               end leases now (all of them, or one secret's)
   secret-agent mcp                         MCP server on stdio, for agents
@@ -246,6 +251,13 @@ fn describe(secret: &Value) -> Option<String> {
         "totp" => Some(format!("one-time password {}", field("username")).trim_end().to_string()),
         other => Some(other.to_string()),
     }
+}
+
+/// The settings that go with a typed item: its type decides the use.
+pub fn typed(kind: &str, given: &Value, value: &[u8]) -> Result<Value, (i32, String)> {
+    let mode = item::mode_of(kind).map_err(|e| (64, e.to_string()))?;
+    let fields = item::fields(kind, given, value).map_err(|e| (64, e.to_string()))?;
+    Ok(json!({ "type": kind, "fields": fields, "modes": [mode], "hosts": [] }))
 }
 
 pub fn env_name(secret: &str) -> String {
@@ -540,14 +552,22 @@ fn main() {
                         given[field] = json!(v);
                     }
                 }
-                let mode = item::mode_of(kind).unwrap_or_else(|e| die(64, e.to_string()));
-                let fields = item::fields(kind, &given, &value).unwrap_or_else(|e| die(64, e.to_string()));
-                suggested = json!({ "type": kind, "fields": fields, "modes": [mode], "hosts": [] });
+                suggested = typed(kind, &given, &value).unwrap_or_else(|(code, e)| die(code, e));
                 println!("{}", item::hint(kind, &value).unwrap_or_default());
             }
             daemon_or_die(json!({ "op": "deposit", "name": name, "value": b64u(&value), "suggested": suggested }));
             println!("{name} is sealed and waiting on the phone. It is stored when you confirm it there.");
             println!("If you need it now, use it right away: the phone can store it and allow that use in one step.");
+        }
+        "import" => {
+            if args.flag("--receive") {
+                return import::receive();
+            }
+            let dry_run = args.flag("--dry-run");
+            match args.0.split_first() {
+                Some((from, names)) if from == "assentd" => import::assentd(names, dry_run),
+                _ => die(64, "import needs to know from where: secret-agent import assentd [NAME...] [--dry-run]"),
+            }
         }
         "ls" => {
             for s in daemon_or_die(json!({ "op": "ls" }))["secrets"].as_array().into_iter().flatten() {
