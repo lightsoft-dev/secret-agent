@@ -94,8 +94,8 @@ So:
 - Several commands with one secret: put the steps in one script and run that once. Changing one
   character of the command asks again. The user reads the command on the phone, so say in the
   reason what a script does, and don't change the script after they approve it.
-- Several secrets in one command: `--need A,B`. Each secret is its own approval, one after another,
-  so name only what the command needs.
+- Several secrets in one command: `--need A,B`. The phone shows them together, and one approval
+  allows all of them. Without one the command does not run, so name only what it needs.
 - End a lease you no longer need: `secret-agent revoke NAME`.
 - The user can also turn keys on ahead of time on the phone. `secret-agent status` shows those as
   `any agent`. Call as usual: it returns without asking. Don't revoke them, the user set them for
@@ -108,9 +108,8 @@ ID of your agent, such as `my-agent:4242`. The lease ends when that process does
 
 ## Wait for the answer
 
-A request waits up to 5 minutes for the user, and each secret in `--need` has its own 5 minutes. Give
-the tool call a timeout of at least 330 seconds per secret, or run it in the background. Tell the
-user to look at their phone. Don't start the same request again while one is waiting.
+A request waits up to 5 minutes for the user. Give the tool call a timeout of at least 330 seconds, or
+run it in the background. Tell the user to look at their phone. Don't start the same request again while one is waiting.
 
 The `--reason` is what they decide on. Write one line for a person, in their language: what you are
 doing and why. The phone already shows the secret, the host or command, and the computer.
