@@ -15,6 +15,7 @@ Status: early. The hub, the computer side and the phone app (a PWA) work end to 
 | `pwa/` | The phone app, as a PWA for iPhone and Android | works; tested in Chrome with a virtual authenticator, not yet on a real phone |
 | `hub-cf/` | The hub on Cloudflare Workers and Durable Objects, with accounts (email code), Web Push, and Apple push for the iPhone app (secrets `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`). Runs `secret-agent.dev` | works, deployed; mail sending not set up yet |
 | `site/` | The website at `secret-agent.dev` (English at `/`, Korean at `/ko/`; pricing, terms, refund and privacy pages at `/pricing`, `/terms`, `/refund`, `/privacy`; `robots.txt` and `sitemap.xml`) and the CLI installer `install.sh`, served by `hub-cf/` | deployed; in Google Search Console |
+| `skills/` | The skill that teaches AI agents to use `secret-agent` | works; tried with Claude Code |
 | `apps/ios/` | Native iPhone app (Swift): keys in the Secure Enclave | builds, protocol tested; little run on a real phone yet |
 | `apps/mac/` | Menu bar app with a searchable key inventory and optional local approvals | works; ad-hoc signed builds only |
 | `phone-sim/` | `secret-agent-phone`: the phone's role in a terminal, with keys in a file | works; for tests and for trying it without a phone |
@@ -79,7 +80,17 @@ $B/secret-agent show deploy.key
 - A file is passed through a pipe that can be read once, so it never touches the disk. Programs that need a normal file take `--temp-files`: a file only you can read, removed when the command ends.
 - An SSH key or a file can be up to 64 KiB.
 
-For an agent, add the MCP server (`secret-agent mcp`), for example in Claude Code:
+### Teach your agent to use it
+
+Install the [skill](skills/secret-agent/SKILL.md). It works in Claude Code, Codex, Cursor and other agents that read [Agent Skills](https://agentskills.io), and tells them how to ask, how to keep the number of approvals low, and what never to do with a value:
+
+```
+npx skills add lightsoft-dev/secret-agent -g
+```
+
+Leave out `-g` to install it in the current project only. Without Node, copy the folder `skills/secret-agent` into your agent's skills folder (`~/.claude/skills` for Claude Code). Then ask for what you need, such as "list my open pull requests on GitHub": the agent finds the key and your phone asks.
+
+An agent that cannot run commands can use the MCP server (`secret-agent mcp`) instead, for example in Claude Code:
 
 ```
 claude mcp add secret-agent -- /path/to/secret-agent mcp
