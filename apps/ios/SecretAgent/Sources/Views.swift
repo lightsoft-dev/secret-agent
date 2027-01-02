@@ -715,16 +715,37 @@ extension AppModel {
         return (access + pairing + incoming).sorted { $0.created < $1.created }
     }
 
+    /// What this phone can check about a request before anyone allows it.
+    func check(_ request: JSON) -> (meta: JSON?, maxSecs: Int, match: Bool, refusal: String?) {
+        let secret = list("secrets").first { $0.rowId == request.s("secret_id") }
+        let meta = secret.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.s("meta").utf8))) as? JSON }
+        let device = list("devices").first { $0.rowId == request.s("computer") }
+        let match = device.map { $0.s("status") == "active" && phone?.state.computers[$0.rowId] != nil && phone?.keyChanged($0) == false } ?? false
+        return (meta, meta?.i("max_lease_secs") ?? 0, match,
+                !match ? "The computer’s current keys could not be matched to a paired computer." : phone?.refusal(request, meta: meta))
+    }
+
+    /// Allows a request for this long; 0 means one use.
+    func grant(_ request: JSON, _ secs: Int) {
+        let name = request.s("secret_id"), request = SendableJSON(request)
+        act(done: "\(name) allowed for \(secs == 0 ? "one use" : duration(secs)).", then: .post, feedback: .success) {
+            _ = try await $0?.decide(request.value, secs == 0 ? .once : .seconds(secs))
+        }
+    }
+
     func ask(_ heading: String, _ detail: String, _ label: String, done: String, from: Route, _ work: @escaping @Sendable (Phone?) async throws -> Void) {
         message = ""
         confirm = Confirm(from: from, heading: heading, detail: detail, label: label, done: done, work: work)
     }
 }
 
+/// One waiting item, with its decision on the card. Tapping the text opens the details, where other times are.
 private struct RequestCard: View {
     @EnvironmentObject var model: AppModel
     let entry: Waiting
     let first: Bool
+    /// False for a moment after the list moves, so a tap meant for one card cannot land on another.
+    let settled: Bool
 
     var body: some View {
         let accent = first ? Palette.waiting : Palette.action
@@ -732,49 +753,79 @@ private struct RequestCard: View {
         // Formatted here on each tick of the clock: a Text given the date alone keeps the age it first drew.
         let age = Date(timeIntervalSince1970: TimeInterval(min(entry.created, Int(model.now.timeIntervalSince1970))))
             .formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        Button {
-            model.message = ""
-            model.route = entry.route
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                ViewThatFits(in: .horizontal) {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Legend(entry.kind, color: accent)
+                            Spacer(minLength: 4)
+                            Text(age)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Legend(entry.kind, color: accent)
+                            Text(age)
+                        }
+                    }.font(.subheadline).foregroundStyle(muted)
                     HStack {
-                        Legend(entry.kind, color: accent)
+                        Text(entry.name).font(.system(first ? .title2 : .title3, design: .monospaced, weight: .bold))
                         Spacer(minLength: 4)
-                        Text(age)
+                        Image(systemName: "chevron.right").font(.headline).foregroundStyle(accent).accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Legend(entry.kind, color: accent)
-                        Text(age)
+                    if let request = entry.request {
+                        let mode = request.s("mode")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(modeLabels[mode] ?? mode).font(.subheadline).foregroundStyle(muted)
+                            Text(oneLine(request.s("target"), .max)).font(mono).lineLimit(approvable == nil ? 2 : nil)
+                        }
+                        if approvable != nil, let warning = destinationWarning(mode, model.check(request).meta) {
+                            Text(warning).font(.footnote).foregroundStyle(first ? Palette.waiting : Palette.danger)
+                        }
+                        AgentWords(request: request, preview: true, color: muted)
                     }
-                }.font(.subheadline).foregroundStyle(muted)
-                HStack {
-                    Text(entry.name).font(.system(first ? .title2 : .title3, design: .monospaced, weight: .bold))
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.headline).foregroundStyle(accent).accessibilityHidden(true)
-                }
-                if let request = entry.request {
-                    let mode = request.s("mode")
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(modeLabels[mode] ?? mode).font(.subheadline).foregroundStyle(muted)
-                        Text(oneLine(request.s("target"))).font(mono).lineLimit(2)
+                    if let computer = entry.computer {
+                        Label(computer, systemImage: "laptopcomputer").font(.subheadline.weight(.medium)).foregroundStyle(muted)
+                    } else {
+                        Text("Name supplied by computer · Compare fingerprints").font(.subheadline).foregroundStyle(muted)
                     }
-                    AgentWords(request: request, preview: true, color: muted)
                 }
-                if let computer = entry.computer {
-                    Label(computer, systemImage: "laptopcomputer").font(.subheadline.weight(.medium)).foregroundStyle(muted)
-                } else {
-                    Text("Name supplied by computer · Compare fingerprints").font(.subheadline).foregroundStyle(muted)
-                }
+                .multilineTextAlignment(.leading).contentShape(Rectangle())
             }
-            .padding(16).multilineTextAlignment(.leading)
-            .foregroundStyle(first ? Palette.panelInk : Palette.ink)
-            .surface(fill: first ? Palette.panel : Palette.field, border: first ? Palette.metal : Palette.line)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityHint("Review this request")
+            .accessibilityIdentifier(first ? "review-next" : "review-request")
+            decision.disabled(!settled)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Review this request")
-        .accessibilityIdentifier(first ? "review-next" : "review-request")
+        .padding(16)
+        .foregroundStyle(first ? Palette.panelInk : Palette.ink)
+        .surface(fill: first ? Palette.panel : Palette.field, border: first ? Palette.metal : Palette.line)
+    }
+
+    /// The time this card can allow in one tap. Nil when a check failed or the command is too long to judge on a card.
+    private var approvable: (request: JSON, secs: Int)? {
+        guard case .access = entry.route, let request = entry.request, request.s("target").count <= 160 else { return nil }
+        let check = model.check(request)
+        return check.refusal == nil ? (request, GrantDuration.asked(request, check.maxSecs)) : nil
+    }
+
+    @ViewBuilder private var decision: some View {
+        let solid = first ? SolidButton(fill: Palette.waiting, ink: Palette.panel) : SolidButton()
+        if let (request, secs) = approvable {
+            let time = secs == 0 ? "one use" : duration(secs)
+            ActionButton("Approve \(time)", spoken: "Approve \(entry.name) for \(time)") { model.grant(request, secs) }
+                .buttonStyle(solid).accessibilityIdentifier(first ? "approve-next" : "approve")
+        } else if case .incoming(let id) = entry.route {
+            // The phone's unlock comes first; the time and the key's policy are decided once it is open.
+            Button("Approve") { model.openOnArrival = id; open() }
+                .buttonStyle(solid).accessibilityLabel("Approve \(entry.name)").accessibilityIdentifier(first ? "approve-next" : "approve")
+        } else {
+            Button(entry.request == nil ? "Compare and pair" : "Review request", action: open).buttonStyle(solid)
+        }
+    }
+
+    private func open() {
+        model.message = ""
+        model.route = entry.route
     }
 }
 
@@ -793,10 +844,13 @@ private struct ScanButton: View {
 
 struct HomeView: View {
     @EnvironmentObject var model: AppModel
+    /// The layout the cards were last still in.
+    @State private var settledOn: [String]?
 
     var body: some View {
         let waiting = model.queue
         let leases = liveLeases(model.events, now: Int(model.now.timeIntervalSince1970))
+        let layout = waiting.map { "\($0.route)" } + [model.message]
         Sheet {
             if !model.list("devices").contains(where: { $0.s("kind") == "computer" && $0.s("status") == "active" }) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -815,7 +869,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(waiting.count) waiting").sectionTitle().accessibilityIdentifier("waiting-count")
                     ForEach(waiting, id: \.route) { entry in
-                        RequestCard(entry: entry, first: entry.route == waiting.first?.route)
+                        RequestCard(entry: entry, first: entry.route == waiting.first?.route, settled: settledOn == layout)
                     }
                 }
             }
@@ -849,6 +903,10 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, 16).surface()
+        }
+        .task(id: layout) {
+            guard (try? await Task.sleep(nanoseconds: 600_000_000)) != nil else { return }
+            settledOn = layout
         }
     }
 }
@@ -897,12 +955,7 @@ struct AccessReview: View {
     }
 
     private func page(_ request: JSON) -> some View {
-        let secret = model.list("secrets").first { $0.rowId == request.s("secret_id") }
-        let meta = secret.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.s("meta").utf8))) as? JSON }
-        let maxSecs = meta?.i("max_lease_secs") ?? 0
-        let device = model.list("devices").first { $0.rowId == request.s("computer") }
-        let match = device.map { $0.s("status") == "active" && model.phone?.state.computers[$0.rowId] != nil && model.phone?.keyChanged($0) == false } ?? false
-        let refusal = !match ? "The computer’s current keys could not be matched to a paired computer." : model.phone?.refusal(request, meta: meta)
+        let (meta, maxSecs, match, refusal) = model.check(request)
         return ReviewSheet {
             Text(request.s("secret_id")).font(.system(.title, design: .monospaced, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
@@ -917,10 +970,7 @@ struct AccessReview: View {
             if let refusal { Notice(text: refusal) }
         } actions: {
             if refusal == nil {
-                GrantButtons(title: "Tap a time to allow", verb: "Grant", maxSecs: maxSecs, asked: GrantDuration.asked(request, maxSecs)) { secs in
-                    let request = SendableJSON(request)
-                    model.act(done: "Access granted.", then: .post, feedback: .success) { _ = try await $0?.decide(request.value, secs == 0 ? .once : .seconds(secs)) }
-                }
+                GrantButtons(title: "Tap a time to allow", verb: "Grant", maxSecs: maxSecs, asked: GrantDuration.asked(request, maxSecs)) { model.grant(request, $0) }
             }
             ActionButton("Refuse access") {
                 let request = SendableJSON(request)
@@ -928,6 +978,12 @@ struct AccessReview: View {
             }.buttonStyle(LinkButton(color: Palette.danger, wide: true, outlined: true))
         }
     }
+}
+
+private func destinationWarning(_ mode: String, _ meta: JSON?) -> String? {
+    if mode == "ssh" { return "The command above decides where it signs in. Check the destination yourself." }
+    if mode != "run", (meta?["hosts"] as? [String])?.isEmpty == true { return "This key has no host limit. Check the destination yourself." }
+    return nil
 }
 
 /// What a request asks for: the use, its target and the agent's own words.
@@ -938,13 +994,11 @@ struct RequestedUse: View {
         let mode = request.s("mode")
         VStack(alignment: .leading, spacing: 4) {
             Text(modeLabels[mode] ?? mode).font(.subheadline.weight(.medium)).foregroundStyle(Palette.muted)
-            Text(oneLine(request.s("target"))).font(mono)
+            // In full: a cut command could hide what it does.
+            Text(oneLine(request.s("target"), .max)).font(mono)
         }
         if let label = itemLabel(meta) { Note(label) }
-        if mode == "ssh" { Note("The command above decides where it signs in. Check the destination yourself.") }
-        if !["run", "ssh"].contains(mode), (meta?["hosts"] as? [String])?.isEmpty == true {
-            Text("This key has no host limit. Check the destination yourself.").font(.footnote).foregroundStyle(Palette.danger)
-        }
+        if let warning = destinationWarning(mode, meta) { Text(warning).font(.footnote).foregroundStyle(Palette.danger) }
         Note("Requested duration · \(request["once"] as? Bool == true ? "one use" : duration(request.i("secs")))")
         AgentWords(request: request)
     }
@@ -1146,6 +1200,8 @@ struct IncomingReview: View {
                 guard !beganReview else { return }
                 beganReview = true
                 useId = waiting?.rowId
+                if model.openOnArrival == id { opening = true; open(deposit) }
+                model.openOnArrival = nil
             }
             .onChange(of: phase) { _, phase in if phase == .background { key = nil } }
             .task(id: hint) {
